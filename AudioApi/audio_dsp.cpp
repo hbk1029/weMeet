@@ -45,28 +45,29 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
 
     // --- 配置预处理器参数 ---
 
-    // 降噪：15dB 衰减
     int enable = 1;
+
+    // 降噪：10dB 衰减（温和，避免削平语音）
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_DENOISE, &enable);
-    int noiseSuppress = -15;
+    int noiseSuppress = -10;
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &noiseSuppress);
 
-    // AGC：自动增益控制
+    // AGC：保守参数，温和增益控制
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_AGC, &enable);
     float agcLevel = 1.0f;
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_AGC_LEVEL, &agcLevel);
-    int agcMaxGain = 30;  // 最大增益 30dB
+    int agcMaxGain = 12;  // 最大增益 12dB（保守）
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_AGC_MAX_GAIN, &agcMaxGain);
-    int agcIncrement = 12;   // 增益上升 12dB/s
+    int agcIncrement = 6;   // 增益上升 6dB/s（温和）
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_AGC_INCREMENT, &agcIncrement);
-    int agcDecrement = -40;  // 增益下降 40dB/s（快速压制突发大音量）
+    int agcDecrement = -6;  // 增益下降 6dB/s（温和，原-40导致静音）
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_AGC_DECREMENT, &agcDecrement);
 
-    // 残余回声抑制：关联回声消除器，二次清理 AEC 漏掉的回声
+    // 残余回声抑制：温和参数，二次清理 AEC 漏掉的回声
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_ECHO_STATE, m_pEchoState);
-    int echoSuppress = -20;   // 残余回声 20dB 衰减
+    int echoSuppress = -8;   // 残余回声 8dB 衰减（温和）
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS, &echoSuppress);
-    int echoSuppressActive = -15;  // 近端讲话时轻度抑制（保留双讲）
+    int echoSuppressActive = -4;  // 近端讲话时 4dB 轻度抑制
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &echoSuppressActive);
 
     // 关闭 Speex 自带的 VAD（我们已有 WebRTC VAD，避免双重检测）

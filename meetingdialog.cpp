@@ -160,7 +160,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     if (m_pAudioDSP->init(48000, 960)) {
         m_pSDLAudioRead->setAudioDSP(m_pAudioDSP);
         m_pSDLAudioWrite->setAudioDSP(m_pAudioDSP);
-        qDebug() << "[MEETING] AudioDSP 已启用: AEC + 降噪 + AGC";
+        qDebug() << "[MEETING] AudioDSP 已启用: AEC + 降噪 + 残余回声抑制 + AGC（保守参数）";
     } else {
         qWarning() << "[MEETING] AudioDSP 初始化失败，回退到原始音频";
         delete m_pAudioDSP;
