@@ -74,6 +74,9 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
     int vadOff = 0;
     speex_preprocess_ctl(m_pPreState, SPEEX_PREPROCESS_SET_VAD, &vadOff);
 
+    // 预分配静音帧，processCapture 内部自动补 AEC 参考
+    m_silence = QByteArray(frameSamples * 2, 0);
+
     m_isInit = true;
     qDebug() << "[AudioDSP] 初始化完成 sr=" << sampleRate << "frame=" << frameSamples
              << "tail=" << filterLength << "samples";
@@ -98,6 +101,15 @@ void AudioDSP::processPlayback(const spx_int16_t* pcm)
 
     // 将远端播放数据喂给 AEC 作为回声参考
     speex_echo_playback(m_pEchoState, pcm);
+}
+
+void AudioDSP::processPlaybackSilence(int samples)
+{
+    if (!m_isInit || samples <= 0) return;
+
+    // 临时静音缓冲区，喂给 AEC 避免内部缓冲区耗尽导致 xrun 警告
+    QByteArray silence(samples * 2, 0);
+    speex_echo_playback(m_pEchoState, reinterpret_cast<const spx_int16_t*>(silence.constData()));
 }
 
 void AudioDSP::reset()

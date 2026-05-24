@@ -38,6 +38,10 @@ public:
      */
     void processPlayback(const spx_int16_t* pcm);
 
+    /* 喂入静音帧作为回声参考（远端无音频时调用，避免 AEC 内部缓冲区耗尽）
+     * @param samples 静音采样数 */
+    void processPlaybackSilence(int samples);
+
     /* 重置 DSP 状态（设备切换后调用） */
     void reset();
 
@@ -53,4 +57,5 @@ private:
     int m_frameSamples = 0;
     int m_sampleRate   = 0;
     bool m_isInit      = false;
+    QByteArray m_silence;  // 预分配静音帧，processCapture 内部自动补 AEC 参考
 };

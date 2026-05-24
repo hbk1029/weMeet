@@ -72,6 +72,10 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
             } else {
                 if (playCbCount <= 3 || playCbCount % 100 == 0)
                     TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", playCbCount, qsz, kPreBufTarget);
+                // 预缓冲期也喂静音给 AEC，避免单麦场景下采集端 AEC 缺参考帧
+                if (audio->m_pDSP && audio->m_pDSP->isInit()) {
+                    audio->m_pDSP->processPlaybackSilence(len / 2);
+                }
                 return;  // 静音，等待缓冲
             }
         }
@@ -79,7 +83,6 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
         if (!audio->m_audioQueue.empty()) {
             QByteArray recvBuffer = audio->m_audioQueue.front();
             audio->m_audioQueue.pop_front();
-            // 防止解码器返回异常长度导致缓冲区溢出
             int mixLen = recvBuffer.size();
             if (mixLen > len) mixLen = len;
             SDL_MixAudioFormat(stream, (Uint8*)recvBuffer.data(), AUDIO_S16LSB,
