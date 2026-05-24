@@ -377,10 +377,11 @@ typedef struct _STRU_MEETING_VIDEO_RQ {
     int userId;
     int meetingId;
     int dataLen;
-    int codec;   // 0=JPEG, 1=H.264
+    int codec;       // 0=JPEG, 1=H.264
+    int videoSource;  // 0=摄像头, 1=屏幕共享
     char data[32768];
     _STRU_MEETING_VIDEO_RQ() : type(_DEF_MEETING_VIDEO_RQ), userId(0),
-                               meetingId(0), dataLen(0), codec(0) {
+                               meetingId(0), dataLen(0), codec(0), videoSource(0) {
         memset(data, 0, sizeof(data));
     }
 }_STRU_MEETING_VIDEO_RQ;

@@ -20,6 +20,7 @@
 #include "AudioApi/audio_dsp.h"
 #include "VideoApi/opengl_render.h"
 #include "VideoApi/video_decoder.h"
+#include "VideoApi/screen_share.h"
 
 using namespace std;
 
@@ -56,10 +57,13 @@ public:
     Video_Write* getVideoWrite() { return m_pVideoWrite; }
 #endif
     VideoDecoder* getVideoDecoder() { return m_pVideoDecoder; }
+    VideoDecoder* getVideoDecoderScreen() { return m_pVideoDecoderScreen; }  // 第二路解码器（屏幕共享）
+    bool isScreenSharing() const { return m_isScreenSharing; }
     //移除成员
     void removeMember(int userId);
     //清空远端视频
     void clearRemoteVideo();
+    void clearRemoteScreenVideo();  // 清空远端屏幕共享画面
     //添加系统消息
     void appendSystemMsg(QString msg);
     //添加聊天消息
@@ -74,8 +78,8 @@ signals:
     void sig_meetingChat(QString content);
     //发送音频帧信号
     void sig_meetingAudio(const char* data, int len);
-    //发送视频帧信号
-    void sig_videoFrame(QByteArray data);
+    //发送视频帧信号（videoSource: 0=摄像头, 1=屏幕共享）
+    void sig_videoFrame(QByteArray data, int videoSource = 0);
 
 private slots:
     void on_pb_send_clicked();
@@ -83,11 +87,12 @@ private slots:
     void on_pb_copy_clicked();
     void on_pb_microphone_clicked();
     void on_pb_camera_clicked();
+    void on_pb_screenShare_clicked();
     //计时器
     void slot_timerTick();
     //录制/回放
-    void slot_recordToggle();
-    void slot_playRecording();
+    void on_pb_record_clicked();
+    void on_pb_playRecording_clicked();
 
 private:
     Ui::MeetingDialog *ui;
@@ -105,25 +110,32 @@ private:
     Audio_Write* m_pAudioWrite;
 #endif
     Video_Read*  m_pVideoRead;
-    VideoDecoder* m_pVideoDecoder;   // H.264 解码 Worker 线程
+    VideoDecoder* m_pVideoDecoder;   // H.264 解码 Worker 线程（远端摄像头）
+    VideoDecoder* m_pVideoDecoderScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
 #ifdef USE_OPENGL
-    OpenGLRender* m_pVideoWrite;       // 对方画面
-    OpenGLRender* m_pVideoWriteLocal;  // 本地画中画
+    OpenGLRender* m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
+    OpenGLRender* m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
 #else
-    Video_Write* m_pVideoWrite;       // 对方画面
-    Video_Write* m_pVideoWriteLocal;  // 本地画中画
+    Video_Write* m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
+    Video_Write* m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
 #endif
+    ScreenShare* m_pScreenShare;       // 屏幕共享采集+编码
     bool m_isVideoOn;
+    bool m_isScreenSharing;            // 当前是否在屏幕共享模式
+    bool m_hasRemoteScreen;            // 是否正在接收远端屏幕共享画面
     bool m_isMicMuted;
-    QPushButton* m_pEndMeetingBtn;
     // 录制
     WavRecorder* m_pRecorder;
-    QPushButton* m_pRecordBtn;
     // 回放
     WavPlayer* m_pPlayer;
-    QPushButton* m_pPlayBtn;
     // 音频 DSP（AEC + 降噪 + AGC）
     AudioDSP* m_pAudioDSP;
+    // 侧边栏展开/收起
+    bool m_isSidebarVisible;
+    // 画中画覆盖层定位（右上角）
+    void updateVideoLayout();
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override;
 };
 
 #endif // MEETINGDIALOG_H

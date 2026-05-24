@@ -18,6 +18,7 @@
 #include "VideoApi/h264_encoder.h"
 #include "AudioApi/wav_recorder.h"
 #include "AudioApi/wav_player.h"
+#include <QMouseEvent>
 
 MeetingDialog::MeetingDialog(QWidget *parent)
     : QWidget(parent), ui(new Ui::MeetingDialog),
@@ -28,76 +29,30 @@ MeetingDialog::MeetingDialog(QWidget *parent)
       m_pAudioRead(nullptr), m_pAudioWrite(nullptr),
 #endif
       m_pVideoRead(nullptr), m_pVideoWrite(nullptr), m_pVideoWriteLocal(nullptr),
-      m_pVideoDecoder(nullptr),
-      m_isVideoOn(false), m_isMicMuted(false), m_pEndMeetingBtn(nullptr),
-      m_pRecorder(nullptr), m_pRecordBtn(nullptr), m_pPlayer(nullptr), m_pPlayBtn(nullptr),
-      m_pAudioDSP(nullptr)
+      m_pVideoDecoder(nullptr), m_pVideoDecoderScreen(nullptr), m_pScreenShare(nullptr),
+      m_isVideoOn(false), m_isScreenSharing(false), m_hasRemoteScreen(false),
+      m_isMicMuted(false),
+      m_pRecorder(nullptr), m_pPlayer(nullptr),
+      m_pAudioDSP(nullptr), m_isSidebarVisible(true)
 {
     ui->setupUi(this);
-    // 创建结束会议按钮（仅主持人可见）
-    m_pEndMeetingBtn = new QPushButton(QString::fromUtf8("结束会议"), ui->wdg_controlBar);
-    m_pEndMeetingBtn->setCursor(Qt::PointingHandCursor);
-    m_pEndMeetingBtn->setStyleSheet(
-        "QPushButton { background: #FF4D4F; color: white; border-radius: 8px; font-size: 14px;"
-        "  font-family: Microsoft YaHei; border: none; padding: 8px 28px; }"
-        "QPushButton:hover { background: #FF7875; }");
-    m_pEndMeetingBtn->setVisible(false);
-    connect(m_pEndMeetingBtn, &QPushButton::clicked, this, &MeetingDialog::sig_meetingEnd);
-    QHBoxLayout* ctrlLayout = ui->wdg_controlBar->findChild<QHBoxLayout*>();
-    if (ctrlLayout) {
-        int idx = ctrlLayout->indexOf(ui->pb_exit);
-        if (idx >= 0) ctrlLayout->insertWidget(idx + 1, m_pEndMeetingBtn);
-    }
 
-    //萌拍下拉框（无/兔耳朵/帽子）
-    QComboBox* cbFunny = new QComboBox(ui->wdg_controlBar);
-    cbFunny->setCursor(Qt::PointingHandCursor);
-    cbFunny->addItem(QString::fromUtf8("无"));
-    cbFunny->addItem(QString::fromUtf8("兔耳朵"));
-    cbFunny->addItem(QString::fromUtf8("帽子"));
-    cbFunny->setStyleSheet(
-        "QComboBox { border: 1px solid #E5E6EB; border-radius: 8px; padding: 6px 12px;"
-        "  font-size: 14px; font-family: Microsoft YaHei; background: white; }"
-        "QComboBox:hover { border-color: #1677FF; }");
-    cbFunny->setCurrentIndex(0);
-    if (ctrlLayout) {
-        int idx = ctrlLayout->indexOf(ui->pb_camera);
-        if (idx >= 0) ctrlLayout->insertWidget(idx + 1, cbFunny);
-    }
-    connect(cbFunny, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+    // 结束会议按钮（仅主持人可见）→ .ui 中默认隐藏
+    connect(ui->pb_endMeeting, &QPushButton::clicked, this, &MeetingDialog::sig_meetingEnd);
+
+    // 萌拍下拉框 → 已在 .ui 中定义
+    ui->cb_funnyPic->setCurrentIndex(0);
+    connect(ui->cb_funnyPic, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int index) {
         if (m_pVideoRead) {
-            // 跨线程调用：Video_Read 在 Worker 线程
             QMetaObject::invokeMethod(m_pVideoRead, "slot_setFunnyPic", Qt::QueuedConnection, Q_ARG(int, index));
             QMetaObject::invokeMethod(m_pVideoRead, "slot_setFaceDetect", Qt::QueuedConnection, Q_ARG(bool, index != 0));
         }
     });
 
-    // 录制按钮
-    m_pRecordBtn = new QPushButton(QString::fromUtf8("开始录制"), ui->wdg_controlBar);
-    m_pRecordBtn->setCursor(Qt::PointingHandCursor);
-    m_pRecordBtn->setStyleSheet(
-        "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
-        "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-        "QPushButton:hover { background: #D3D4D9; }");
-    connect(m_pRecordBtn, &QPushButton::clicked, this, &MeetingDialog::slot_recordToggle);
-    if (ctrlLayout) {
-        int idx = ctrlLayout->indexOf(ui->pb_exit);
-        if (idx >= 0) ctrlLayout->insertWidget(idx + 2, m_pRecordBtn);
-    }
+    //屏幕共享按钮 → 已在 .ui 中定义，auto-connect 通过 on_pb_screenShare_clicked
 
-    // 播放录制按钮
-    m_pPlayBtn = new QPushButton(QString::fromUtf8("播放录制"), ui->wdg_controlBar);
-    m_pPlayBtn->setCursor(Qt::PointingHandCursor);
-    m_pPlayBtn->setStyleSheet(
-        "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
-        "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-        "QPushButton:hover { background: #D3D4D9; }");
-    connect(m_pPlayBtn, &QPushButton::clicked, this, &MeetingDialog::slot_playRecording);
-    if (ctrlLayout) {
-        int idx = ctrlLayout->indexOf(ui->pb_exit);
-        if (idx >= 0) ctrlLayout->insertWidget(idx + 3, m_pPlayBtn);
-    }
+    //录制/回放按钮 → 已在 .ui 中定义，auto-connect 通过 on_pb_record_clicked / on_pb_playRecording_clicked
 
     //禁止 pb_send 被 Enter 键触发（避免和 le_input 的 returnPressed 重复）
     ui->pb_send->setAutoDefault(false);
@@ -132,8 +87,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_elapsedSec = 0;
     ui->lb_timer->setText("00:00");
     // 萌拍重置为"无"
-    QComboBox* cbFunny = ui->wdg_controlBar->findChild<QComboBox*>();
-    if (cbFunny) cbFunny->setCurrentIndex(0);
+    ui->cb_funnyPic->setCurrentIndex(0);
     //音频采集播放初始化
 #ifdef USE_SDL2
     if (m_pSDLAudioRead) {
@@ -214,10 +168,21 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         delete m_pVideoRead;
         m_pVideoRead = nullptr;
     }
-    // 释放旧的远端解码器
+    // 释放旧的屏幕共享
+    if (m_pScreenShare) {
+        QMetaObject::invokeMethod(m_pScreenShare, "slot_closeScreen", Qt::BlockingQueuedConnection);
+        delete m_pScreenShare;
+        m_pScreenShare = nullptr;
+    }
+    // 释放旧的远端解码器（摄像头）
     if (m_pVideoDecoder) {
         delete m_pVideoDecoder;
         m_pVideoDecoder = nullptr;
+    }
+    // 释放第二路解码器（屏幕共享）
+    if (m_pVideoDecoderScreen) {
+        delete m_pVideoDecoderScreen;
+        m_pVideoDecoderScreen = nullptr;
     }
     if (m_pVideoWrite) {
         delete m_pVideoWrite;
@@ -229,8 +194,12 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     }
     // 不传 parent：Video_Read 通过 moveToThread 移到 Worker 线程，有 parent 会导致 moveToThread 静默失败
     m_pVideoRead = new Video_Read(nullptr);
+    // 屏幕共享（独立 Worker 线程，与 Video_Read 平行）
+    m_pScreenShare = new ScreenShare(nullptr);
     // 创建远端视频解码器（Worker 线程）
     m_pVideoDecoder = new VideoDecoder(nullptr);  // 不传 parent，自有 Worker 线程
+    m_pVideoDecoderScreen = new VideoDecoder(nullptr);  // 第二路解码器：远端屏幕共享
+    m_hasRemoteScreen = false;
 #ifdef USE_OPENGL
     m_pVideoWrite = new OpenGLRender(ui->wdg_videoArea);
     m_pVideoWriteLocal = new OpenGLRender(ui->wdg_videoArea);
@@ -238,21 +207,43 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_pVideoWrite = new Video_Write(ui->wdg_videoArea);
     m_pVideoWriteLocal = new Video_Write(ui->wdg_videoArea);
 #endif
-    // VideoDecoder 解码完成 → 渲染组件显示
+    // 远端摄像头解码 → 有远端屏幕时放画中画，否则占主区域
     connect(m_pVideoDecoder, &VideoDecoder::sig_decodedImage, this,
             [this](QImage img) {
-        if (m_pVideoWrite) {
-            m_pVideoWrite->slot_updateImage(img);
+        if (m_hasRemoteScreen) {
+            // 两路视频同时存在：远端摄像头显示在画中画
+            m_pVideoWriteLocal->setVisible(true);
+            m_pVideoWriteLocal->slot_updateImage(img);
+            updateVideoLayout();
+        } else {
+            // 仅摄像头：占满主区域，画中画留给本地预览
+            if (m_pVideoWrite) m_pVideoWrite->slot_updateImage(img);
         }
     });
+    // 远端屏幕共享解码 → 始终占主区域
+    connect(m_pVideoDecoderScreen, &VideoDecoder::sig_decodedImage, this,
+            [this](QImage img) {
+        m_hasRemoteScreen = true;
+        if (m_pVideoWrite) m_pVideoWrite->slot_updateImage(img);
+    });
     m_isVideoOn = false;
+    m_isScreenSharing = false;
     m_isMicMuted = true;
     ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
     ui->pb_camera->setText(QString::fromUtf8("摄像头"));
+    ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
     ui->wdg_videoArea->setVisible(true);
     m_pVideoWriteLocal->setVisible(false);
 
-    connect(m_pVideoRead, &Video_Read::sig_videoFrame, this, &MeetingDialog::sig_videoFrame);
+    // 摄像头视频帧 → videoSource=0 发送到网络
+    connect(m_pVideoRead, &Video_Read::sig_videoFrame, this,
+            [this](QByteArray data) { Q_EMIT sig_videoFrame(data, 0); });
+    // 屏幕共享视频帧 → videoSource=1 发送到网络
+    connect(m_pScreenShare, &ScreenShare::sig_videoFrame, this,
+            [this](QByteArray data) { Q_EMIT sig_videoFrame(data, 1); });
+    // 屏幕共享本地预览：直接显示在主视频区
+    connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame,
+            m_pVideoWrite, &OpenGLRender::slot_updateImage);
 
     // 本地预览: QImage 直通, 绕过 H.264 色度丢失
 #ifdef USE_OPENGL
@@ -274,17 +265,19 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     // 暂停 H.264 本地预览: 改用 sig_localPreviewFrame QImage 直通
     // 网络传输 sig_videoFrame 保持 H.264
 
-    // wdg_videoArea 布局
+    // wdg_videoArea 布局：主视频区填满整个区域
     QHBoxLayout* videoLayout = ui->wdg_videoArea->findChild<QHBoxLayout*>();
     if (!videoLayout) {
         videoLayout = new QHBoxLayout(ui->wdg_videoArea);
         videoLayout->setContentsMargins(0, 0, 0, 0);
-        videoLayout->setSpacing(4);
+        videoLayout->setSpacing(0);
     }
-    videoLayout->addWidget(m_pVideoWrite, 3);
-    m_pVideoWriteLocal->setMaximumSize(160, 120);
-    m_pVideoWriteLocal->setMinimumSize(160, 120);
-    videoLayout->addWidget(m_pVideoWriteLocal, 1);
+    videoLayout->addWidget(m_pVideoWrite);  // 主视频区独占布局，填满 100%
+    // 画中画改为绝对定位覆盖层（右上角），不再参与布局
+    m_pVideoWriteLocal->setParent(ui->wdg_videoArea);
+    m_pVideoWriteLocal->setFixedSize(160, 120);
+    m_pVideoWriteLocal->raise();  // 保持在最上层
+    m_pVideoWriteLocal->setVisible(false);
 
     // 初始化录制/回放
     if (!m_pRecorder) {
@@ -297,7 +290,12 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     QString recordsDir = QCoreApplication::applicationDirPath() + "/records/";
     QDir().mkpath(recordsDir);
 
-    if (m_pEndMeetingBtn) m_pEndMeetingBtn->setVisible(m_isCreator);
+    if (ui->pb_endMeeting) ui->pb_endMeeting->setVisible(m_isCreator);
+
+    // 安装事件过滤器：双击视频区切换侧边栏
+    ui->wdg_videoArea->installEventFilter(this);
+    if (m_pVideoWrite) m_pVideoWrite->installEventFilter(this);
+    if (m_pVideoWriteLocal) m_pVideoWriteLocal->installEventFilter(this);
 
     m_pTimer->start(1000);
 }
@@ -354,17 +352,33 @@ void MeetingDialog::removeMember(int userId)
     ui->lw_memberList->takeItem(row);
     delete item;
     m_mapUserIdToItem.erase(userId);
-    //远端视频画面清空
-    if (m_pVideoWrite) {
-        m_pVideoWrite->slot_clearFrame();
+    //远端视频画面清空（两路解码器）
+    if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
+    m_hasRemoteScreen = false;
+    if (m_pVideoDecoderScreen)
+        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_flushDecoder", Qt::QueuedConnection);
+}
+
+//清空远端摄像头视频
+void MeetingDialog::clearRemoteVideo()
+{
+    m_pVideoWriteLocal->setVisible(false);
+    if (!m_hasRemoteScreen && m_pVideoWrite) {
+        m_pVideoWrite->slot_clearFrame();  // 无远端屏幕时才清空主区域
+    }
+    // 同步清空解码器缓冲区，避免新旧分辨率帧混叠导致雪花
+    if (m_pVideoDecoder) {
+        QMetaObject::invokeMethod(m_pVideoDecoder, "slot_flushDecoder", Qt::QueuedConnection);
     }
 }
 
-//清空远端视频
-void MeetingDialog::clearRemoteVideo()
+//清空远端屏幕共享画面
+void MeetingDialog::clearRemoteScreenVideo()
 {
-    if (m_pVideoWrite) {
-        m_pVideoWrite->slot_clearFrame();
+    m_hasRemoteScreen = false;
+    if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
+    if (m_pVideoDecoderScreen) {
+        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_flushDecoder", Qt::QueuedConnection);
     }
 }
 
@@ -459,8 +473,8 @@ void MeetingDialog::on_pb_exit_clicked()
     // 正在录制则自动停止
     if (m_pRecorder && m_pRecorder->isRecording()) {
         m_pRecorder->stopRecording();
-        m_pRecordBtn->setText(QString::fromUtf8("开始录制"));
-        m_pRecordBtn->setStyleSheet(
+        ui->pb_record->setText(QString::fromUtf8("开始录制"));
+        ui->pb_record->setStyleSheet(
             "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
             "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
             "QPushButton:hover { background: #D3D4D9; }");
@@ -511,16 +525,49 @@ void MeetingDialog::on_pb_camera_clicked()
     if (m_isVideoOn) {
         // 跨线程调用：Video_Read 在 Worker 线程
         QMetaObject::invokeMethod(m_pVideoRead, "slot_closeVideo", Qt::BlockingQueuedConnection);
-        m_pVideoWriteLocal->setVisible(false);
+        // 若屏幕共享仍在则保持画中画，否则隐藏
+        if (!m_isScreenSharing) m_pVideoWriteLocal->setVisible(false);
         ui->pb_camera->setText(QString::fromUtf8("摄像头"));
         m_isVideoOn = false;
-        Q_EMIT sig_videoFrame(QByteArray()); // 空帧通知远端清空画面
+        Q_EMIT sig_videoFrame(QByteArray(), 0); // videoSource=0 通知远端清空摄像头画面
     } else {
-        // 跨线程调用：确保 QTimer::start() 在 Worker 线程执行
+        // 不再关屏幕共享，两者可同时使用
         QMetaObject::invokeMethod(m_pVideoRead, "slot_openVideo", Qt::QueuedConnection);
         m_pVideoWriteLocal->setVisible(true);
+        updateVideoLayout();  // 画中画定位到右上角
         ui->pb_camera->setText(QString::fromUtf8("关闭摄像头"));
         m_isVideoOn = true;
+    }
+}
+
+//屏幕共享
+void MeetingDialog::on_pb_screenShare_clicked()
+{
+    if (m_isScreenSharing) {
+        // 停止屏幕共享
+        QMetaObject::invokeMethod(m_pScreenShare, "slot_closeScreen", Qt::BlockingQueuedConnection);
+        m_pVideoWrite->slot_clearFrame();  // 清空主视频区
+        // 若摄像头仍开着则保持画中画可见
+        if (!m_isVideoOn) m_pVideoWriteLocal->setVisible(false);
+        ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
+        ui->pb_screenShare->setStyleSheet(
+            "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
+            "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
+            "QPushButton:hover { background: #D3D4D9; }");
+        m_isScreenSharing = false;
+        Q_EMIT sig_videoFrame(QByteArray(), 1); // videoSource=1 通知远端清空屏幕画面
+    } else {
+        // 不再关摄像头，两者可同时使用
+        // 若摄像头开着，画中画显示本地/远端摄像头；否则隐藏
+        m_pVideoWriteLocal->setVisible(m_isVideoOn);
+        if (m_isVideoOn) updateVideoLayout();
+        QMetaObject::invokeMethod(m_pScreenShare, "slot_openScreen", Qt::QueuedConnection);
+        ui->pb_screenShare->setText(QString::fromUtf8("停止共享"));
+        ui->pb_screenShare->setStyleSheet(
+            "QPushButton { background: #1677FF; color: white; border-radius: 8px; font-size: 14px;"
+            "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
+            "QPushButton:hover { background: #4096FF; }");
+        m_isScreenSharing = true;
     }
 }
 
@@ -536,14 +583,14 @@ void MeetingDialog::slot_timerTick()
 }
 
 //录制切换
-void MeetingDialog::slot_recordToggle()
+void MeetingDialog::on_pb_record_clicked()
 {
     if (!m_pRecorder) return;
 
     if (m_pRecorder->isRecording()) {
         m_pRecorder->stopRecording();
-        m_pRecordBtn->setText(QString::fromUtf8("开始录制"));
-        m_pRecordBtn->setStyleSheet(
+        ui->pb_record->setText(QString::fromUtf8("开始录制"));
+        ui->pb_record->setStyleSheet(
             "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
             "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
             "QPushButton:hover { background: #D3D4D9; }");
@@ -553,8 +600,8 @@ void MeetingDialog::slot_recordToggle()
         QString filePath = QCoreApplication::applicationDirPath()
                            + "/records/recording_" + timestamp + ".wav";
         if (m_pRecorder->startRecording(filePath)) {
-            m_pRecordBtn->setText(QString::fromUtf8("停止录制"));
-            m_pRecordBtn->setStyleSheet(
+            ui->pb_record->setText(QString::fromUtf8("停止录制"));
+            ui->pb_record->setStyleSheet(
                 "QPushButton { background: #FF4D4F; color: white; border-radius: 8px; font-size: 14px;"
                 "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
                 "QPushButton:hover { background: #FF7875; }");
@@ -564,7 +611,7 @@ void MeetingDialog::slot_recordToggle()
 }
 
 //播放录制文件
-void MeetingDialog::slot_playRecording()
+void MeetingDialog::on_pb_playRecording_clicked()
 {
     if (!m_pPlayer) return;
 
@@ -577,4 +624,30 @@ void MeetingDialog::slot_playRecording()
 
     m_pPlayer->play(filePath);
     appendSystemMsg(QString::fromUtf8("播放录制: ") + filePath);
+}
+
+bool MeetingDialog::eventFilter(QObject* obj, QEvent* event)
+{
+    if (event->type() == QEvent::MouseButtonDblClick) {
+        // 双击视频区（含 OpenGL 子控件）切换侧边栏显隐
+        m_isSidebarVisible = !m_isSidebarVisible;
+        ui->wdg_sidebar->setVisible(m_isSidebarVisible);
+        return true;
+    }
+    if (obj == ui->wdg_videoArea && event->type() == QEvent::Resize) {
+        // 画中画随父容器大小变化重新定位到右上角
+        updateVideoLayout();
+    }
+    return QWidget::eventFilter(obj, event);
+}
+
+//画中画覆盖层定位：右上角 10px margin
+void MeetingDialog::updateVideoLayout()
+{
+    if (!m_pVideoWriteLocal || !ui->wdg_videoArea) return;
+    int margin = 10;
+    int x = ui->wdg_videoArea->width() - m_pVideoWriteLocal->width() - margin;
+    int y = margin;
+    m_pVideoWriteLocal->move(x, y);
+    m_pVideoWriteLocal->raise();
 }

@@ -15,7 +15,7 @@ Video_Read::Video_Read(QObject *parent) : QObject(parent),
     m_hat.load(":/images/hat.png");
 
 #ifdef USE_H264
-    m_pH264Encoder = new H264Encoder(IMAGE_WIDTH, IMAGE_HEIGHT, this);
+    m_pH264Encoder = new H264Encoder(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE, this);
     // QByteArray 跨线程安全深拷贝，消除竞态
     connect(m_pH264Encoder, &H264Encoder::sig_encodedPacket, this,
             [this](const char* data, int len) {
@@ -175,6 +175,10 @@ void Video_Read::slot_openVideo()
     }
     //初始化人脸检测（加载级联文件）
     MyFaceDetect::FaceDetectInit();
+    // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
+#ifdef USE_H264
+    if (m_pH264Encoder) m_pH264Encoder->slot_requestKeyFrame();
+#endif
     if (m_pTimer) m_pTimer->start(1000 / FRAME_RATE);
     if (m_pConsumeTimer) m_pConsumeTimer->start(1000 / FRAME_RATE);
 }

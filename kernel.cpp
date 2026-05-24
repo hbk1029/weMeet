@@ -600,7 +600,7 @@ void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
 }
 
 //发送会议视频
-void Kernel::slot_meetingVideo(QByteArray data)
+void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 {
     if (m_currentMeetingId == 0) return;
     int len = data.size();
@@ -611,15 +611,18 @@ void Kernel::slot_meetingVideo(QByteArray data)
 #ifdef USE_H264
     rq.codec = 1;
 #endif
+    rq.videoSource = videoSource;  // 直接使用传入标记，不再从 isScreenSharing() 推导
     static int sendCount = 0;
     if (++sendCount <= 3 || sendCount % 30 == 0)
         fprintf(stderr, "[SEND] video frame #%d dataLen=%d codec=%d\n", sendCount, len, rq.codec);
     if (len > (int)sizeof(rq.data)) return;
     if (len > 0) memcpy(rq.data, data.constData(), len);
-    m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
+    // 变长发送：只发头部 + 实际数据（对齐音频发送模式，避免每帧发满 32KB）
+    int sendLen = sizeof(rq) - sizeof(rq.data) + (len > 0 ? len : 0);
+    m_pMediator->sendData((char*)&rq, sendLen, 0);
 }
 
-//处理会议视频接收
+//处理会议视频接收（根据 videoSource 分流到不同解码器）
 void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
 {
     Q_UNUSED(from);
@@ -627,14 +630,30 @@ void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
     if (!m_pMeetingDlg) return;
     static int recvCount = 0; recvCount++;
     if (recvCount <= 3 || recvCount % 30 == 0)
-        TRACE("VIDEO_NOTIFY #%d dataLen=%d codec=%d", recvCount, rq->dataLen, rq->codec);
+        TRACE("VIDEO_NOTIFY #%d dataLen=%d codec=%d source=%d",
+              recvCount, rq->dataLen, rq->codec, rq->videoSource);
+    // 空帧：根据 videoSource 清空对应画面
     if (rq->dataLen == 0) {
-        TRACE("VIDEO_NOTIFY clear frame");
-        m_pMeetingDlg->clearRemoteVideo();
+        if (rq->videoSource == 1) {
+            TRACE("VIDEO_NOTIFY clear screen frame");
+            m_pMeetingDlg->clearRemoteScreenVideo();
+        } else {
+            TRACE("VIDEO_NOTIFY clear camera frame");
+            m_pMeetingDlg->clearRemoteVideo();
+        }
         return;
     }
-    // 通过 VideoDecoder Worker 线程解码（跨线程调用）
-    VideoDecoder* decoder = m_pMeetingDlg->getVideoDecoder();
+    // 仅处理 H.264 编码帧，JPEG 已废弃
+    if (rq->codec != 1) {
+        static int skipCount = 0;
+        if (++skipCount <= 3)
+            TRACE("VIDEO_NOTIFY unsupported codec=%d", rq->codec);
+        return;
+    }
+    // 根据 videoSource 选择解码器：0=摄像头, 1=屏幕共享
+    VideoDecoder* decoder = (rq->videoSource == 1)
+        ? m_pMeetingDlg->getVideoDecoderScreen()
+        : m_pMeetingDlg->getVideoDecoder();
     if (decoder) {
         QByteArray packetData(rq->data, rq->dataLen);
         QMetaObject::invokeMethod(decoder, "slot_decodePacket", Qt::QueuedConnection,

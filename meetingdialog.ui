@@ -3,7 +3,7 @@
  <class>MeetingDialog</class>
  <widget class="QWidget" name="MeetingDialog">
   <property name="geometry">
-   <rect><x>0</x><y>0</y><width>960</width><height>640</height></rect>
+   <rect><x>0</x><y>0</y><width>1100</width><height>680</height></rect>
   </property>
   <property name="minimumSize">
    <size><width>900</width><height>600</height></size>
@@ -20,6 +20,7 @@
    <property name="topMargin"><number>0</number></property>
    <property name="rightMargin"><number>0</number></property>
    <property name="bottomMargin"><number>0</number></property>
+   <!-- ===== 顶栏 ===== -->
    <item>
     <widget class="QWidget" name="wdg_topBar">
      <property name="minimumSize"><size><width>0</width><height>52</height></size></property>
@@ -73,66 +74,103 @@ QPushButton:hover { background: #F0F5FF; }</string>
      </layout>
     </widget>
    </item>
+   <!-- ===== 主内容区：左视频 + 右边栏 ===== -->
    <item>
-    <widget class="QWidget" name="wdg_videoArea">
-     <property name="minimumSize">
-      <size><width>0</width><height>0</height></size>
-     </property>
-     <property name="maximumSize">
-      <size><width>16777215</width><height>240</height></size>
-     </property>
-     <property name="styleSheet">
-      <string>QWidget#wdg_videoArea { background: #1A1A2E; }</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QSplitter" name="splitter_main">
-     <property name="orientation"><enum>Qt::Horizontal</enum></property>
-     <property name="handleWidth"><number>1</number></property>
-     <property name="styleSheet"><string>QSplitter::handle { background: #E5E6EB; }</string></property>
-     <widget class="QWidget" name="wdg_memberPanel">
-      <property name="minimumSize"><size><width>200</width><height>0</height></size></property>
-      <property name="maximumSize"><size><width>280</width><height>16777215</height></size></property>
-      <layout class="QVBoxLayout" name="vl_memberPanel">
-       <property name="leftMargin"><number>12</number></property>
-       <property name="topMargin"><number>12</number></property>
-       <property name="rightMargin"><number>12</number></property>
-       <property name="bottomMargin"><number>12</number></property>
-       <item>
-        <widget class="QLabel" name="lb_memberTitle">
-         <property name="text"><string>成员</string></property>
-         <property name="styleSheet"><string>font-size: 14px; font-weight: bold; color: #333; font-family: Microsoft YaHei; padding-bottom: 8px;</string></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QListWidget" name="lw_memberList">
-         <property name="styleSheet">
-          <string>QListWidget { background: white; border-radius: 12px; border: none; padding: 8px; }
+    <layout class="QHBoxLayout" name="hl_content">
+     <property name="spacing"><number>0</number></property>
+     <property name="leftMargin"><number>0</number></property>
+     <property name="topMargin"><number>0</number></property>
+     <property name="rightMargin"><number>0</number></property>
+     <property name="bottomMargin"><number>0</number></property>
+     <!-- 左侧：视频区，自动拉伸占满 -->
+     <item>
+      <widget class="QWidget" name="wdg_videoArea">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="styleSheet">
+        <string>QWidget#wdg_videoArea { background: #1A1A2E; }</string>
+       </property>
+      </widget>
+     </item>
+     <!-- 右侧：边栏（成员+聊天），固定 320px -->
+     <item>
+      <widget class="QWidget" name="wdg_sidebar">
+       <property name="minimumSize"><size><width>320</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>320</width><height>16777215</height></size></property>
+       <property name="styleSheet"><string>QWidget#wdg_sidebar { background: white; border-left: 1px solid #E5E6EB; }</string></property>
+       <layout class="QVBoxLayout" name="vl_sidebar">
+        <property name="spacing"><number>0</number></property>
+        <property name="leftMargin"><number>0</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+        <!-- 成员区（上半部分） -->
+        <item>
+         <widget class="QWidget" name="wdg_memberPanel">
+          <property name="minimumSize"><size><width>0</width><height>0</height></size></property>
+          <layout class="QVBoxLayout" name="vl_memberPanel">
+           <property name="leftMargin"><number>12</number></property>
+           <property name="topMargin"><number>12</number></property>
+           <property name="rightMargin"><number>12</number></property>
+           <property name="bottomMargin"><number>8</number></property>
+           <item>
+            <widget class="QLabel" name="lb_memberTitle">
+             <property name="text"><string>成员</string></property>
+             <property name="styleSheet"><string>font-size: 14px; font-weight: bold; color: #333; font-family: Microsoft YaHei; padding-bottom: 8px;</string></property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="lw_memberList">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+               <horstretch>0</horstretch>
+               <verstretch>1</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="styleSheet">
+              <string>QListWidget { background: #F5F6FA; border-radius: 12px; border: none; padding: 8px; }
 QListWidget::item { padding: 6px 0; border: none; }</string>
-         </property>
-        </widget>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="wdg_msgPanel">
-      <layout class="QVBoxLayout" name="vl_msgPanel">
-       <property name="leftMargin"><number>12</number></property>
-       <property name="topMargin"><number>12</number></property>
-       <property name="rightMargin"><number>12</number></property>
-       <property name="bottomMargin"><number>12</number></property>
-       <item>
-        <widget class="QTextBrowser" name="tb_messages">
-         <property name="styleSheet">
-          <string>QTextBrowser { background: white; border-radius: 12px; border: none; padding: 12px; font-size: 14px; font-family: Microsoft YaHei; color: #333; }</string>
-         </property>
-         <property name="openExternalLinks"><bool>false</bool></property>
-        </widget>
-       </item>
-      </layout>
-     </widget>
-    </widget>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <!-- 聊天区（下半部分） -->
+        <item>
+         <widget class="QWidget" name="wdg_msgPanel">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+            <horstretch>0</horstretch>
+            <verstretch>2</verstretch>
+           </sizepolicy>
+          </property>
+          <layout class="QVBoxLayout" name="vl_msgPanel">
+           <property name="leftMargin"><number>12</number></property>
+           <property name="topMargin"><number>8</number></property>
+           <property name="rightMargin"><number>12</number></property>
+           <property name="bottomMargin"><number>12</number></property>
+           <item>
+            <widget class="QTextBrowser" name="tb_messages">
+             <property name="styleSheet">
+              <string>QTextBrowser { background: #F5F6FA; border-radius: 12px; border: none; padding: 12px; font-size: 14px; font-family: Microsoft YaHei; color: #333; }</string>
+             </property>
+             <property name="openExternalLinks"><bool>false</bool></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+    </layout>
    </item>
+   <!-- ===== 输入栏 ===== -->
    <item>
     <widget class="QWidget" name="wdg_inputBar">
      <property name="minimumSize"><size><width>0</width><height>52</height></size></property>
@@ -167,6 +205,7 @@ QPushButton:hover { background: #4096FF; }</string>
      </layout>
     </widget>
    </item>
+   <!-- ===== 控制栏 ===== -->
    <item>
     <widget class="QWidget" name="wdg_controlBar">
      <property name="minimumSize"><size><width>0</width><height>56</height></size></property>
@@ -204,6 +243,28 @@ QPushButton:hover { background: #E5E6EB; }</string>
        </widget>
       </item>
       <item>
+       <widget class="QPushButton" name="pb_screenShare">
+        <property name="text"><string>屏幕共享</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px; font-family: Microsoft YaHei; border: none; padding: 8px 16px; }
+QPushButton:hover { background: #D3D4D9; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QComboBox" name="cb_funnyPic">
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QComboBox { border: 1px solid #E5E6EB; border-radius: 8px; padding: 6px 12px; font-size: 14px; font-family: Microsoft YaHei; background: white; }
+QComboBox:hover { border-color: #1677FF; }</string>
+        </property>
+        <item><property name="text"><string>无</string></property></item>
+        <item><property name="text"><string>兔耳朵</string></property></item>
+        <item><property name="text"><string>帽子</string></property></item>
+       </widget>
+      </item>
+      <item>
        <spacer name="hs_controlMid">
         <property name="orientation"><enum>Qt::Horizontal</enum></property>
         <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
@@ -216,6 +277,37 @@ QPushButton:hover { background: #E5E6EB; }</string>
         <property name="styleSheet">
          <string>QPushButton { background: #E5E6EB; color: #666; border-radius: 8px; font-size: 14px; font-family: Microsoft YaHei; border: none; padding: 8px 28px; }
 QPushButton:hover { background: #D0D1D5; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_endMeeting">
+        <property name="text"><string>结束会议</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="visible"><bool>false</bool></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #FF4D4F; color: white; border-radius: 8px; font-size: 14px; font-family: Microsoft YaHei; border: none; padding: 8px 28px; }
+QPushButton:hover { background: #FF7875; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_record">
+        <property name="text"><string>开始录制</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px; font-family: Microsoft YaHei; border: none; padding: 8px 16px; }
+QPushButton:hover { background: #D3D4D9; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_playRecording">
+        <property name="text"><string>播放录制</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px; font-family: Microsoft YaHei; border: none; padding: 8px 16px; }
+QPushButton:hover { background: #D3D4D9; }</string>
         </property>
        </widget>
       </item>

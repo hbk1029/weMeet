@@ -11,7 +11,7 @@ extern "C" {
 #include "libavutil/dict.h"
 }
 
-H264Encoder::H264Encoder(int width, int height, QObject *parent)
+H264Encoder::H264Encoder(int width, int height, int bitrate, QObject *parent)
     : QObject(parent)
     , m_pCodecCtx(nullptr)
     , m_pFrame(nullptr)
@@ -20,6 +20,7 @@ H264Encoder::H264Encoder(int width, int height, QObject *parent)
     , m_width(width)
     , m_height(height)
     , m_pts(0)
+    , m_requestKeyFrame(false)
 {
     AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_H264);
     if (!codec) {
@@ -38,7 +39,7 @@ H264Encoder::H264Encoder(int width, int height, QObject *parent)
         return;
     }
 
-    m_pCodecCtx->bit_rate = 400000;
+    m_pCodecCtx->bit_rate = bitrate;
     m_pCodecCtx->width = m_width;
     m_pCodecCtx->height = m_height;
     m_pCodecCtx->time_base = (AVRational){1, FRAME_RATE};  // 与摄像头采集帧率对齐
@@ -50,8 +51,9 @@ H264Encoder::H264Encoder(int width, int height, QObject *parent)
 
     // 按参考项目方式用 av_dict_set, 通过 avcodec_open2 传入参数
     AVDictionary* opts = nullptr;
-    av_dict_set(&opts, "preset", "superfast", 0);
+    av_dict_set(&opts, "preset", "fast", 0);       // 比 veryfast 压缩率更好，CPU 增幅可控
     av_dict_set(&opts, "tune", "zerolatency", 0);
+    av_dict_set(&opts, "profile", "baseline", 0);  // 兼容性最佳，无 B 帧
 
     if (avcodec_open2(m_pCodecCtx, codec, &opts) < 0) {
         fprintf(stderr, "[H264] Failed to open codec\n");
@@ -83,7 +85,7 @@ H264Encoder::H264Encoder(int width, int height, QObject *parent)
     m_pSwsCtx = sws_getContext(
         m_width, m_height, AV_PIX_FMT_RGB24,
         m_width, m_height, AV_PIX_FMT_YUV420P,
-        SWS_BILINEAR, nullptr, nullptr, nullptr);
+        SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!m_pSwsCtx) {
         fprintf(stderr, "[H264] Failed to create sws context\n");
     }
@@ -108,6 +110,11 @@ H264Encoder::~H264Encoder()
 }
 
 void H264Encoder::setPts(int64_t pts) { m_pts = pts; }
+
+void H264Encoder::slot_requestKeyFrame()
+{
+    m_requestKeyFrame = true;
+}
 
 void H264Encoder::slot_encode(const cv::Mat& bgrFrame)
 {
@@ -142,6 +149,11 @@ void H264Encoder::slot_encode(const cv::Mat& bgrFrame)
     av_frame_free(&pTmpYUV);
 
     m_pFrame->pts = m_pts;
+    // 强制关键帧：切换视频源后第一帧必须为 IDR，确保解码器能立即获取 SPS/PPS
+    if (m_requestKeyFrame) {
+        m_pFrame->pict_type = AV_PICTURE_TYPE_I;
+        m_requestKeyFrame = false;
+    }
 
     int ret = avcodec_send_frame(m_pCodecCtx, m_pFrame);
     if (ret < 0) {

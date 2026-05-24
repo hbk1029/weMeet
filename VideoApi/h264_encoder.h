@@ -28,7 +28,7 @@ class H264Encoder : public QObject
 {
     Q_OBJECT
 public:
-    explicit H264Encoder(int width, int height, QObject *parent = nullptr);
+    explicit H264Encoder(int width, int height, int bitrate = 400000, QObject *parent = nullptr);
     ~H264Encoder();
 
 signals:
@@ -39,6 +39,7 @@ public:
 
 public slots:
     void slot_encode(const cv::Mat& bgrFrame);
+    void slot_requestKeyFrame();  // 请求下一帧编码为 IDR（切换视频源时调用）
 
 private:
     AVCodecContext* m_pCodecCtx;
@@ -48,6 +49,7 @@ private:
     int m_width;
     int m_height;
     int64_t m_pts;
+    bool m_requestKeyFrame;  // 下一帧强制 IDR
 };
 
 #endif // USE_H264

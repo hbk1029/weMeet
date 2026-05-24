@@ -48,6 +48,18 @@ void VideoDecoder::slot_decodePacket(QByteArray data)
     processQueue();
 }
 
+void VideoDecoder::slot_flushDecoder()
+{
+    qDebug() << "[VideoDecoder] 完全重初始化解码器（切换视频源）";
+    // 清空待解码队列
+    m_queueMutex.lock();
+    m_packetQueue.clear();
+    m_queueMutex.unlock();
+    // 完全释放并标记未就绪，下个关键帧到达时自动懒初始化
+    releaseH264Decoder();
+    // m_isDecoderReady 已在 releaseH264Decoder() 中置 false
+}
+
 void VideoDecoder::processQueue()
 {
     // 首次调用时懒初始化解码器
@@ -102,13 +114,13 @@ void VideoDecoder::processQueue()
         if (lastFrameTime != 0 && now - lastFrameTime < 20) continue;
         lastFrameTime = now;
 
+        int width = m_pDecFrame->width;
+        int height = m_pDecFrame->height;
+
         static int decodedCount = 0; decodedCount++;
         if (decodedCount <= 3 || decodedCount % 30 == 0)
             qDebug() << "[VideoDecoder] 解码帧 #" << decodedCount
-                     << m_pDecFrame->width << "x" << m_pDecFrame->height;
-
-        int width = m_pDecFrame->width;
-        int height = m_pDecFrame->height;
+                     << width << "x" << height;
 
         // 确保 SwsContext 与当前帧尺寸匹配
         ensureSwsContext(width, height, (AVPixelFormat)m_pDecFrame->format);
@@ -167,6 +179,8 @@ void VideoDecoder::releaseH264Decoder()
         sws_freeContext(m_pSwsCtx);
         m_pSwsCtx = nullptr;
     }
+    m_lastWidth = 0;
+    m_lastHeight = 0;
     if (m_pDecFrame) {
         av_frame_free(&m_pDecFrame);
         m_pDecFrame = nullptr;
@@ -190,7 +204,7 @@ void VideoDecoder::ensureSwsContext(int width, int height, AVPixelFormat fmt)
     }
     m_pSwsCtx = sws_getContext(width, height, fmt,
                                width, height, AV_PIX_FMT_RGB32,
-                               SWS_BILINEAR, nullptr, nullptr, nullptr);
+                               SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!m_pSwsCtx) {
         qDebug() << "[VideoDecoder] sws_getContext 失败";
     } else {

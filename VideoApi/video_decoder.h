@@ -37,6 +37,8 @@ public:
 public slots:
     // 主线程投递编码数据（通过 QMetaObject::invokeMethod 跨线程调用）
     void slot_decodePacket(QByteArray data);
+    // 清空解码器内部缓冲区（切换视频源时调用，避免新旧分辨率帧混叠）
+    void slot_flushDecoder();
 
 signals:
     // Worker 线程解码完成后发射，QImage 跨线程安全深拷贝

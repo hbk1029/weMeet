@@ -11,9 +11,9 @@
 #include "h264_encoder.h"
 #include "frame_buffer.h"
 
-//图片的宽高
-#define IMAGE_WIDTH (320)
-#define IMAGE_HEIGHT (240)
+//图片的宽高（提升到 640×480，改善远端画质）
+#define IMAGE_WIDTH (640)
+#define IMAGE_HEIGHT (480)
 
 //萌拍类型
 enum funnyPic_type { fp_none = 0, fp_tuer = 1, fp_hat = 2 };
