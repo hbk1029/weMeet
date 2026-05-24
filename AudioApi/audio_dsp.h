@@ -1,15 +1,20 @@
 #pragma once
-/* AudioDSP — SpeexDSP 音频处理封装（AEC回声消除 + 降噪 + AGC）
+/* AudioDSP — SpeexDSP 音频处理封装（AEC回声消除 + 降噪）
  *
  * 依赖：libspeexdsp.dll（speex_echo.h / speex_preprocess.h）
  * 调用流程：
  *   1. init(48000, 960) → 创建 AEC + 预处理状态
- *   2. 每帧: processPlayback(farPcm) → 喂回声参考
- *   3. 每帧: processCapture(nearPcm) → AEC + 降噪 + AGC（原地修改）
+ *   2. 播放线程: queuePlayback(farPcm) → 入队环形缓冲
+ *   3. 采集线程: processCapture(nearPcm) → 先消费缓冲同步喂 AEC，再 AEC + 降噪
  *   4. 退出时: destroy() → 释放资源
+ *
+ * 设计要点：播放和采集在不同 SDL 线程，通过环形缓冲同步时序，
+ * 确保 speex_echo_playback 总是在 speex_echo_capture 之前调用。
  */
 
 #include <QObject>
+#include <QMutex>
+#include <QVector>
 #include "speex/speex_echo.h"
 #include "speex/speex_preprocess.h"
 
@@ -20,36 +25,29 @@ public:
     explicit AudioDSP(QObject* parent = nullptr);
     ~AudioDSP() override;
 
-    /* 初始化 DSP 引擎
-     * @param sampleRate   采样率（Hz），如 48000
-     * @param frameSamples 每帧采样数，如 960（48kHz 下 20ms）
-     * @return true 成功, false 失败
-     */
     bool init(int sampleRate, int frameSamples);
 
-    /* 处理麦克风采集路径（原地修改）
-     * 执行：AEC 回声消除 → 降噪 → AGC
-     * @param pcm 输入/输出 PCM 数据（spx_int16_t[frameSamples]）
-     */
+    /* 采集路径处理（原地修改），内部自动消费播放缓冲同步 AEC */
     void processCapture(spx_int16_t* pcm);
 
-    /* 喂入远端音频作为回声参考
-     * @param pcm 远端播放的 PCM 数据（spx_int16_t[frameSamples]）
-     */
-    void processPlayback(const spx_int16_t* pcm);
+    /* 播放线程调用：将远端 PCM 入队环形缓冲（线程安全）
+     * 仅供 SDL 播放回调使用，不直接调 speex_echo_playback */
+    void queuePlayback(const spx_int16_t* pcm);
 
-    /* 喂入静音帧作为回声参考（远端无音频时调用，避免 AEC 内部缓冲区耗尽）
-     * @param samples 静音采样数 */
-    void processPlaybackSilence(int samples);
+    /* 采集线程调用：将缓冲中的远端 PCM 喂给 AEC（在 processCapture 前自动调用）
+     * 也可在远端静音时外部显式调用补充静音帧 */
+    void feedPlaybackToAec();
 
-    /* 重置 DSP 状态（设备切换后调用） */
+    /* 喂入静音帧作为回声参考（环形缓冲为空时自动补充） */
+    void feedPlaybackSilence(int samples);
+
     void reset();
-
-    /* 释放 DSP 资源 */
     void destroy();
-
-    /* 是否已初始化 */
     bool isInit() const { return m_isInit; }
+
+    // 保留旧接口兼容（内部转调 queuePlayback）
+    void processPlayback(const spx_int16_t* pcm);
+    void processPlaybackSilence(int samples);
 
 private:
     SpeexEchoState*       m_pEchoState = nullptr;
@@ -57,5 +55,12 @@ private:
     int m_frameSamples = 0;
     int m_sampleRate   = 0;
     bool m_isInit      = false;
-    QByteArray m_silence;  // 预分配静音帧，processCapture 内部自动补 AEC 参考
+    QByteArray m_silence;
+
+    // 播放环形缓冲：容量 30 帧（600ms），覆盖 AEC filter 500ms + 缓冲余量
+    static constexpr int kPlaybackBufCap = 30;
+    QVector<spx_int16_t> m_playbackBuf;
+    int m_pbWriteIdx = 0;
+    int m_pbFrameCount = 0;  // 缓冲中的帧数
+    QMutex m_pbMutex;
 };

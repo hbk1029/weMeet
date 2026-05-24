@@ -67,7 +67,8 @@ void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
     cbCount++;
     if (cbCount <= 3) TRACE("AUDIO_CAP cb #%d len=%d thread=%lu", cbCount, len, GetCurrentThreadId());
 
-    // DSP 处理：AEC 回声消除 + 降噪 + AGC（原地修改 PCM）
+    // DSP 处理：AEC 回声消除 + 降噪（原地修改 PCM）
+    // feedPlaybackToAec 在 processCapture 内部自动调用，确保播放参考先于采集消费
     if (audio->m_pDSP && audio->m_pDSP->isInit()) {
         audio->m_pDSP->processCapture(reinterpret_cast<spx_int16_t*>(stream));
     }

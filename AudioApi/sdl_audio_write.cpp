@@ -35,6 +35,10 @@ SDLAudioWrite::SDLAudioWrite(QObject *parent)
         qDebug() << "SDLAudioWrite: Failed to open audio device:" << SDL_GetError();
         return;
     }
+    qDebug() << "[AUDIO_OUT] 设备已打开: freq=" << obtainedSpec.freq
+             << "channels=" << (int)obtainedSpec.channels
+             << "samples=" << obtainedSpec.samples
+             << "format=" << obtainedSpec.format;
 
     // 创建 Opus 解码器，解码后 PCM 直接入队播放
     m_pOpusDecoder = new OpusDecoder(this);
@@ -72,7 +76,7 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
             } else {
                 if (playCbCount <= 3 || playCbCount % 100 == 0)
                     TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", playCbCount, qsz, kPreBufTarget);
-                // 预缓冲期也喂静音给 AEC，避免单麦场景下采集端 AEC 缺参考帧
+                // 预缓冲期也喂静音给 AEC 环形缓冲，避免单麦场景下采集端 AEC 缺参考帧
                 if (audio->m_pDSP && audio->m_pDSP->isInit()) {
                     audio->m_pDSP->processPlaybackSilence(len / 2);
                 }
@@ -87,9 +91,14 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
             if (mixLen > len) mixLen = len;
             SDL_MixAudioFormat(stream, (Uint8*)recvBuffer.data(), AUDIO_S16LSB,
                               mixLen, SDL_MIX_MAXVOLUME);
-            // 将实际播放的远端 PCM 喂给 AEC 作为回声参考
+            // 远端 PCM 入队 AEC 环形缓冲（采集线程消费时自动对齐时序）
             if (audio->m_pDSP && audio->m_pDSP->isInit()) {
-                audio->m_pDSP->processPlayback(reinterpret_cast<const spx_int16_t*>(recvBuffer.constData()));
+                audio->m_pDSP->queuePlayback(reinterpret_cast<const spx_int16_t*>(recvBuffer.constData()));
+            }
+        } else {
+            // 队列为空时喂静音帧给 AEC，避免单麦场景下 AEC 缺参考帧
+            if (audio->m_pDSP && audio->m_pDSP->isInit()) {
+                audio->m_pDSP->processPlaybackSilence(len / 2);
             }
         }
     }
