@@ -166,7 +166,7 @@ void Video_Read::slot_openVideo()
     }
     //初始化人脸检测（加载级联文件）
     MyFaceDetect::FaceDetectInit();
-    if (m_pTimer) m_pTimer->start(1000 / FRAME_RATE - 10);
+    if (m_pTimer) m_pTimer->start(1000 / FRAME_RATE);
 }
 
 void Video_Read::slot_closeVideo()
