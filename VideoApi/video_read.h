@@ -9,6 +9,7 @@
 #include <vector>
 #include "common.h"
 #include "h264_encoder.h"
+#include "frame_buffer.h"
 
 //图片的宽高
 #define IMAGE_WIDTH (320)
@@ -37,6 +38,7 @@ public slots:
     void slot_setFaceDetect(bool on);
     //萌拍类型 0=无 1=兔耳朵 2=帽子
     void slot_setFunnyPic(int type);
+    void slot_consumeFrame();  // 从 FrameBuffer 取最新帧送入编码器
 
 private slots:
     void slot_startTimerInThread();  // 在 Worker 线程中启动定时器
@@ -58,6 +60,8 @@ private:
 #ifdef USE_H264
     H264Encoder* m_pH264Encoder;
 #endif
+    FrameBuffer* m_pFrameBuffer;   // 采集→编码之间的帧缓冲队列
+    QTimer* m_pConsumeTimer;       // 消费定时器，定时从队列取帧编码
 };
 
 #endif // VIDEO_READ_H

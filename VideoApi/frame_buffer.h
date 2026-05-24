@@ -26,6 +26,19 @@ public:
         m_queue.enqueue(node);
     }
 
+    // 取出队列中最新的帧，跳过所有过期旧帧，保证实时性
+    bool popLatest(QByteArray& data, int64_t& pts) {
+        QMutexLocker locker(&m_mutex);
+        if (m_queue.isEmpty()) return false;
+        while (m_queue.size() > 1) {
+            m_queue.dequeue();  // 丢弃过期旧帧，只保留最新一帧
+        }
+        FrameNode node = m_queue.dequeue();
+        data = node.data;
+        pts = node.pts;
+        return true;
+    }
+
     bool pop(QByteArray& data, int64_t& pts) {
         QMutexLocker locker(&m_mutex);
         if (m_queue.isEmpty()) return false;

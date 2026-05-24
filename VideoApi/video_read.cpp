@@ -23,6 +23,10 @@ Video_Read::Video_Read(QObject *parent) : QObject(parent),
     });
 #endif
 
+    // 帧缓冲队列：采集线程快速入队，消费线程定时取最新帧编码
+    m_pFrameBuffer = new FrameBuffer(3);
+    m_pConsumeTimer = nullptr;
+
     // 将采集编码全部移到 Worker 线程，主线程仅处理 UI 信号
     m_pWorkerThread = new QThread(this);
     m_pWorkerThread->setObjectName("VideoCaptureThread");
@@ -47,6 +51,10 @@ void Video_Read::slot_startTimerInThread()
     // 在 Worker 线程中创建定时器，确保定时器事件在正确线程触发
     m_pTimer = new QTimer(this);
     connect(m_pTimer, &QTimer::timeout, this, &Video_Read::slot_getVideoFrame);
+
+    // 消费定时器：从 FrameBuffer 取最新帧送入编码器
+    m_pConsumeTimer = new QTimer(this);
+    connect(m_pConsumeTimer, &QTimer::timeout, this, &Video_Read::slot_consumeFrame);
 }
 
 //摄像头采集 → 人脸检测 → 萌拍 → H.264编码 → 发射信号（全部在 Worker 线程）
@@ -113,10 +121,11 @@ void Video_Read::slot_getVideoFrame()
                    rgbCopy.bits(), rgbCopy.bytesPerLine());
     cv::Mat frameBGR = matRgb.clone();  // 深拷贝脱离 QImage 内存
     cv::cvtColor(frameBGR, frameBGR, cv::COLOR_RGB2BGR);
-    // PTS 使用帧序号，配合编码器 time_base={1,FRAME_RATE} 即每帧递增1
-    m_pH264Encoder->setPts(m_frameCount);
+    // 入队到 FrameBuffer，由 slot_consumeFrame() 消费编码
+    QByteArray frameData(reinterpret_cast<const char*>(frameBGR.data),
+                          static_cast<int>(frameBGR.total() * frameBGR.elemSize()));
+    m_pFrameBuffer->push(frameData, m_frameCount);
     m_frameCount++;
-    m_pH264Encoder->slot_encode(frameBGR);
 
 #else
     // BGR → RGB
@@ -167,15 +176,18 @@ void Video_Read::slot_openVideo()
     //初始化人脸检测（加载级联文件）
     MyFaceDetect::FaceDetectInit();
     if (m_pTimer) m_pTimer->start(1000 / FRAME_RATE);
+    if (m_pConsumeTimer) m_pConsumeTimer->start(1000 / FRAME_RATE);
 }
 
 void Video_Read::slot_closeVideo()
 {
     if (m_pTimer) m_pTimer->stop();
+    if (m_pConsumeTimer) m_pConsumeTimer->stop();
     if (m_cap.isOpened()) {
         m_cap.release();
     }
     m_vecLastFace.clear();
+    m_pFrameBuffer->clear();
 }
 
 void Video_Read::slot_setFaceDetect(bool on)
@@ -192,4 +204,25 @@ void Video_Read::slot_setFunnyPic(int type)
     if (type == fp_none) {
         m_vecLastFace.clear();
     }
+}
+
+// 消费定时器回调：从 FrameBuffer 取最新帧送入 H.264 编码器
+// 队列中有多帧时跳过过期旧帧，只取最新帧保证实时性
+void Video_Read::slot_consumeFrame()
+{
+    QByteArray frameData;
+    int64_t pts;
+    if (!m_pFrameBuffer->popLatest(frameData, pts)) {
+        return;  // 队列为空，无新帧
+    }
+
+    // 从 QByteArray 重建 cv::Mat（浅拷贝，不拥有数据）
+    cv::Mat frameBGR(IMAGE_HEIGHT, IMAGE_WIDTH, CV_8UC3,
+                      const_cast<char*>(frameData.constData()));
+    if (frameBGR.empty()) return;
+
+    // slot_encode 内部通过 cvtColor/memcpy 复制数据，
+    // QByteArray 在函数返回前有效，生命周期安全
+    m_pH264Encoder->setPts(pts);
+    m_pH264Encoder->slot_encode(frameBGR);
 }
