@@ -28,7 +28,15 @@ class H264Encoder : public QObject
 {
     Q_OBJECT
 public:
-    explicit H264Encoder(int width, int height, int bitrate = 400000, QObject *parent = nullptr);
+    // profile: "baseline"(无CABAC) / "main"(CABAC)
+    // fps: 编码器 time_base={1,fps}
+    // tune: "zerolatency"(低延迟,摄像头) / "stillimage"(高清晰度,屏幕共享)
+    // preset: "fast"(默认) / "superfast"(屏幕共享,降低编码耗时防积压)
+    explicit H264Encoder(int width, int height, int bitrate = 400000,
+                         const char* profile = "baseline", int fps = 15,
+                         const char* tune = "zerolatency",
+                         const char* preset = "fast",
+                         QObject *parent = nullptr);
     ~H264Encoder();
 
 signals:
@@ -36,10 +44,12 @@ signals:
 
 public:
     void setPts(int64_t pts);
+    void resetCounters();  // 重置错误/帧计数器（启停时调用）
 
 public slots:
     void slot_encode(const cv::Mat& bgrFrame);
     void slot_requestKeyFrame();  // 请求下一帧编码为 IDR（切换视频源时调用）
+    void slot_flush();            // 排空编码器内部缓冲（停止时调用，发送残留包）
 
 private:
     AVCodecContext* m_pCodecCtx;
@@ -50,6 +60,11 @@ private:
     int m_height;
     int64_t m_pts;
     bool m_requestKeyFrame;  // 下一帧强制 IDR
+
+    // 可重置计数器（避免 static 导致启停后状态残留）
+    int m_sendErrCount = 0;
+    int m_recvErrCount = 0;
+    int m_encodedFrameCount = 0;
 };
 
 #endif // USE_H264

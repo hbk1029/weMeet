@@ -61,9 +61,11 @@ SOURCES += \
     VideoApi/opengl_render.cpp \
     VideoApi/h264_encoder.cpp \
     VideoApi/screen_share.cpp \
+    VideoApi/encode_worker.cpp \
     Mediator/INetMediator.cpp \
     Mediator/TCPClientMediator.cpp \
     Net/TCPClient.cpp \
+    Net/network_send_worker.cpp \
     addfrienddialog.cpp \
     friendrequestdialog.cpp \
     friendrequestlistdialog.cpp \
@@ -87,6 +89,7 @@ HEADERS += \
     Mediator/TCPClientMediator.h \
     Net/INet.h \
     Net/TCPClient.h \
+    Net/network_send_worker.h \
     Net/def.h \
     addfrienddialog.h \
     friendrequestdialog.h \
@@ -113,7 +116,9 @@ HEADERS += \
     VideoApi/video_decoder.h \
     VideoApi/opengl_render.h \
     VideoApi/h264_encoder.h \
-    VideoApi/screen_share.h
+    VideoApi/screen_share.h \
+    VideoApi/encode_worker.h \
+    VideoApi/frame_buffer.h
 
 FORMS += \
     addfrienddialog.ui \

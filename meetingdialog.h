@@ -59,6 +59,12 @@ public:
     VideoDecoder* getVideoDecoder() { return m_pVideoDecoder; }
     VideoDecoder* getVideoDecoderScreen() { return m_pVideoDecoderScreen; }  // 第二路解码器（屏幕共享）
     bool isScreenSharing() const { return m_isScreenSharing; }
+    // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
+    void requestCameraKeyFrame();
+    // 绑定网络层背压指针 → 传递给 ScreenShare
+    void bindNetBackpressure(std::atomic<int>* pDepth);
+    // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
+    bool isSendQueueBackpressured() const;
     //移除成员
     void removeMember(int userId);
     //清空远端视频

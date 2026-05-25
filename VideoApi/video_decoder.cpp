@@ -55,9 +55,13 @@ void VideoDecoder::slot_flushDecoder()
     m_queueMutex.lock();
     m_packetQueue.clear();
     m_queueMutex.unlock();
+    // 重置帧率控制和计数器（避免跨流残留）
+    m_lastFrameTime = 0;
+    m_decodedCount = 0;
+    m_errCount = 0;
+    m_errCount2 = 0;
     // 完全释放并标记未就绪，下个关键帧到达时自动懒初始化
     releaseH264Decoder();
-    // m_isDecoderReady 已在 releaseH264Decoder() 中置 false
 }
 
 void VideoDecoder::processQueue()
@@ -70,75 +74,76 @@ void VideoDecoder::processQueue()
         m_isDecoderReady = true;
     }
 
-    // 从队列取一帧
-    m_queueMutex.lock();
-    if (m_packetQueue.isEmpty()) {
-        m_queueMutex.unlock();
-        return;
-    }
-    QByteArray data = m_packetQueue.takeFirst();
-    m_queueMutex.unlock();
-
-    if (data.size() <= 2) return;
-
-    // --- H.264 解码 ---
-    AVPacket* pkt = av_packet_alloc();
-    pkt->data = (uint8_t*)data.constData();
-    pkt->size = data.size();
-
-    int ret = avcodec_send_packet(m_pDecCtx, pkt);
-    av_packet_free(&pkt);
-    if (ret < 0) {
-        static int errCount = 0;
-        if (++errCount <= 3)
-            qDebug() << "[VideoDecoder] avcodec_send_packet 失败:" << ret;
-        return;
-    }
-
-    // 一次 send 可能产生多个 frame
+    // 一次排空队列中所有待解码包，避免积压后集中渲染造成的"循环播放"效应
     while (true) {
-        ret = avcodec_receive_frame(m_pDecCtx, m_pDecFrame);
-        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
-            break;
+        m_queueMutex.lock();
+        if (m_packetQueue.isEmpty()) {
+            m_queueMutex.unlock();
+            return;
         }
+        QByteArray data = m_packetQueue.takeFirst();
+        m_queueMutex.unlock();
+
+        if (data.size() <= 2) continue;
+
+        // --- H.264 解码 ---
+        AVPacket* pkt = av_packet_alloc();
+        pkt->data = (uint8_t*)data.constData();
+        pkt->size = data.size();
+
+        int ret = avcodec_send_packet(m_pDecCtx, pkt);
+        av_packet_free(&pkt);
         if (ret < 0) {
-            static int errCount2 = 0;
-            if (++errCount2 <= 3)
-                qDebug() << "[VideoDecoder] avcodec_receive_frame 失败:" << ret;
-            break;
+            m_errCount++;
+            if (m_errCount <= 3)
+                qDebug() << "[VideoDecoder] avcodec_send_packet 失败:" << ret;
+            continue;
         }
 
-        // 非阻塞帧率控制：距上一帧不足 20ms 则跳过
-        static qint64 lastFrameTime = 0;
-        qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (lastFrameTime != 0 && now - lastFrameTime < 20) continue;
-        lastFrameTime = now;
+        // 一次 send 可能产生多个 frame
+        while (true) {
+            ret = avcodec_receive_frame(m_pDecCtx, m_pDecFrame);
+            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
+                break;
+            }
+            if (ret < 0) {
+                m_errCount2++;
+                if (m_errCount2 <= 3)
+                    qDebug() << "[VideoDecoder] avcodec_receive_frame 失败:" << ret;
+                break;
+            }
 
-        int width = m_pDecFrame->width;
-        int height = m_pDecFrame->height;
+            // 非阻塞帧率控制：距上一帧不足 20ms 则跳过（每实例独立，不跨流干扰）
+            qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (m_lastFrameTime != 0 && now - m_lastFrameTime < 20) continue;
+            m_lastFrameTime = now;
 
-        static int decodedCount = 0; decodedCount++;
-        if (decodedCount <= 3 || decodedCount % 30 == 0)
-            qDebug() << "[VideoDecoder] 解码帧 #" << decodedCount
-                     << width << "x" << height;
+            int width = m_pDecFrame->width;
+            int height = m_pDecFrame->height;
 
-        // 确保 SwsContext 与当前帧尺寸匹配
-        ensureSwsContext(width, height, (AVPixelFormat)m_pDecFrame->format);
+            m_decodedCount++;
+            if (m_decodedCount <= 3 || m_decodedCount % 30 == 0)
+                qDebug() << "[VideoDecoder] 解码帧 #" << m_decodedCount
+                         << width << "x" << height;
 
-        if (!m_pSwsCtx) continue;
+            // 确保 SwsContext 与当前帧尺寸匹配
+            ensureSwsContext(width, height, (AVPixelFormat)m_pDecFrame->format);
 
-        // YUV → RGB32
-        QImage rgbImage(width, height, QImage::Format_RGB32);
-        uint8_t* dstData[1] = { rgbImage.bits() };
-        int dstLinesize[1] = { (int)rgbImage.bytesPerLine() };
+            if (!m_pSwsCtx) continue;
 
-        sws_scale(m_pSwsCtx,
-                  m_pDecFrame->data, m_pDecFrame->linesize,
-                  0, height,
-                  dstData, dstLinesize);
+            // YUV → RGB32
+            QImage rgbImage(width, height, QImage::Format_RGB32);
+            uint8_t* dstData[1] = { rgbImage.bits() };
+            int dstLinesize[1] = { (int)rgbImage.bytesPerLine() };
 
-        // 发射解码图像到主线程（QImage 隐式共享，跨线程安全）
-        Q_EMIT sig_decodedImage(rgbImage);
+            sws_scale(m_pSwsCtx,
+                      m_pDecFrame->data, m_pDecFrame->linesize,
+                      0, height,
+                      dstData, dstLinesize);
+
+            // 发射解码图像到主线程（QImage 隐式共享，跨线程安全）
+            Q_EMIT sig_decodedImage(rgbImage);
+        }
     }
 }
 

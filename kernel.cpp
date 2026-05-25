@@ -44,6 +44,14 @@ Kernel::Kernel(QObject *parent) :
             connect(m_pMeetingDlg, &MeetingDialog::sig_meetingAudio, this, &Kernel::slot_meetingAudio);
             connect(m_pMeetingDlg, &MeetingDialog::sig_videoFrame, this, &Kernel::slot_meetingVideo);
             connect(m_pMeetingDlg, &MeetingDialog::sig_meetingEnd, this, &Kernel::slot_meetingEnd);
+
+            // 网络层丢摄像头帧 → 强制编码器输出 IDR（修复接收端 H.264 参考链断裂）
+            TCPClientMediator* mediator = static_cast<TCPClientMediator*>(m_pMediator);
+            connect(mediator, &TCPClientMediator::sig_cameraFrameDropped,
+                    m_pMeetingDlg, &MeetingDialog::requestCameraKeyFrame);
+
+            // 绑定全局背压指针 → 网络层积压时 ScreenShare 自动停止抓屏
+            m_pMeetingDlg->bindNetBackpressure(mediator->lowQueueDepthPtr());
         }
         m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
         m_pMeetingDlg->setUserName(m_name);
@@ -96,6 +104,18 @@ void Kernel::initConfig()
 
 
 //初始化数组
+// 重置所有日志计数器（新会议开始时调用）
+void Kernel::resetLogCounters() {
+    m_dispCount      = 0;
+    m_audioSendCount = 0;
+    m_audioSkipCount = 0;
+    m_audioOverflowCount = 0;
+    m_audioRecvCount = 0;
+    m_videoSendCount = 0;
+    m_videoRecvCount = 0;
+    m_videoSkipCount = 0;
+}
+
 void Kernel::setProtocol() {
     qDebug()<<__func__;
     //初始化为0
@@ -313,10 +333,10 @@ void Kernel::slot_dealData(char *data, int len, long from)
 {
     packType type = *(int*)data;
     // 仅对高频类型（音频/视频）抽样记录，避免日志爆炸
-    static int dispCount = 0; dispCount++;
+    m_dispCount++;
     bool isAV = (type == _DEF_MEETING_AUDIO_RQ || type == _DEF_MEETING_VIDEO_RQ);
-    if (!isAV || dispCount <= 3 || dispCount % 100 == 0)
-        TRACE("DISPATCH #%d type=%d len=%d isAV=%d", dispCount, type, len, isAV);
+    if (!isAV || m_dispCount <= 3 || m_dispCount % 100 == 0)
+        TRACE("DISPATCH #%d type=%d len=%d isAV=%d", m_dispCount, type, len, isAV);
 
     int index = type - _DEF_PROTOCOL_BASE - 1;
     if(index >= 0 && index < _DEF_PROTOCOL_COUNT){
@@ -375,6 +395,7 @@ void Kernel::dealMeetingCreateRs(char* data, int len, long from) {
     _STRU_MEETING_CREATE_RS* rs = (_STRU_MEETING_CREATE_RS*)data;
     if (rs->result == 0) {
         m_currentMeetingId = rs->meetingId;
+        resetLogCounters();  // 新会议开始，重置所有日志计数器
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, true);
     } else {
@@ -388,6 +409,7 @@ void Kernel::dealMeetingJoinRs(char* data, int len, long from) {
     _STRU_MEETING_JOIN_RS* rs = (_STRU_MEETING_JOIN_RS*)data;
     if (rs->result == 0) {
         m_currentMeetingId = rs->meetingId;
+        resetLogCounters();  // 加入新会议，重置所有日志计数器
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, rs->isCreator != 0);
     } else if (rs->result == 1) {
@@ -560,13 +582,13 @@ void Kernel::slot_meetingChat(QString content) {
 
 //发送会议音频
 void Kernel::slot_meetingAudio(const char* data, int len) {
-    static int sendCount = 0; sendCount++;
-    if (sendCount <= 3 || sendCount % 100 == 0)
-        TRACE("AUDIO_SEND #%d len=%d meetingId=%d", sendCount, len, m_currentMeetingId);
+    m_audioSendCount++;
+    if (m_audioSendCount <= 3 || m_audioSendCount % 100 == 0)
+        TRACE("AUDIO_SEND #%d len=%d meetingId=%d", m_audioSendCount, len, m_currentMeetingId);
     if (m_currentMeetingId == 0 || !data || len <= 0) {
-        static int skipCount = 0;
-        if (++skipCount <= 3)
-            TRACE("AUDIO_SEND skip #%d meetingId=%d data=%d len=%d", skipCount, m_currentMeetingId, (data!=nullptr), len);
+        m_audioSkipCount++;
+        if (m_audioSkipCount <= 3)
+            TRACE("AUDIO_SEND skip #%d meetingId=%d data=%d len=%d", m_audioSkipCount, m_currentMeetingId, (data!=nullptr), len);
         return;
     }
     _STRU_MEETING_AUDIO_RQ rq;
@@ -574,16 +596,16 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
     rq.meetingId = m_currentMeetingId;
     rq.dataLen = len;
     if (len > (int)sizeof(rq.data)) {
-        static int overflowCount = 0;
-        if (++overflowCount <= 3)
+        m_audioOverflowCount++;
+        if (m_audioOverflowCount <= 3)
             qDebug() << "[AUDIO_KERNEL_SEND] OVERFLOW! len=" << len << " > buf=" << sizeof(rq.data);
         return;
     }
     memcpy(rq.data, data, len);
     // 变长发送: 只发固定头 + 实际数据, 避免每帧发满 4KB
     int sendLen = (int)(sizeof(rq) - sizeof(rq.data) + len);
-    if (sendCount <= 3 || sendCount % 100 == 0)
-        TRACE("AUDIO_SEND data #%d sendLen=%d", sendCount, sendLen);
+    if (m_audioSendCount <= 3 || m_audioSendCount % 100 == 0)
+        TRACE("AUDIO_SEND data #%d sendLen=%d", m_audioSendCount, sendLen);
     m_pMediator->sendData((char*)&rq, sendLen, 0);
 }
 
@@ -591,9 +613,9 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
 void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
     Q_UNUSED(from);
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
-    static int recvCount = 0; recvCount++;
-    if (recvCount <= 3 || recvCount % 100 == 0)
-        TRACE("AUDIO_NOTIFY #%d dataLen=%d dlg=%d", recvCount, rq->dataLen, (m_pMeetingDlg!=nullptr));
+    m_audioRecvCount++;
+    if (m_audioRecvCount <= 3 || m_audioRecvCount % 100 == 0)
+        TRACE("AUDIO_NOTIFY #%d dataLen=%d dlg=%d", m_audioRecvCount, rq->dataLen, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite() && rq->dataLen > 0) {
         m_pMeetingDlg->getAudioWrite()->slot_net_rx(rq->data, rq->dataLen);
     }
@@ -604,22 +626,28 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 {
     if (m_currentMeetingId == 0) return;
     int len = data.size();
-    _STRU_MEETING_VIDEO_RQ rq;
-    rq.userId = m_myId;
-    rq.meetingId = m_currentMeetingId;
-    rq.dataLen = len;
+
+    // 动态分配发送缓冲区：1920×1080 H.264 帧可达 400KB，栈上分配不安全
+    int headerSize = sizeof(_STRU_MEETING_VIDEO_RQ) - sizeof(_STRU_MEETING_VIDEO_RQ().data);
+    int sendLen = headerSize + len;
+    std::vector<char> buf(sendLen);
+    _STRU_MEETING_VIDEO_RQ* rq = reinterpret_cast<_STRU_MEETING_VIDEO_RQ*>(buf.data());
+
+    rq->type = _DEF_MEETING_VIDEO_RQ;
+    rq->userId = m_myId;
+    rq->meetingId = m_currentMeetingId;
+    rq->dataLen = len;
 #ifdef USE_H264
-    rq.codec = 1;
+    rq->codec = 1;
 #endif
-    rq.videoSource = videoSource;  // 直接使用传入标记，不再从 isScreenSharing() 推导
-    static int sendCount = 0;
-    if (++sendCount <= 3 || sendCount % 30 == 0)
-        fprintf(stderr, "[SEND] video frame #%d dataLen=%d codec=%d\n", sendCount, len, rq.codec);
-    if (len > (int)sizeof(rq.data)) return;
-    if (len > 0) memcpy(rq.data, data.constData(), len);
-    // 变长发送：只发头部 + 实际数据（对齐音频发送模式，避免每帧发满 32KB）
-    int sendLen = sizeof(rq) - sizeof(rq.data) + (len > 0 ? len : 0);
-    m_pMediator->sendData((char*)&rq, sendLen, 0);
+    rq->videoSource = videoSource;
+    if (len > 0) memcpy(rq->data, data.constData(), len);
+
+    m_videoSendCount++;
+    if (m_videoSendCount <= 3 || m_videoSendCount % 30 == 0)
+        fprintf(stderr, "[SEND] video frame #%d dataLen=%d source=%d\n", m_videoSendCount, len, videoSource);
+
+    m_pMediator->sendData(buf.data(), sendLen, 0);
 }
 
 //处理会议视频接收（根据 videoSource 分流到不同解码器）
@@ -628,13 +656,13 @@ void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
     Q_UNUSED(from);
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
     if (!m_pMeetingDlg) return;
-    static int recvCount = 0; recvCount++;
-    if (recvCount <= 3 || recvCount % 30 == 0)
+    m_videoRecvCount++;
+    if (m_videoRecvCount <= 3 || m_videoRecvCount % 30 == 0)
         TRACE("VIDEO_NOTIFY #%d dataLen=%d codec=%d source=%d",
-              recvCount, rq->dataLen, rq->codec, rq->videoSource);
-    // 空帧：根据 videoSource 清空对应画面
+              m_videoRecvCount, rq->dataLen, rq->codec, rq->videoSource);
+    // 空帧：根据 StreamType 清空对应画面
     if (rq->dataLen == 0) {
-        if (rq->videoSource == 1) {
+        if (rq->videoSource == STREAM_SCREEN) {
             TRACE("VIDEO_NOTIFY clear screen frame");
             m_pMeetingDlg->clearRemoteScreenVideo();
         } else {
@@ -643,15 +671,15 @@ void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
         }
         return;
     }
-    // 仅处理 H.264 编码帧，JPEG 已废弃
+    // 仅处理 H.264 编码帧
     if (rq->codec != 1) {
-        static int skipCount = 0;
-        if (++skipCount <= 3)
+        m_videoSkipCount++;
+        if (m_videoSkipCount <= 3)
             TRACE("VIDEO_NOTIFY unsupported codec=%d", rq->codec);
         return;
     }
-    // 根据 videoSource 选择解码器：0=摄像头, 1=屏幕共享
-    VideoDecoder* decoder = (rq->videoSource == 1)
+    // 根据 VideoStreamType 分轨：STREAM_SCREEN→辅流解码器, STREAM_CAMERA→主流解码器
+    VideoDecoder* decoder = (rq->videoSource == STREAM_SCREEN)
         ? m_pMeetingDlg->getVideoDecoderScreen()
         : m_pMeetingDlg->getVideoDecoder();
     if (decoder) {

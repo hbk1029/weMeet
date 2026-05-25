@@ -65,6 +65,12 @@ private:
     static const int MAX_QUEUE_SIZE = 4;
     QList<QByteArray> m_packetQueue;
     QMutex m_queueMutex;
+
+    // 可重置计数器（替代 static，避免多解码器实例间互相干扰）
+    int m_errCount = 0;
+    int m_errCount2 = 0;
+    int m_decodedCount = 0;
+    qint64 m_lastFrameTime = 0;  // 每实例独立的帧率控制时间戳
 };
 
 #endif // VIDEO_DECODER_H

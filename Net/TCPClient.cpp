@@ -61,6 +61,24 @@ bool TCPClient::sendData(char* data, int len, long to) {
 	}
 	return true;
 }
+// 异步发送线程专用：直接发送 data（已包含4字节长度头+协议体）
+// 不重新包装，仅做两次 send() 系统调用
+bool TCPClient::sendDataRaw(const char* data, int len) {
+	if (!data || len <= 0) return false;
+	// 先发包长度
+	int nSendNum = send(m_sock, (const char*)&len, sizeof(int), 0);
+	if (SOCKET_ERROR == nSendNum) {
+		cout << "sendRaw packLen error:" << WSAGetLastError() << endl;
+		return false;
+	}
+	// 再发包体
+	nSendNum = send(m_sock, data, len, 0);
+	if (SOCKET_ERROR == nSendNum) {
+		cout << "sendRaw package error:" << WSAGetLastError() << endl;
+		return false;
+	}
+	return true;
+}
 void TCPClient::recvData() {
     cout << __func__ << endl;
 	while (m_isRunning) {

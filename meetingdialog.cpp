@@ -1,7 +1,9 @@
 #include "meetingdialog.h"
 #include "ui_meetingdialog.h"
+#include "Net/def.h"
 #include "tracelog.h"
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QApplication>
 #include <QScrollBar>
 #include <QHBoxLayout>
@@ -68,6 +70,28 @@ MeetingDialog::MeetingDialog(QWidget *parent)
 MeetingDialog::~MeetingDialog()
 {
     delete ui;
+}
+
+void MeetingDialog::requestCameraKeyFrame()
+{
+    if (m_pVideoRead) {
+        QMetaObject::invokeMethod(m_pVideoRead, "slot_requestCameraKeyFrame",
+                                  Qt::QueuedConnection);
+    }
+}
+
+void MeetingDialog::bindNetBackpressure(std::atomic<int>* pDepth)
+{
+    if (m_pScreenShare && pDepth) {
+        m_pScreenShare->setNetBackpressure(pDepth);
+    }
+}
+
+bool MeetingDialog::isSendQueueBackpressured() const
+{
+    if (!m_pScreenShare) return false;
+    // 背压检查在 ScreenShare::slot_captureFrame 中通过 m_pNetQueueDepth 实现
+    return false;
 }
 
 void MeetingDialog::setUserName(const QString& name)
@@ -170,8 +194,8 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     }
     // 释放旧的屏幕共享
     if (m_pScreenShare) {
-        QMetaObject::invokeMethod(m_pScreenShare, "slot_closeScreen", Qt::BlockingQueuedConnection);
-        delete m_pScreenShare;
+        m_pScreenShare->forceStop(3000);  // 阻塞清理：确认 Worker 线程退出 + 清空队列
+        m_pScreenShare->deleteLater();
         m_pScreenShare = nullptr;
     }
     // 释放旧的远端解码器（摄像头）
@@ -207,22 +231,28 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_pVideoWrite = new Video_Write(ui->wdg_videoArea);
     m_pVideoWriteLocal = new Video_Write(ui->wdg_videoArea);
 #endif
-    // 远端摄像头解码 → 有远端屏幕时放画中画，否则占主区域
+    // 远端摄像头解码 → 无屏幕时占主区域，有屏幕时缩为画中画
     connect(m_pVideoDecoder, &VideoDecoder::sig_decodedImage, this,
             [this](QImage img) {
         if (m_hasRemoteScreen) {
-            // 两路视频同时存在：远端摄像头显示在画中画
+            // 双流模式：摄像头 → 画中画（右上角悬浮）
             m_pVideoWriteLocal->setVisible(true);
             m_pVideoWriteLocal->slot_updateImage(img);
             updateVideoLayout();
         } else {
-            // 仅摄像头：占满主区域，画中画留给本地预览
+            // 单流模式：摄像头 → 主区域填满
             if (m_pVideoWrite) m_pVideoWrite->slot_updateImage(img);
         }
     });
-    // 远端屏幕共享解码 → 始终占主区域
+    // 远端屏幕共享解码 → 占主区域。首次到达触发双流布局切换
     connect(m_pVideoDecoderScreen, &VideoDecoder::sig_decodedImage, this,
             [this](QImage img) {
+        if (!m_hasRemoteScreen) {
+            TRACE("VIDEO remote screen stream started, switching to dual layout");
+            m_pVideoWrite->slot_clearFrame();
+            m_pVideoWriteLocal->setVisible(true);
+            m_pVideoWriteLocal->raise();
+        }
         m_hasRemoteScreen = true;
         if (m_pVideoWrite) m_pVideoWrite->slot_updateImage(img);
     });
@@ -235,12 +265,12 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     ui->wdg_videoArea->setVisible(true);
     m_pVideoWriteLocal->setVisible(false);
 
-    // 摄像头视频帧 → videoSource=0 发送到网络
+    // 摄像头视频帧 → STREAM_CAMERA 发送到网络
     connect(m_pVideoRead, &Video_Read::sig_videoFrame, this,
-            [this](QByteArray data) { Q_EMIT sig_videoFrame(data, 0); });
-    // 屏幕共享视频帧 → videoSource=1 发送到网络
+            [this](QByteArray data) { Q_EMIT sig_videoFrame(data, STREAM_CAMERA); });
+    // 屏幕共享视频帧 → STREAM_SCREEN 发送到网络
     connect(m_pScreenShare, &ScreenShare::sig_videoFrame, this,
-            [this](QByteArray data) { Q_EMIT sig_videoFrame(data, 1); });
+            [this](QByteArray data) { Q_EMIT sig_videoFrame(data, STREAM_SCREEN); });
     // 屏幕共享本地预览：直接显示在主视频区
     connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame,
             m_pVideoWrite, &OpenGLRender::slot_updateImage);
@@ -372,14 +402,28 @@ void MeetingDialog::clearRemoteVideo()
     }
 }
 
-//清空远端屏幕共享画面
+//清空远端屏幕共享画面：同步排空解码器 + 吸收事件队列中已发射的残留帧
 void MeetingDialog::clearRemoteScreenVideo()
 {
+    // 1. 同步排空屏幕解码器（阻塞主线程直到解码线程完成 flush）
+    //    FFmpeg 操作必须在解码线程执行，所以用 BlockingQueuedConnection
+    if (m_pVideoDecoderScreen) {
+        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_flushDecoder",
+                                  Qt::BlockingQueuedConnection);
+    }
+
+    // 2. 解码器已完全清空，标记屏幕共享结束
+    m_hasRemoteScreen = false;
+
+    // 3. 吸收主线程事件队列中在 flush 之前已发射的残留屏幕帧
+    //    这些帧会进入 screen lambda 把 m_hasRemoteScreen 重新置为 true
+    QCoreApplication::processEvents();
+
+    // 4. 残留帧已处理完毕，再次重置标记并恢复单流布局
     m_hasRemoteScreen = false;
     if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
-    if (m_pVideoDecoderScreen) {
-        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_flushDecoder", Qt::QueuedConnection);
-    }
+    m_pVideoWriteLocal->setVisible(false);
+    TRACE("VIDEO remote screen stream ended, restored single layout");
 }
 
 //添加系统消息
@@ -529,7 +573,7 @@ void MeetingDialog::on_pb_camera_clicked()
         if (!m_isScreenSharing) m_pVideoWriteLocal->setVisible(false);
         ui->pb_camera->setText(QString::fromUtf8("摄像头"));
         m_isVideoOn = false;
-        Q_EMIT sig_videoFrame(QByteArray(), 0); // videoSource=0 通知远端清空摄像头画面
+        Q_EMIT sig_videoFrame(QByteArray(), STREAM_CAMERA); // videoSource=0 通知远端清空摄像头画面
     } else {
         // 不再关屏幕共享，两者可同时使用
         QMetaObject::invokeMethod(m_pVideoRead, "slot_openVideo", Qt::QueuedConnection);
@@ -544,30 +588,29 @@ void MeetingDialog::on_pb_camera_clicked()
 void MeetingDialog::on_pb_screenShare_clicked()
 {
     if (m_isScreenSharing) {
-        // 停止屏幕共享
-        QMetaObject::invokeMethod(m_pScreenShare, "slot_closeScreen", Qt::BlockingQueuedConnection);
-        m_pVideoWrite->slot_clearFrame();  // 清空主视频区
-        // 若摄像头仍开着则保持画中画可见
+        // 停止屏幕共享：纯异步，主线程绝不阻塞
+        m_pScreenShare->slot_stopCapture();
+        m_pVideoWrite->slot_clearFrame();
         if (!m_isVideoOn) m_pVideoWriteLocal->setVisible(false);
+        // 先改状态再改 UI，避免信号槽重入时状态不一致
+        m_isScreenSharing = false;
         ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
         ui->pb_screenShare->setStyleSheet(
             "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
             "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
             "QPushButton:hover { background: #D3D4D9; }");
-        m_isScreenSharing = false;
-        Q_EMIT sig_videoFrame(QByteArray(), 1); // videoSource=1 通知远端清空屏幕画面
+        Q_EMIT sig_videoFrame(QByteArray(), STREAM_SCREEN); // videoSource=1 通知远端清空屏幕
     } else {
-        // 不再关摄像头，两者可同时使用
-        // 若摄像头开着，画中画显示本地/远端摄像头；否则隐藏
         m_pVideoWriteLocal->setVisible(m_isVideoOn);
         if (m_isVideoOn) updateVideoLayout();
-        QMetaObject::invokeMethod(m_pScreenShare, "slot_openScreen", Qt::QueuedConnection);
+        // 先改状态再调用，防止重入
+        m_isScreenSharing = true;
+        m_pScreenShare->slot_startCapture();
         ui->pb_screenShare->setText(QString::fromUtf8("停止共享"));
         ui->pb_screenShare->setStyleSheet(
             "QPushButton { background: #1677FF; color: white; border-radius: 8px; font-size: 14px;"
             "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
             "QPushButton:hover { background: #4096FF; }");
-        m_isScreenSharing = true;
     }
 }
 

@@ -42,8 +42,8 @@ private:
     std::list<QByteArray> m_audioQueue;
     std::mutex m_mutex;
     OpusDecoder* m_pOpusDecoder;
-    static constexpr int kMaxQueueSize = 6;   // 最大缓冲 6 帧 = 120ms，超出丢弃旧帧
-    static constexpr int kPreBufTarget = 1;   // 有至少 1 帧就开始播放，避免初始空白爆破音
+    static constexpr int kMaxQueueSize = 15;  // 最大缓冲 15 帧 = 300ms，吸收 TCP 视频帧引发的音频抖动
+    static constexpr int kPreBufTarget = 5;   // 预缓冲 5 帧 = 100ms 后才开始播放，避免初始抖动
 };
 
 #endif // USE_SDL2

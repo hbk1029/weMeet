@@ -4,107 +4,147 @@
 #include <QScreen>
 #include <QPixmap>
 #include <QImage>
+#include <QDebug>
 
 ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
-    m_pTimer(nullptr), m_pConsumeTimer(nullptr), m_pWorkerThread(nullptr),
-    m_pEncoder(nullptr), m_pFrameBuffer(nullptr), m_frameCount(0)
+    m_pCaptureTimer(nullptr), m_pWorkerThread(nullptr),
+    m_pEncoderWorker(nullptr), m_frameCount(0)
 {
-    // H.264 编码器：屏幕分辨率
-    m_pEncoder = new H264Encoder(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE, this);
-    // QByteArray 跨线程安全深拷贝
-    connect(m_pEncoder, &H264Encoder::sig_encodedPacket, this,
-            [this](const char* data, int len) {
-        Q_EMIT sig_videoFrame(QByteArray(data, len));
-    });
+    m_pCaptureTimer = new QTimer(this);
+    connect(m_pCaptureTimer, &QTimer::timeout, this, &ScreenShare::slot_captureFrame);
 
-    // 帧缓冲队列：采集线程快速入队，消费线程取最新帧编码
-    m_pFrameBuffer = new FrameBuffer(3);
-
-    // Worker 线程
     m_pWorkerThread = new QThread(this);
-    m_pWorkerThread->setObjectName("ScreenShareThread");
-    connect(m_pWorkerThread, &QThread::started, this, [this]() {
-        // 在 Worker 线程中创建定时器
-        m_pTimer = new QTimer(this);
-        connect(m_pTimer, &QTimer::timeout, this, &ScreenShare::slot_captureFrame);
+    m_pWorkerThread->setObjectName("ScreenEncodeThread");
 
-        m_pConsumeTimer = new QTimer(this);
-        connect(m_pConsumeTimer, &QTimer::timeout, this, &ScreenShare::slot_consumeFrame);
-    });
-    this->moveToThread(m_pWorkerThread);
+    m_pEncoderWorker = new EncodeWorker(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE,
+                                         "main", SCREEN_FRAME_RATE,
+                                         "stillimage", "superfast",
+                                         &m_pendingFrames);
+    m_pEncoderWorker->moveToThread(m_pWorkerThread);
+
+    // 抓屏帧 → Worker
+    connect(this, &ScreenShare::sig_frameForEncode,
+            m_pEncoderWorker, &EncodeWorker::slot_receiveFrame,
+            Qt::QueuedConnection);
+
+    // Worker 编码输出 → 转发
+    connect(m_pEncoderWorker, &EncodeWorker::sig_videoFrame,
+            this, &ScreenShare::sig_videoFrame,
+            Qt::QueuedConnection);
+
+    connect(this, &ScreenShare::destroyed,
+            m_pEncoderWorker, &QObject::deleteLater);
+    connect(m_pWorkerThread, &QThread::finished,
+            m_pEncoderWorker, &QObject::deleteLater);
+
     m_pWorkerThread->start();
 }
 
 ScreenShare::~ScreenShare()
 {
-    if (m_pTimer) m_pTimer->stop();
-    if (m_pConsumeTimer) m_pConsumeTimer->stop();
-    if (m_pWorkerThread) {
-        m_pWorkerThread->quit();
-        m_pWorkerThread->wait(3000);
+    forceStop(3000);
+}
+
+// ========== 快速停止（主线程，非阻塞，用于按钮响应）==========
+void ScreenShare::slot_stopCapture()
+{
+    m_isRunning.store(false, std::memory_order_release);
+    m_pCaptureTimer->stop();
+    m_pendingFrames.store(0, std::memory_order_release);
+
+    // 异步通知 Worker 停止
+    m_pWorkerThread->requestInterruption();
+    QMetaObject::invokeMethod(m_pEncoderWorker, "slot_stop",
+                              Qt::QueuedConnection);
+}
+
+// ========== 强制停止（阻塞清理，用于析构/重建前）==========
+// quit() 后 Worker 事件循环会处理完排队的 slot_stop 再退出，天然同步
+void ScreenShare::forceStop(int timeoutMs)
+{
+    m_isRunning.store(false, std::memory_order_release);
+    m_pCaptureTimer->stop();
+    m_pendingFrames.store(0, std::memory_order_release);
+
+    if (!m_pWorkerThread || !m_pWorkerThread->isRunning()) return;
+
+    // 1. 请求中断（Worker 线程内 isInterruptionRequested 返回 true）
+    m_pWorkerThread->requestInterruption();
+
+    // 2. 排队 slot_stop 到 Worker 事件循环（清空 FrameBuffer + 停定时器）
+    QMetaObject::invokeMethod(m_pEncoderWorker, "slot_stop",
+                              Qt::QueuedConnection);
+
+    // 3. quit() 让事件循环处理完排队事件（含 slot_stop）后退出
+    m_pWorkerThread->quit();
+
+    // 4. wait() 阻塞主线程直到 Worker 线程完全退出
+    if (!m_pWorkerThread->wait(timeoutMs)) {
+        qWarning() << "[ScreenShare] Worker thread blocked, force terminating";
+        m_pWorkerThread->terminate();
+        m_pWorkerThread->wait(1000);
     }
-}
 
-void ScreenShare::slot_openScreen()
-{
-    // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
-    if (m_pEncoder) m_pEncoder->slot_requestKeyFrame();
-    if (m_pTimer)    m_pTimer->start(1000 / FRAME_RATE);
-    if (m_pConsumeTimer) m_pConsumeTimer->start(1000 / FRAME_RATE);
+    // 5. 兜底清零：无论 Worker 如何退出，主线程状态复位
+    m_pendingFrames.store(0, std::memory_order_release);
     m_frameCount = 0;
+    m_skippedCount = 0;
 }
 
-void ScreenShare::slot_closeScreen()
+// ========== 启动采集 ==========
+void ScreenShare::slot_startCapture()
 {
-    if (m_pTimer) m_pTimer->stop();
-    if (m_pConsumeTimer) m_pConsumeTimer->stop();
-    m_pFrameBuffer->clear();
+    m_isRunning.store(true, std::memory_order_release);
+    m_frameCount = 0;
+    m_skippedCount = 0;
+    m_pendingFrames.store(0, std::memory_order_release);
+
+    QMetaObject::invokeMethod(m_pEncoderWorker, "slot_start",
+                              Qt::QueuedConnection);
+    m_pCaptureTimer->start(1000 / SCREEN_FRAME_RATE);
 }
 
+// ========== 定时截屏（主线程）==========
 void ScreenShare::slot_captureFrame()
 {
-    // Qt 桌面采集：grabWindow(0) = 全屏
+    if (!m_isRunning.load(std::memory_order_acquire)) return;
+
+    // 背压①：编码器积压 ≥2 帧 → 跳过抓屏
+    int pending = m_pendingFrames.load(std::memory_order_acquire);
+    if (pending >= 2) {
+        m_skippedCount++;
+        if (m_skippedCount <= 3 || m_skippedCount % 30 == 0)
+            TRACE("SCREEN_CAP SKIP enc #%d pending=%d", m_skippedCount, pending);
+        return;
+    }
+    // 背压②：网络层低优队列积压 ≥2 帧 → 跳过抓屏（网络发不出去，源头刹车）
+    if (m_pNetQueueDepth && m_pNetQueueDepth->load(std::memory_order_acquire) >= 2) {
+        m_skippedCount++;
+        if (m_skippedCount <= 3 || m_skippedCount % 30 == 0)
+            TRACE("SCREEN_CAP SKIP net #%d netDepth=%d", m_skippedCount,
+                  m_pNetQueueDepth->load(std::memory_order_acquire));
+        return;
+    }
+
     QScreen* screen = QGuiApplication::primaryScreen();
     if (!screen) return;
 
     QPixmap pixmap = screen->grabWindow(0);
     if (pixmap.isNull()) return;
 
-    // 缩放到目标分辨率
     QImage image = pixmap.toImage().convertToFormat(QImage::Format_RGB888);
-    image = image.scaled(SCREEN_WIDTH, SCREEN_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-
-    // 发射本地预览（绕过 H.264 编码，直接显示）
-    Q_EMIT sig_localPreviewFrame(image);
+    image = image.scaled(SCREEN_WIDTH, SCREEN_HEIGHT,
+                         Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (image.isNull()) return;
+    image.setDevicePixelRatio(1.0);
 
     m_frameCount++;
     if (m_frameCount <= 3 || m_frameCount % 30 == 0)
-        TRACE("SCREEN_CAP frame=%d", m_frameCount);
+        TRACE("SCREEN_CAP frame=%d skipped=%d pending=%d",
+              m_frameCount, m_skippedCount, pending);
 
-    // QImage → cv::Mat BGR（H264Encoder 需要 BGR 格式）
-    // 确保连续内存
-    QImage rgbCopy = image.convertToFormat(QImage::Format_RGB888);
-    cv::Mat matRgb(rgbCopy.height(), rgbCopy.width(), CV_8UC3,
-                   rgbCopy.bits(), rgbCopy.bytesPerLine());
-    cv::Mat frameBGR = matRgb.clone();
-    cv::cvtColor(frameBGR, frameBGR, cv::COLOR_RGB2BGR);
+    Q_EMIT sig_localPreviewFrame(image);
 
-    // 入队到 FrameBuffer
-    QByteArray frameData(reinterpret_cast<const char*>(frameBGR.data),
-                          static_cast<int>(frameBGR.total() * frameBGR.elemSize()));
-    m_pFrameBuffer->push(frameData, m_frameCount);
-}
-
-void ScreenShare::slot_consumeFrame()
-{
-    QByteArray frameData;
-    int64_t pts;
-    if (!m_pFrameBuffer->popLatest(frameData, pts)) return;
-
-    cv::Mat frameBGR(SCREEN_HEIGHT, SCREEN_WIDTH, CV_8UC3,
-                      const_cast<char*>(frameData.constData()));
-    if (frameBGR.empty()) return;
-
-    m_pEncoder->setPts(pts);
-    m_pEncoder->slot_encode(frameBGR);
+    m_pendingFrames.fetch_add(1, std::memory_order_release);
+    Q_EMIT sig_frameForEncode(image);
 }

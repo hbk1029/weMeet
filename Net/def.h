@@ -372,6 +372,12 @@ typedef struct _STRU_VIDEO_PACKET {
     }
 }_STRU_VIDEO_PACKET;
 
+// 视频流类型：确保双流收发端对轨道标识达成一致
+enum VideoStreamType {
+    STREAM_CAMERA = 0,  // 主流：摄像头
+    STREAM_SCREEN = 1   // 辅流：屏幕共享
+};
+
 typedef struct _STRU_MEETING_VIDEO_RQ {
     packType type;
     int userId;
@@ -379,7 +385,7 @@ typedef struct _STRU_MEETING_VIDEO_RQ {
     int dataLen;
     int codec;       // 0=JPEG, 1=H.264
     int videoSource;  // 0=摄像头, 1=屏幕共享
-    char data[32768];
+    char data[524288];  // 512KB 缓冲：1920×1080@12Mbps 的 I 帧可达 200-400KB
     _STRU_MEETING_VIDEO_RQ() : type(_DEF_MEETING_VIDEO_RQ), userId(0),
                                meetingId(0), dataLen(0), codec(0), videoSource(0) {
         memset(data, 0, sizeof(data));

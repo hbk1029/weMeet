@@ -80,6 +80,18 @@ private:
     int m_currentMeetingId;
     QList<_STRU_FRIEND_REQUEST_ITEM> m_pendingRequests; //待处理好友请求列表
 
+    // 可重置日志计数器（避免 static 导致启停后日志静默）
+    int m_dispCount      = 0;  // slot_dealData 分派计数
+    int m_audioSendCount = 0;  // slot_meetingAudio 发送计数
+    int m_audioSkipCount = 0;  // slot_meetingAudio 跳过计数
+    int m_audioOverflowCount = 0;  // slot_meetingAudio 溢出计数
+    int m_audioRecvCount = 0;  // dealMeetingAudioNotify 接收计数
+    int m_videoSendCount = 0;  // slot_meetingVideo 发送计数
+    int m_videoRecvCount = 0;  // dealMeetingVideoNotify 接收计数
+    int m_videoSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
+
+    void resetLogCounters();  // 入会时调用：重置所有日志计数器
+
 
 public slots:
     void slot_closeProcess();

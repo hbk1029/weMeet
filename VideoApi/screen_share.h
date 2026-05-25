@@ -5,12 +5,10 @@
 #include <QTimer>
 #include <QThread>
 #include <QImage>
+#include <atomic>
 #include "common.h"
-#include "h264_encoder.h"
-#include "frame_buffer.h"
+#include "encode_worker.h"
 
-// 屏幕共享：采集桌面 → H.264 编码 → 发射 sig_videoFrame
-// 与 Video_Read 平行独立，复用同一套编码/传输/渲染管线
 class ScreenShare : public QObject
 {
     Q_OBJECT
@@ -19,24 +17,31 @@ public:
     ~ScreenShare();
 
 signals:
-    void sig_videoFrame(QByteArray data);  // H.264 编码数据，与 Video_Read 接口一致
-    void sig_localPreviewFrame(QImage img); // 本地预览画面，绕过 H.264 编码
+    void sig_videoFrame(QByteArray data);
+    void sig_localPreviewFrame(QImage img);
+    void sig_frameForEncode(QImage img);
 
 public slots:
-    void slot_openScreen();   // 开始屏幕采集
-    void slot_closeScreen();  // 停止屏幕采集
+    void slot_startCapture();                       // 启动（主线程，不阻塞）
+    void slot_stopCapture();                        // 快速停止（主线程，不阻塞）
+    void forceStop(int timeoutMs = 3000);            // 阻塞清理：quit+wait+flush
 
 private slots:
-    void slot_captureFrame();  // 定时采集一帧
-    void slot_consumeFrame();  // 从 FrameBuffer 取最新帧送入编码器
+    void slot_captureFrame();
 
 private:
-    QTimer* m_pTimer;           // 采集定时器
-    QTimer* m_pConsumeTimer;    // 消费定时器
-    QThread* m_pWorkerThread;   // Worker 线程
-    H264Encoder* m_pEncoder;    // H.264 编码器
-    FrameBuffer* m_pFrameBuffer;// 帧缓冲队列
-    int m_frameCount;           // 已采集帧数
+    QTimer* m_pCaptureTimer;
+    QThread* m_pWorkerThread;
+    EncodeWorker* m_pEncoderWorker;
+
+    std::atomic<bool> m_isRunning{false};
+    std::atomic<int> m_pendingFrames{0};
+    std::atomic<int>* m_pNetQueueDepth = nullptr;  // 指向 SendThread::lowQueueDepth（全局背压）
+    int m_frameCount = 0;
+    int m_skippedCount = 0;
+public:
+    // 绑定网络层背压指针（由 MeetingDialog 在创建后调用）
+    void setNetBackpressure(std::atomic<int>* pDepth) { m_pNetQueueDepth = pDepth; }
 };
 
 #endif // SCREEN_SHARE_H

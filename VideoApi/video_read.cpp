@@ -15,7 +15,8 @@ Video_Read::Video_Read(QObject *parent) : QObject(parent),
     m_hat.load(":/images/hat.png");
 
 #ifdef USE_H264
-    m_pH264Encoder = new H264Encoder(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE, this);
+    m_pH264Encoder = new H264Encoder(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE,
+                                      "baseline", FRAME_RATE, "zerolatency", "fast", this);
     // QByteArray 跨线程安全深拷贝，消除竞态
     connect(m_pH264Encoder, &H264Encoder::sig_encodedPacket, this,
             [this](const char* data, int len) {
@@ -192,6 +193,15 @@ void Video_Read::slot_closeVideo()
     }
     m_vecLastFace.clear();
     m_pFrameBuffer->clear();
+}
+
+void Video_Read::slot_requestCameraKeyFrame()
+{
+#ifdef USE_H264
+    if (m_pH264Encoder) {
+        m_pH264Encoder->slot_requestKeyFrame();
+    }
+#endif
 }
 
 void Video_Read::slot_setFaceDetect(bool on)

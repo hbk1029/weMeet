@@ -33,6 +33,8 @@ public slots:
     void slot_getVideoFrame();  // 定时采集 → 人脸检测 → 萌拍 → 编码 → 发射信号
     void slot_openVideo();       // 打开摄像头
     void slot_closeVideo();      // 关闭摄像头
+    // 网络层丢帧后触发：强制下一帧为 IDR，修复接收端参考链断裂
+    void slot_requestCameraKeyFrame();
 
     //人脸检测开关
     void slot_setFaceDetect(bool on);
