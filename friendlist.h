@@ -34,6 +34,8 @@ public:
     void loadMeetingHistory();
     void saveMeetingHistory();         // 持久化到 JSON 文件
     void updateFriendRequestBadge(int count);
+    void clearAllFriends();        // 登出时清空好友列表
+    void setCurrentTel(const QString& tel);  // 设置当前登录手机号
 
 signals:
     void sig_addFriendItem();
@@ -42,6 +44,8 @@ signals:
     void sig_meetingJoinHistory(QString meetingId);
     void sig_deleteFriend(int friendId);
     void sig_showFriendRequests();
+    void sig_logout();                  // 退出登录
+    void sig_switchAccount(QString tel); // 切换账号
 
 private slots:
     void on_pb_contact_clicked();
@@ -64,6 +68,7 @@ private:
     QList<MeetingRecord> m_meetingHistory;       // 历史会议号+时间+状态
     QPushButton* m_pFriendRequestsBtn;           // 好友请求按钮(动态insert到hl_actions)
     QLabel* m_pFriendCountLabel;                 // 好友数量标签(同上)
+    QString m_currentTel;                        // 当前登录手机号
 };
 
 #endif // FRIENDLIST_H

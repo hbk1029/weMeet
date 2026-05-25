@@ -87,9 +87,12 @@ void Kernel::endServer() {
 
 void Kernel::dealData(char* data, int len, int sockfd) {
 
-    cout << __func__ << endl;
     //取出协议头
     packType type = *(packType*)data;
+    // 对非音频/视频高频协议打印日志
+    if (type != _DEF_MEETING_AUDIO_RQ && type != _DEF_MEETING_VIDEO_RQ) {
+        cerr << "[DISPATCH] type=" << type << " len=" << len << " sockfd=" << sockfd << endl;
+    }
     //根据协议头判断是哪一个结构体
     int index = type - _DEF_PROTOCOL_BASE - 1;
     if (index >= 0 && index < _DEF_PROTOCOL_COUNT) {
@@ -99,10 +102,7 @@ void Kernel::dealData(char* data, int len, int sockfd) {
             (m_pKernel->*pf)(data, len, sockfd);
         }
         else {
-            //错误原因:
-            //1.定义结构体时, type值写错了
-            //2.对端发送的结构体错误
-            cout << "type2:" << type << endl;
+            cerr << "[DISPATCH] no handler for type=" << type << endl;
         }
     }
     else {
@@ -938,7 +938,8 @@ void Kernel::dealGetFriendRequestsRq(char* data, int len, int sockfd) {
 void Kernel::dealFriendRequestActionRq(char* data, int len, int sockfd) {
     (void)len;
     _STRU_FRIEND_REQUEST_ACTION_RQ* rq = (_STRU_FRIEND_REQUEST_ACTION_RQ*)data;
-    cout << __func__ << " requestId=" << rq->requestId << " action=" << rq->action << endl;
+    cerr << "[DEAL_FR_ACTION] requestId=" << rq->requestId << " action=" << rq->action
+         << " userId=" << rq->userId << " size=" << sizeof(_STRU_FRIEND_REQUEST_ACTION_RQ) << endl;
 
     _STRU_FRIEND_REQUEST_ACTION_RS rs;
     rs.requestId = rq->requestId;
@@ -948,16 +949,20 @@ void Kernel::dealFriendRequestActionRq(char* data, int len, int sockfd) {
     //验证请求是否存在
     sprintf(sql, "select id, from_user_id, to_user_id from t_friend_requests where id = %d and status = 0;",
             rq->requestId);
+    cerr << "[DEAL_FR_ACTION] SQL=" << sql << endl;
     list<string> lstStr;
-    if (!m_sql.SelectMysql(sql, 3, lstStr) || lstStr.empty()) {
-        cout << "请求不存在或已处理" << endl;
+    bool selectOk = m_sql.SelectMysql(sql, 3, lstStr);
+    cerr << "[DEAL_FR_ACTION] selectOk=" << selectOk << " empty=" << lstStr.empty() << endl;
+    if (!selectOk || lstStr.empty()) {
+        cerr << "[DEAL_FR_ACTION] 请求不存在或已处理" << endl;
         rs.result = 1;
         m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
-    int fromId = stoi(lstStr.front());
+    lstStr.pop_front();  // 跳过 id 列（已验证存在）
+    int fromId = stoi(lstStr.front());  // from_user_id
     lstStr.pop_front();
-    int toId = stoi(lstStr.front());
+    int toId = stoi(lstStr.front());    // to_user_id
     lstStr.pop_front();
     lstStr.clear();
 

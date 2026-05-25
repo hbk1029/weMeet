@@ -73,30 +73,24 @@ void FriendRequestListDialog::setRequests(const QList<_STRU_FRIEND_REQUEST_ITEM>
         int fromId = req.fromId;
         QString fromName = QString::fromUtf8(req.fromName);
 
-        connect(acceptBtn, &QPushButton::clicked, this, [this, requestId, fromId, fromName]() {
+        connect(acceptBtn, &QPushButton::clicked, this, [this, requestId, fromId, fromName, item]() {
             Q_EMIT sig_acceptRequest(requestId, fromId, fromName);
-            for (int i = 0; i < ui->lw_requests->count(); ++i) {
-                QListWidgetItem* it = ui->lw_requests->item(i);
-                QWidget* wdg = ui->lw_requests->itemWidget(it);
-                if (wdg) {
-                    QList<QPushButton*> btns = wdg->findChildren<QPushButton*>();
-                    for (auto* btn : btns) btn->setEnabled(false);
-                }
-                it->setBackground(QColor("#F0FFF0"));
-            }
+            // 立即从列表中移除该项
+            int row = ui->lw_requests->row(item);
+            QListWidgetItem* taken = ui->lw_requests->takeItem(row);
+            delete taken;
+            // 列表为空则自动关闭对话框
+            if (ui->lw_requests->count() == 0) accept();
         });
 
-        connect(refuseBtn, &QPushButton::clicked, this, [this, requestId]() {
+        connect(refuseBtn, &QPushButton::clicked, this, [this, requestId, item]() {
             Q_EMIT sig_refuseRequest(requestId);
-            for (int i = 0; i < ui->lw_requests->count(); ++i) {
-                QListWidgetItem* it = ui->lw_requests->item(i);
-                QWidget* wdg = ui->lw_requests->itemWidget(it);
-                if (wdg) {
-                    QList<QPushButton*> btns = wdg->findChildren<QPushButton*>();
-                    for (auto* btn : btns) btn->setEnabled(false);
-                }
-                it->setBackground(QColor("#FFF0F0"));
-            }
+            // 立即从列表中移除该项
+            int row = ui->lw_requests->row(item);
+            QListWidgetItem* taken = ui->lw_requests->takeItem(row);
+            delete taken;
+            // 列表为空则自动关闭对话框
+            if (ui->lw_requests->count() == 0) reject();
         });
     }
 }

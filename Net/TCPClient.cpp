@@ -42,6 +42,7 @@ bool TCPClient::initNet() {
 	}
 	//此时已经可以开始接受数据了
 	//创建一个新的线程, 用来接收数据
+		m_isRunning = 1;  // 重新连接时必须重置（uninitNet 会清零）
 	m_hand = (HANDLE)_beginthreadex(nullptr, 0, &RecvThread, this, 0, nullptr);
 	return true;
 }

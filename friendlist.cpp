@@ -2,6 +2,7 @@
 #include "ui_friendlist.h"
 #include <QMenu>
 #include <QMessageBox>
+#include <QSettings>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QDateTime>
@@ -111,23 +112,59 @@ void FriendList::on_pb_meeting_clicked()
     if (m_pFriendCountLabel) m_pFriendCountLabel->setVisible(false);
 }
 
+void FriendList::setCurrentTel(const QString& tel)
+{
+    m_currentTel = tel;
+}
+
+void FriendList::clearAllFriends()
+{
+    ui->lw_friendList->clear();
+}
+
 void FriendList::on_pb_settings_clicked()
 {
-    setNavButtonActive(ui->pb_contact, false);
-    setNavButtonActive(ui->pb_meeting, false);
-    setNavButtonActive(ui->pb_settings, true);
-    ui->wdg_profile->setVisible(true);
-    ui->le_search->setVisible(true);
-    ui->lw_friendList->setVisible(true);
-    ui->pb_addFriend->setVisible(true);
-    ui->pb_createMeeting->setVisible(false);
-    ui->pb_joinMeeting->setVisible(false);
-    if (m_pFriendRequestsBtn) m_pFriendRequestsBtn->setVisible(true);
-    if (m_pFriendCountLabel) m_pFriendCountLabel->setVisible(true);
-    ui->wdg_quickCard->setVisible(false);
-    ui->wdg_joinCard->setVisible(false);
-    ui->stk_history->setVisible(false);
-    ui->lb_meetingHistory->setVisible(false);
+    QMenu menu;
+    menu.setStyleSheet(
+        "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px; padding: 4px; font-family: Microsoft YaHei; font-size: 13px; }"
+        "QMenu::item { padding: 8px 32px 8px 16px; color: #333; }"
+        "QMenu::item:selected { background: #F0F5FF; color: #1677FF; }"
+        "QMenu::separator { height: 1px; background: #E5E6EB; margin: 4px 8px; }"
+        "QMenu::item:disabled { color: #BBB; }");
+
+    // 当前账号
+    QString curText = m_currentTel.isEmpty() ? "未登录" : ("当前: " + m_currentTel);
+    menu.addAction(curText)->setEnabled(false);
+    menu.addSeparator();
+
+    // 切换账号子菜单
+    QMenu* switchMenu = menu.addMenu("切换账号");
+    QSettings settings("WeMeet", "WeMeetClient");
+    int count = settings.beginReadArray("recent_accounts");
+    for (int i = 0; i < count; i++) {
+        settings.setArrayIndex(i);
+        QString tel = settings.value("tel").toString();
+        if (tel == m_currentTel) continue;  // 跳过当前账号
+        QAction* act = switchMenu->addAction(tel);
+        act->setData(tel);
+        connect(act, &QAction::triggered, this, [this, tel]() {
+            Q_EMIT sig_switchAccount(tel);
+        });
+    }
+    settings.endArray();
+    if (count <= 1) switchMenu->setEnabled(false);
+
+    menu.addSeparator();
+    QAction* logoutAct = menu.addAction("退出登录");
+    connect(logoutAct, &QAction::triggered, this, [this]() {
+        Q_EMIT sig_logout();
+    });
+
+    // 弹窗紧贴侧边栏右侧, 菜单底部与设置按钮底部齐平
+    int menuX = ui->wdg_sidebar->mapToGlobal(QPoint(ui->wdg_sidebar->width(), 0)).x();
+    int btnBottom = ui->pb_settings->mapToGlobal(QPoint(0, ui->pb_settings->height())).y();
+    QPoint pos(menuX, btnBottom - 127);
+    menu.exec(pos);
 }
 
 void FriendList::on_pb_createMeeting_clicked()

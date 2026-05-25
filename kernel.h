@@ -76,6 +76,7 @@ private:
     map<int, FriendItem*> m_mapIdToFriendItem;
     int m_myId;
     QString m_name;
+    QString m_myTel;              // 当前登录手机号（切换账号时保存用）
     MeetingDialog* m_pMeetingDlg;
     int m_currentMeetingId;
     QList<_STRU_FRIEND_REQUEST_ITEM> m_pendingRequests; //待处理好友请求列表
@@ -91,6 +92,7 @@ private:
     int m_videoSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
+    void doLogoutCleanup();  // 登出公共清理：关窗口/清数据/重建网络
 
 
 public slots:
@@ -112,6 +114,8 @@ public slots:
     void slot_acceptFriendRequest(int requestId, int fromId, const QString& fromName);
     void slot_refuseFriendRequest(int requestId);
     void slot_fetchPendingRequests();
+    void slot_logout();                           // 退出登录 → 回到登录界面
+    void slot_switchAccount(QString tel);          // 切换账号 → 快速登录
 };
 
 #endif // KERNEL_H

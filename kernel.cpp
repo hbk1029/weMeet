@@ -35,6 +35,8 @@ Kernel::Kernel(QObject *parent) :
     connect(m_pFriendList, &FriendList::sig_meetingJoinHistory, this, &Kernel::slot_meetingJoinHistory);
     connect(m_pFriendList, &FriendList::sig_deleteFriend, this, &Kernel::slot_deleteFriend);
     connect(m_pFriendList, &FriendList::sig_showFriendRequests, this, &Kernel::slot_showFriendRequests);
+    connect(m_pFriendList, &FriendList::sig_logout, this, &Kernel::slot_logout);
+    connect(m_pFriendList, &FriendList::sig_switchAccount, this, &Kernel::slot_switchAccount);
     connect(this, &Kernel::sig_friendRequestCountChanged, m_pFriendList, &FriendList::updateFriendRequestBadge);
     connect(this, &Kernel::sig_showMeetingDialog, this, [this](int meetingId, bool isCreator) {
         if (!m_pMeetingDlg) {
@@ -180,9 +182,32 @@ void Kernel::dealLoginRs(char* data, int len, long from) {
         //隐藏登录界面
         m_pLoginDlg->hide();
         //显示好友列表界面
+        m_pFriendList->setCurrentTel(m_myTel);
         m_pFriendList->show();
         //拉取离线好友请求
         slot_fetchPendingRequests();
+        //保存登录凭据到本地（切换账号用）
+        QSettings settings("WeMeet", "WeMeetClient");
+        QString pass = m_pLoginDlg->getPass();
+        // 检查是否已存在，更新或追加
+        int size = settings.beginReadArray("recent_accounts");
+        bool found = false;
+        for (int i = 0; i < size; i++) {
+            settings.setArrayIndex(i);
+            if (settings.value("tel").toString() == m_myTel) {
+                settings.setValue("pass", pass.toUtf8().toBase64());
+                found = true;
+                break;
+            }
+        }
+        settings.endArray();
+        if (!found) {
+            settings.beginWriteArray("recent_accounts");
+            settings.setArrayIndex(size);
+            settings.setValue("tel", m_myTel);
+            settings.setValue("pass", pass.toUtf8().toBase64());
+            settings.endArray();
+        }
         break;
     }
     case _DEF_TEL_NOT_EXISTS:
@@ -329,6 +354,79 @@ void Kernel::slot_closeProcess() {
     exit(0);
 }
 
+//登出公共清理：关闭会议/好友窗口 → 清好友数据 → 关闭网络 → 重建网络 → 显示登录窗
+void Kernel::doLogoutCleanup()
+{
+    // 1. 清理会议窗口
+    if (m_pMeetingDlg) {
+        m_pMeetingDlg->hide();
+        delete m_pMeetingDlg;
+        m_pMeetingDlg = nullptr;
+    }
+    // 2. 隐藏好友列表并清空 UI
+    if (m_pFriendList) {
+        m_pFriendList->hide();
+        m_pFriendList->clearAllFriends();
+    }
+    // 3. 清理好友数据
+    for (auto it = m_mapIdToFriendItem.begin(); it != m_mapIdToFriendItem.end(); ) {
+        delete it->second;
+        it = m_mapIdToFriendItem.erase(it);
+    }
+    // 4. 重置状态
+    m_myId = 0;
+    m_name.clear();
+    m_currentMeetingId = 0;
+    resetLogCounters();
+    // 5. 关闭并重建网络（服务端通过 TCP 断线自动感知退出）
+    if (m_pMediator) {
+        m_pMediator->closeNet();
+        m_pMediator->openNet();
+    }
+}
+
+void Kernel::slot_logout()
+{
+    doLogoutCleanup();
+    if (m_pLoginDlg) {
+        m_pLoginDlg->show();
+    }
+}
+
+void Kernel::slot_switchAccount(QString tel)
+{
+    // 从本地存储读取对应密码
+    QSettings settings("WeMeet", "WeMeetClient");
+    int count = settings.beginReadArray("recent_accounts");
+    QString pass;
+    for (int i = 0; i < count; i++) {
+        settings.setArrayIndex(i);
+        if (settings.value("tel").toString() == tel) {
+            pass = QString::fromUtf8(QByteArray::fromBase64(
+                settings.value("pass").toString().toUtf8()));
+            break;
+        }
+    }
+    settings.endArray();
+
+    if (pass.isEmpty()) {
+        // 凭据丢失，退回普通登出
+        doLogoutCleanup();
+        if (m_pLoginDlg) m_pLoginDlg->show();
+        return;
+    }
+
+    // 退出当前账号
+    doLogoutCleanup();
+
+    // 填入新账号信息并自动登录
+    m_myTel = tel;
+    if (m_pLoginDlg) {
+        m_pLoginDlg->setLoginInfo(tel, pass);
+    }
+    slot_loginData(tel, pass);
+}
+
 void Kernel::slot_dealData(char *data, int len, long from)
 {
     packType type = *(int*)data;
@@ -359,6 +457,7 @@ void Kernel::slot_registerData(QString name, QString tel, QString pass) {
 
 void Kernel::slot_loginData(QString tel, QString pass) {
     qDebug()<<__func__ << tel << pass;
+    m_myTel = tel;  // 记住当前手机号（切换账号时保存用）
     _STRU_LOGIN_RQ rq;
     strcpy_s(rq.tel, sizeof(rq.tel), tel.toStdString().c_str());
     strcpy_s(rq.pass, sizeof(rq.pass), pass.toStdString().c_str());

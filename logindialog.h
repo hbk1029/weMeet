@@ -15,6 +15,10 @@ public:
     explicit LoginDialog(QWidget *parent = nullptr);
     ~LoginDialog();
     void closeEvent(QCloseEvent* event);
+    // 设置登录信息（切换账号时调用）
+    void setLoginInfo(const QString& tel, const QString& pass);
+    QString getTel() const;
+    QString getPass() const;
 
 signals:
     void sig_closeProcess();
