@@ -62,6 +62,7 @@ SOURCES += \
     VideoApi/h264_encoder.cpp \
     VideoApi/screen_share.cpp \
     VideoApi/encode_worker.cpp \
+    VideoApi/media_recorder.cpp \
     Mediator/INetMediator.cpp \
     Mediator/TCPClientMediator.cpp \
     Net/TCPClient.cpp \
@@ -118,6 +119,7 @@ HEADERS += \
     VideoApi/h264_encoder.h \
     VideoApi/screen_share.h \
     VideoApi/encode_worker.h \
+    VideoApi/media_recorder.h \
     VideoApi/frame_buffer.h
 
 FORMS += \

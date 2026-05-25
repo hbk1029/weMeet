@@ -16,8 +16,11 @@
 #include <QTextDocument>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QDir>
 #include "VideoApi/h264_encoder.h"
+#include "VideoApi/media_recorder.h"
 #include "AudioApi/wav_recorder.h"
 #include "AudioApi/wav_player.h"
 #include <QMouseEvent>
@@ -34,7 +37,10 @@ MeetingDialog::MeetingDialog(QWidget *parent)
       m_pVideoDecoder(nullptr), m_pVideoDecoderScreen(nullptr), m_pScreenShare(nullptr),
       m_isVideoOn(false), m_isScreenSharing(false), m_hasRemoteScreen(false),
       m_isMicMuted(false),
-      m_pRecorder(nullptr), m_pPlayer(nullptr),
+      m_pRecorder(nullptr), m_pMediaRecorder(nullptr),
+      m_pRecordTimer(nullptr), m_recordSec(0),
+      m_hasLocalAudio(false), m_hasRemoteAudio(false),
+      m_pPlayer(nullptr),
       m_pAudioDSP(nullptr), m_isSidebarVisible(true)
 {
     ui->setupUi(this);
@@ -63,12 +69,45 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     m_pTimer = new QTimer(this);
     connect(m_pTimer, &QTimer::timeout, this, &MeetingDialog::slot_timerTick);
 
+    // 音视频录制器（独立 Worker 线程，不传 parent 避免 moveToThread 冲突）
+    m_pMediaRecorder = new MediaRecorder(nullptr);
+    connect(m_pMediaRecorder, &MediaRecorder::sig_recordingStarted, this,
+            [this](const QString &) {
+        appendSystemMsg(QString::fromUtf8("开始录制"));
+    });
+    connect(m_pMediaRecorder, &MediaRecorder::sig_recordingStopped, this,
+            [this](const QString &) {
+        appendSystemMsg(QString::fromUtf8("录制已停止"));
+    });
+    connect(m_pMediaRecorder, &MediaRecorder::sig_recordingError, this,
+            [this](const QString &err) {
+        appendSystemMsg(QString::fromUtf8("录制错误: ") + err);
+    });
+
+    // 录制时长计时器
+    m_pRecordTimer = new QTimer(this);
+    connect(m_pRecordTimer, &QTimer::timeout, this,
+            &MeetingDialog::slot_recordTimerTick);
+
     //回车发送
     connect(ui->le_input, &QLineEdit::returnPressed, this, &MeetingDialog::on_pb_send_clicked);
 }
 
 MeetingDialog::~MeetingDialog()
 {
+    // 先停录制计时器，避免 tick 触发无意义 UI 更新
+    if (m_pRecordTimer) m_pRecordTimer->stop();
+
+    // MediaRecorder 无 parent，需手动清理
+    // 使用 BlockingQueuedConnection 确保 Worker 线程完成 drain+close 后才 delete
+    if (m_pMediaRecorder) {
+        if (m_pMediaRecorder->isRecording()) {
+            QMetaObject::invokeMethod(m_pMediaRecorder, "slot_stopRecording",
+                                      Qt::BlockingQueuedConnection);
+        }
+        delete m_pMediaRecorder;
+        m_pMediaRecorder = nullptr;
+    }
     delete ui;
 }
 
@@ -112,6 +151,11 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     ui->lb_timer->setText("00:00");
     // 萌拍重置为"无"
     ui->cb_funnyPic->setCurrentIndex(0);
+    // 清空音频混合缓冲（旧音频对象即将销毁，避免 QueuedConnection 残留事件读到野数据）
+    m_hasLocalAudio = false;
+    m_hasRemoteAudio = false;
+    m_localAudioBuf.clear();
+    m_remoteAudioBuf.clear();
     //音频采集播放初始化
 #ifdef USE_SDL2
     if (m_pSDLAudioRead) {
@@ -163,6 +207,23 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
             qDebug() << "[AUDIO_SEND] sig_meetingAudio frame#" << sigCount << " len=" << data.size();
         Q_EMIT sig_meetingAudio(data.constData(), data.size());
     });
+
+    // 音频混合：本地麦克风 → 混音缓冲 → MediaRecorder（唯一触发源，保证 20ms 均匀间隔）
+    connect(m_pSDLAudioRead, &SDLAudioRead::SIG_sendAudioFrame, this,
+            [this](QByteArray data) {
+        m_localAudioBuf = data;
+        m_hasLocalAudio = true;
+        mixAudioFrames();
+    });
+    // 远端 Opus 解码 PCM → 仅缓冲，不触发混音（由本地音频统一触发，避免双重写入）
+    if (m_pSDLAudioWrite && m_pSDLAudioWrite->getOpusDecoder()) {
+        connect(m_pSDLAudioWrite->getOpusDecoder(), &OpusDecoder::sig_decodedData, this,
+                [this](QByteArray data) {
+            m_remoteAudioBuf = data;
+            m_hasRemoteAudio = true;
+            // 不调 mixAudioFrames()——由本地音频 Path 统一触 发
+        });
+    }
 #else
     if (m_pAudioRead) {
         m_pAudioRead->slot_pauseRecord();
@@ -236,12 +297,16 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
             [this](QImage img) {
         if (m_hasRemoteScreen) {
             // 双流模式：摄像头 → 画中画（右上角悬浮）
-            m_pVideoWriteLocal->setVisible(true);
-            m_pVideoWriteLocal->slot_updateImage(img);
-            updateVideoLayout();
+            if (m_pVideoWriteLocal) {
+                m_pVideoWriteLocal->setVisible(true);
+                m_pVideoWriteLocal->slot_updateImage(img);
+                updateVideoLayout();
+            }
         } else {
-            // 单流模式：摄像头 → 主区域填满
+            // 单流模式：摄像头 → 主区域填满，同时录制视频帧
             if (m_pVideoWrite) m_pVideoWrite->slot_updateImage(img);
+            if (m_pMediaRecorder && m_pMediaRecorder->isRecording())
+                m_pMediaRecorder->writeVideoFrame(img);
         }
     });
     // 远端屏幕共享解码 → 占主区域。首次到达触发双流布局切换
@@ -255,6 +320,9 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         }
         m_hasRemoteScreen = true;
         if (m_pVideoWrite) m_pVideoWrite->slot_updateImage(img);
+        // 录制屏幕共享视频帧（主画面）
+        if (m_pMediaRecorder && m_pMediaRecorder->isRecording())
+            m_pMediaRecorder->writeVideoFrame(img);
     });
     m_isVideoOn = false;
     m_isScreenSharing = false;
@@ -271,9 +339,14 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     // 屏幕共享视频帧 → STREAM_SCREEN 发送到网络
     connect(m_pScreenShare, &ScreenShare::sig_videoFrame, this,
             [this](QByteArray data) { Q_EMIT sig_videoFrame(data, STREAM_SCREEN); });
-    // 屏幕共享本地预览：直接显示在主视频区
+    // 屏幕共享本地预览：直接显示在主视频区 + 录制
     connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame,
             m_pVideoWrite, &OpenGLRender::slot_updateImage);
+    connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame, this,
+            [this](QImage img) {
+        if (m_pMediaRecorder && m_pMediaRecorder->isRecording())
+            m_pMediaRecorder->writeVideoFrame(img);
+    });
 
     // 本地预览: QImage 直通, 绕过 H.264 色度丢失
 #ifdef USE_OPENGL
@@ -291,6 +364,13 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         m_pVideoWriteLocal->slot_recvVideoFrame(ba.data(), ba.size(), 0);
     });
 #endif
+
+    // 本地摄像头预览 → 录制（无屏幕共享时作为主画面）
+    connect(m_pVideoRead, &Video_Read::sig_localPreviewFrame, this,
+            [this](QImage img) {
+        if (!m_isScreenSharing && m_pMediaRecorder && m_pMediaRecorder->isRecording())
+            m_pMediaRecorder->writeVideoFrame(img);
+    });
 
     // 暂停 H.264 本地预览: 改用 sig_localPreviewFrame QImage 直通
     // 网络传输 sig_videoFrame 保持 H.264
@@ -515,14 +595,19 @@ void MeetingDialog::on_pb_exit_clicked()
 {
     m_pTimer->stop();
     // 正在录制则自动停止
+    if (m_pMediaRecorder && m_pMediaRecorder->isRecording()) {
+        m_pMediaRecorder->stopRecording();
+        m_pRecordTimer->stop();
+        ui->lb_recordTimer->setText("");
+    }
     if (m_pRecorder && m_pRecorder->isRecording()) {
         m_pRecorder->stopRecording();
-        ui->pb_record->setText(QString::fromUtf8("开始录制"));
-        ui->pb_record->setStyleSheet(
-            "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
-            "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-            "QPushButton:hover { background: #D3D4D9; }");
     }
+    ui->pb_record->setText(QString::fromUtf8("开始录制"));
+    ui->pb_record->setStyleSheet(
+        "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
+        "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
+        "QPushButton:hover { background: #D3D4D9; }");
     Q_EMIT sig_meetingExit();
 }
 
@@ -625,48 +710,112 @@ void MeetingDialog::slot_timerTick()
         .arg(sec, 2, 10, QChar('0')));
 }
 
-//录制切换
+//录制切换（音视频 MP4 → MediaRecorder）
 void MeetingDialog::on_pb_record_clicked()
 {
-    if (!m_pRecorder) return;
+    if (!m_pMediaRecorder) return;
 
-    if (m_pRecorder->isRecording()) {
-        m_pRecorder->stopRecording();
+    if (m_pMediaRecorder->isRecording()) {
+        m_pMediaRecorder->stopRecording();
+        m_pRecordTimer->stop();
+        ui->lb_recordTimer->setText("");
         ui->pb_record->setText(QString::fromUtf8("开始录制"));
         ui->pb_record->setStyleSheet(
             "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
             "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
             "QPushButton:hover { background: #D3D4D9; }");
-        appendSystemMsg(QString::fromUtf8("录制已停止"));
+        // 同时停止旧的 WavRecorder（若仍在运行）
+        if (m_pRecorder && m_pRecorder->isRecording()) {
+            m_pRecorder->stopRecording();
+        }
     } else {
         QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
         QString filePath = QCoreApplication::applicationDirPath()
-                           + "/records/recording_" + timestamp + ".wav";
-        if (m_pRecorder->startRecording(filePath)) {
-            ui->pb_record->setText(QString::fromUtf8("停止录制"));
-            ui->pb_record->setStyleSheet(
-                "QPushButton { background: #FF4D4F; color: white; border-radius: 8px; font-size: 14px;"
-                "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-                "QPushButton:hover { background: #FF7875; }");
-            appendSystemMsg(QString::fromUtf8("开始录制"));
-        }
+                           + "/records/recording_" + timestamp + ".mp4";
+        m_pMediaRecorder->startRecording(filePath);
+        // 重置音频混合状态
+        m_hasLocalAudio = false;
+        m_hasRemoteAudio = false;
+        m_localAudioBuf.clear();
+        m_remoteAudioBuf.clear();
+        // 录制计时器
+        m_recordSec = 0;
+        ui->lb_recordTimer->setText("00:00");
+        m_pRecordTimer->start(1000);
+        // 按钮样式变红
+        ui->pb_record->setText(QString::fromUtf8("停止录制"));
+        ui->pb_record->setStyleSheet(
+            "QPushButton { background: #FF4D4F; color: white; border-radius: 8px; font-size: 14px;"
+            "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
+            "QPushButton:hover { background: #FF7875; }");
     }
 }
 
 //播放录制文件
 void MeetingDialog::on_pb_playRecording_clicked()
 {
-    if (!m_pPlayer) return;
-
     QString filePath = QFileDialog::getOpenFileName(this,
         QString::fromUtf8("选择录制文件"),
         QCoreApplication::applicationDirPath() + "/records/",
-        QString::fromUtf8("WAV 文件 (*.wav)"));
+        QString::fromUtf8("录制文件 (*.mp4 *.wav);;WAV 文件 (*.wav);;MP4 文件 (*.mp4)"));
 
     if (filePath.isEmpty()) return;
 
+    // MP4 用系统默认播放器打开（WavPlayer 只支持 WAV）
+    if (filePath.endsWith(".mp4", Qt::CaseInsensitive)) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));
+        appendSystemMsg(QString::fromUtf8("播放录制(系统播放器): ") + filePath);
+        return;
+    }
+
+    if (!m_pPlayer) return;
     m_pPlayer->play(filePath);
     appendSystemMsg(QString::fromUtf8("播放录制: ") + filePath);
+}
+
+// 录制时长计时器
+void MeetingDialog::slot_recordTimerTick()
+{
+    m_recordSec++;
+    int h = m_recordSec / 3600;
+    int m = (m_recordSec % 3600) / 60;
+    int s = m_recordSec % 60;
+    ui->lb_recordTimer->setText(QString("%1:%2:%3")
+        .arg(h, 2, 10, QChar('0'))
+        .arg(m, 2, 10, QChar('0'))
+        .arg(s, 2, 10, QChar('0')));
+}
+
+// 音频混合：本地 + 远端 PCM → MediaRecorder
+// 逐采样 int16 相加 + 限幅，生成混合 PCM 帧
+void MeetingDialog::mixAudioFrames()
+{
+    if (!m_pMediaRecorder || !m_pMediaRecorder->isRecording()) return;
+
+    // 两路都未就绪时不发送
+    if (!m_hasLocalAudio && !m_hasRemoteAudio) return;
+
+    const int frameSize = 1920;  // 960 samples × 2 bytes
+
+    // 选择参考帧大小：以本地帧为主，本地无帧时用远端帧
+    QByteArray mixed(frameSize, 0);
+
+    const int16_t *localPtr  = m_hasLocalAudio  && m_localAudioBuf.size()  >= frameSize
+                               ? reinterpret_cast<const int16_t*>(m_localAudioBuf.constData()) : nullptr;
+    const int16_t *remotePtr = m_hasRemoteAudio && m_remoteAudioBuf.size() >= frameSize
+                               ? reinterpret_cast<const int16_t*>(m_remoteAudioBuf.constData()) : nullptr;
+    int16_t *mixedPtr = reinterpret_cast<int16_t*>(mixed.data());
+
+    for (int i = 0; i < frameSize / 2; i++) {
+        int32_t sum = (localPtr ? (int32_t)localPtr[i] : 0)
+                    + (remotePtr ? (int32_t)remotePtr[i] : 0);
+        // 限幅 [-32768, 32767]
+        if (sum > 32767) sum = 32767;
+        else if (sum < -32768) sum = -32768;
+        mixedPtr[i] = (int16_t)sum;
+    }
+
+    m_pMediaRecorder->writeAudioFrame(mixed);
 }
 
 bool MeetingDialog::eventFilter(QObject* obj, QEvent* event)

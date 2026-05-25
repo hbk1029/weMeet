@@ -24,6 +24,7 @@ public:
     ~SDLAudioWrite();
 
     void setAudioDSP(AudioDSP* dsp) { m_pDSP = dsp; }
+    OpusDecoder* getOpusDecoder() { return m_pOpusDecoder; }
 
 public slots:
     void slot_openAudio();

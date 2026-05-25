@@ -292,6 +292,14 @@ QPushButton:hover { background: #FF7875; }</string>
        </widget>
       </item>
       <item>
+       <widget class="QLabel" name="lb_recordTimer">
+        <property name="text"><string></string></property>
+        <property name="styleSheet">
+         <string>color: #FF4D4F; font-size: 13px; font-family: Microsoft YaHei; padding: 0 4px;</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QPushButton" name="pb_record">
         <property name="text"><string>开始录制</string></property>
         <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>

@@ -31,6 +31,7 @@ class MeetingDialog;
 class WavRecorder;
 class WavPlayer;
 class AudioDSP;
+class MediaRecorder;
 
 class MeetingDialog : public QWidget
 {
@@ -99,6 +100,10 @@ private slots:
     //录制/回放
     void on_pb_record_clicked();
     void on_pb_playRecording_clicked();
+    //录制计时器
+    void slot_recordTimerTick();
+    //音频混合：本地 + 远端 PCM → MediaRecorder
+    void mixAudioFrames();
 
 private:
     Ui::MeetingDialog *ui;
@@ -132,6 +137,14 @@ private:
     bool m_isMicMuted;
     // 录制
     WavRecorder* m_pRecorder;
+    MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
+    QTimer* m_pRecordTimer;           // 录制时长计时器
+    int m_recordSec;                   // 录制已持续秒数
+    // 音频混合缓冲
+    QByteArray m_localAudioBuf;       // 最新本地 PCM（1920 bytes）
+    QByteArray m_remoteAudioBuf;      // 最新远端 PCM（1920 bytes）
+    bool m_hasLocalAudio;             // 本地音频是否就绪
+    bool m_hasRemoteAudio;            // 远端音频是否就绪
     // 回放
     WavPlayer* m_pPlayer;
     // 音频 DSP（AEC + 降噪 + AGC）
