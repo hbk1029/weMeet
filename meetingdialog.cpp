@@ -119,6 +119,14 @@ void MeetingDialog::requestCameraKeyFrame()
     }
 }
 
+void MeetingDialog::requestScreenKeyFrame()
+{
+    if (m_pScreenShare) {
+        QMetaObject::invokeMethod(m_pScreenShare, "slot_requestKeyFrame",
+                                  Qt::QueuedConnection);
+    }
+}
+
 void MeetingDialog::bindNetBackpressure(std::atomic<int>* pDepth)
 {
     if (m_pScreenShare && pDepth) {

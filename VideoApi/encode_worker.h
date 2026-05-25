@@ -35,6 +35,7 @@ public slots:
     void slot_receiveFrame(QImage img);
     void slot_start();
     void slot_stop();  // 停止 + 清空队列 + 发射 sig_stopped
+    void slot_requestKeyFrame();  // 强制下一帧为 IDR（新成员加入时触发）
 
 private slots:
     void slot_consumeFrame();             // 定时器触发：从 FrameBuffer 取帧编码

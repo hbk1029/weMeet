@@ -141,3 +141,8 @@ void EncodeWorker::slot_consumeFrame()
     m_pEncoder->setPts(pts);
     m_pEncoder->slot_encode(frameBGR);
 }
+
+void EncodeWorker::slot_requestKeyFrame()
+{
+    if (m_pEncoder) m_pEncoder->slot_requestKeyFrame();
+}

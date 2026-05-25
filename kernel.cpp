@@ -429,6 +429,9 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
     if (m_pMeetingDlg) {
         m_pMeetingDlg->addMember(notify->userId, notify->userName);
         m_pMeetingDlg->appendSystemMsg(QString("%1 加入了会议").arg(notify->userName));
+        // 新成员加入 → 强制发送 IDR 关键帧（含 SPS/PPS），让新成员即刻解码出画面
+        m_pMeetingDlg->requestCameraKeyFrame();
+        m_pMeetingDlg->requestScreenKeyFrame();
     }
 }
 

@@ -148,3 +148,11 @@ void ScreenShare::slot_captureFrame()
     m_pendingFrames.fetch_add(1, std::memory_order_release);
     Q_EMIT sig_frameForEncode(image);
 }
+
+void ScreenShare::slot_requestKeyFrame()
+{
+    if (m_pEncoderWorker) {
+        QMetaObject::invokeMethod(m_pEncoderWorker, "slot_requestKeyFrame",
+                                  Qt::QueuedConnection);
+    }
+}

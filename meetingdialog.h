@@ -62,6 +62,8 @@ public:
     bool isScreenSharing() const { return m_isScreenSharing; }
     // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
     void requestCameraKeyFrame();
+    // 强制屏幕共享编码器下一帧输出 IDR（新成员加入会议时触发）
+    void requestScreenKeyFrame();
     // 绑定网络层背压指针 → 传递给 ScreenShare
     void bindNetBackpressure(std::atomic<int>* pDepth);
     // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true

@@ -25,6 +25,7 @@ public slots:
     void slot_startCapture();                       // 启动（主线程，不阻塞）
     void slot_stopCapture();                        // 快速停止（主线程，不阻塞）
     void forceStop(int timeoutMs = 3000);            // 阻塞清理：quit+wait+flush
+    void slot_requestKeyFrame();                    // 强制下一帧为 IDR（转发到 EncodeWorker）
 
 private slots:
     void slot_captureFrame();
