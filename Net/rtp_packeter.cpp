@@ -131,8 +131,8 @@ RtpPacket RtpPacketer::unpack(const unsigned char* data, int len)
         // 起始分片：清空旧缓冲，重建 NALU 头
         buf.fragments.clear();
         buf.startSeq = seq;
-        unsigned char reconstructedNalu = (pay[0] & 0x60) | naluType;
-        buf.fragments.append(QByteArray(1, reinterpret_cast<char>(reconstructedNalu)));
+        char reconstructedNalu = static_cast<char>((pay[0] & 0x60) | naluType);
+        buf.fragments.append(QByteArray(1, reconstructedNalu));
         buf.fragments.append(QByteArray(reinterpret_cast<const char*>(pay + 2), payLen - 2));
     } else if (!buf.fragments.isEmpty()) {
         // 中间/结束分片：仅当已有起始分片时才追加（防御乱序）
