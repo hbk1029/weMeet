@@ -5,6 +5,7 @@
 #include"frienditem.h"
 #include"./Net/def.h"
 #include"./Mediator/INetMediator.h"
+#include"./Mediator/udp_client_mediator.h"
 #include<QObject>
 #include"common.h"
 #include"meetingdialog.h"
@@ -73,6 +74,19 @@ signals:
     void sig_friendRequestCountChanged(int count);
 private:
     INetMediator* m_pMediator;
+    INetMediator* m_pUdpMediator;  // UdpClientMediator — RTP 媒体传输
+
+    // 本地 SSRC（加入会议时随机生成）
+    uint32_t m_ssrcAudio;
+    uint32_t m_ssrcCamera;
+    uint32_t m_ssrcScreen;
+
+    // 本地 UDP 端口（bind 后由 OS 分配）
+    unsigned short m_udpLocalPort;
+
+    // 远端 SSRC → userId 映射（用于退出时清理）
+    std::map<uint32_t, int> m_ssrcToUserId;
+
     LoginDialog* m_pLoginDlg;
     FriendList* m_pFriendList;
     QString m_serverIP;
@@ -97,6 +111,7 @@ private:
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void doLogoutCleanup();  // 登出公共清理：关窗口/清数据/重建网络
+    uint32_t generateSsrc();  // 生成 30 位随机 SSRC
 
 
 public slots:

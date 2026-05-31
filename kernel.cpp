@@ -2,6 +2,8 @@
 #include "tracelog.h"
 #include"./Net/def.h"
 #include"./Mediator/TCPClientMediator.h"
+#include"./Mediator/udp_client_mediator.h"
+#include"./Net/rtp_packeter.h"
 #include"friendrequestlistdialog.h"
 #include"VideoApi/h264_encoder.h"
 #include"VideoApi/video_decoder.h"
@@ -12,15 +14,23 @@
 #include<QFile>
 #include<QTextStream>
 #include<QDateTime>
+#include<QTime>
 
 Kernel::Kernel(QObject *parent) :
     QObject(parent), m_pMediator(nullptr), m_pLoginDlg(nullptr),
     m_pFriendList(nullptr), m_pMeetingDlg(nullptr), m_currentMeetingId(0),
     m_myId(0), m_name()
+    , m_pUdpMediator(nullptr)
+    , m_ssrcAudio(0), m_ssrcCamera(0), m_ssrcScreen(0)
+    , m_udpLocalPort(0)
 {
     //initConfig();
     setProtocol();
     m_pMediator = new TCPClientMediator;
+    m_pUdpMediator = new UdpClientMediator;
+    m_ssrcAudio = generateSsrc();
+    m_ssrcCamera = generateSsrc();
+    m_ssrcScreen = generateSsrc();
     m_pLoginDlg = new LoginDialog;
     m_pFriendList = new FriendList;
     m_pLoginDlg->show();
@@ -152,6 +162,14 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRs;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRs;
 }
+
+// 生成 30 位随机 SSRC
+uint32_t Kernel::generateSsrc() {
+    qsrand(static_cast<uint>(QTime::currentTime().msecsSinceStartOfDay())
+           + reinterpret_cast<uintptr_t>(this));
+    return (static_cast<uint32_t>(qrand()) << 15) | (qrand() & 0x7FFF);
+}
+
 //处理注册回复
 void Kernel::dealRegisterRs(char* data, int len, long from) {
     qDebug()<<__func__;
@@ -334,6 +352,11 @@ void Kernel::slot_closeProcess() {
         delete m_pMeetingDlg;
         m_pMeetingDlg = nullptr;
     }
+    if(m_pUdpMediator) {
+        m_pUdpMediator->closeNet();
+        delete m_pUdpMediator;
+        m_pUdpMediator = nullptr;
+    }
     if(m_pMediator) {
         m_pMediator->closeNet();
         delete m_pMediator;
@@ -381,7 +404,13 @@ void Kernel::doLogoutCleanup()
     m_name.clear();
     m_currentMeetingId = 0;
     resetLogCounters();
-    // 5. 关闭并重建网络（服务端通过 TCP 断线自动感知退出）
+    // 5. 关闭 UDP 媒体传输
+    if (m_pUdpMediator) {
+        m_pUdpMediator->closeNet();
+        m_udpLocalPort = 0;
+        m_ssrcToUserId.clear();
+    }
+    // 6. 关闭并重建网络（服务端通过 TCP 断线自动感知退出）
     if (m_pMediator) {
         m_pMediator->closeNet();
         m_pMediator->openNet();
@@ -535,6 +564,55 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
         m_pMeetingDlg->requestCameraKeyFrame();
         m_pMeetingDlg->requestScreenKeyFrame();
     }
+
+    // 注册远端 RTP 流回调
+    if (m_pUdpMediator && m_pMeetingDlg && notify->ssrcAudio) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+
+        // 映射 SSRC → userId
+        m_ssrcToUserId[notify->ssrcAudio]  = notify->userId;
+        m_ssrcToUserId[notify->ssrcCamera] = notify->userId;
+        m_ssrcToUserId[notify->ssrcScreen] = notify->userId;
+
+        // 音频回调：PCM→AudioWrite
+        auto audioCb = [this](uint32_t /*ssrc*/, const QByteArray& payload) {
+            if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
+                m_pMeetingDlg->getAudioWrite()->slot_net_rx(
+                    payload.constData(), payload.size());
+            }
+        };
+        udp->registerSsrc(notify->ssrcAudio, audioCb, nullptr);
+
+        // 摄像头视频回调：H.264→VideoDecoder
+        if (notify->ssrcCamera) {
+            auto camCb = [this](uint32_t /*ssrc*/, const QByteArray& payload) {
+                if (m_pMeetingDlg) {
+                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
+                    if (dec) {
+                        QByteArray pkt(payload);
+                        QMetaObject::invokeMethod(dec, "slot_decodePacket",
+                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt));
+                    }
+                }
+            };
+            udp->registerSsrc(notify->ssrcCamera, nullptr, camCb);
+        }
+
+        // 屏幕共享视频回调
+        if (notify->ssrcScreen) {
+            auto screenCb = [this](uint32_t /*ssrc*/, const QByteArray& payload) {
+                if (m_pMeetingDlg) {
+                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
+                    if (dec) {
+                        QByteArray pkt(payload);
+                        QMetaObject::invokeMethod(dec, "slot_decodePacket",
+                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt));
+                    }
+                }
+            };
+            udp->registerSsrc(notify->ssrcScreen, nullptr, screenCb);
+        }
+    }
 }
 
 //处理成员退出通知
@@ -552,6 +630,18 @@ void Kernel::dealMeetingExitNotify(char* data, int len, long from) {
     } else {
         m_pMeetingDlg->removeMember(notify->userId);
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
+        // 清理远端 RTP 流
+        if (m_pUdpMediator && notify->userId > 0) {
+            auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+            for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
+                if (it->second == notify->userId) {
+                    udp->unregisterSsrc(it->first);
+                    it = m_ssrcToUserId.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
     }
 }
 
@@ -592,6 +682,18 @@ void Kernel::slot_meetingCreate() {
         return;
     }
     m_currentMeetingId = 0;
+
+    // 启动 UDP RTP 传输
+    if (m_pUdpMediator && !m_udpLocalPort) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        udp->setServerAddr(_DEF_SERVER_IP, 8081);
+        if (udp->openNet()) {
+            m_udpLocalPort = udp->localPort();
+        } else {
+            qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
+        }
+    }
+
     _STRU_MEETING_CREATE_RQ rq;
     rq.userId = m_myId;
     strcpy(rq.userName, m_name.toStdString().c_str());
@@ -606,6 +708,18 @@ void Kernel::slot_meetingJoin() {
         return;
     }
     m_currentMeetingId = 0;
+
+    // 启动 UDP RTP 传输
+    if (m_pUdpMediator && !m_udpLocalPort) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        udp->setServerAddr(_DEF_SERVER_IP, 8081);
+        if (udp->openNet()) {
+            m_udpLocalPort = udp->localPort();
+        } else {
+            qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
+        }
+    }
+
     bool ok;
     int meetingCode = QInputDialog::getInt(m_pFriendList,
         "加入会议", "请输入9位会议号：", 0, 100000000, 999999999, 1, &ok);
@@ -616,6 +730,11 @@ void Kernel::slot_meetingJoin() {
     rq.userId = m_myId;
     rq.meetingId = meetingCode;
     strcpy(rq.userName, m_name.toStdString().c_str());
+    // 携带 UDP 信息
+    rq.udpPort = m_udpLocalPort;
+    rq.ssrcAudio = m_ssrcAudio;
+    rq.ssrcCamera = m_ssrcCamera;
+    rq.ssrcScreen = m_ssrcScreen;
     m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
 }
 
@@ -629,6 +748,17 @@ void Kernel::slot_meetingJoinHistory(QString meetingId) {
         QMessageBox::about(m_pFriendList, "提示", "已在会议中，请先退出当前会议");
         return;
     }
+    // 启动 UDP RTP 传输
+    if (m_pUdpMediator && !m_udpLocalPort) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        udp->setServerAddr(_DEF_SERVER_IP, 8081);
+        if (udp->openNet()) {
+            m_udpLocalPort = udp->localPort();
+        } else {
+            qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
+        }
+    }
+
     bool ok;
     int meetingCode = meetingId.toInt(&ok);
     if (!ok) {
@@ -638,6 +768,11 @@ void Kernel::slot_meetingJoinHistory(QString meetingId) {
     rq.userId = m_myId;
     rq.meetingId = meetingCode;
     strcpy(rq.userName, m_name.toStdString().c_str());
+    // 携带 UDP 信息
+    rq.udpPort = m_udpLocalPort;
+    rq.ssrcAudio = m_ssrcAudio;
+    rq.ssrcCamera = m_ssrcCamera;
+    rq.ssrcScreen = m_ssrcScreen;
     m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
 }
 
@@ -655,6 +790,8 @@ void Kernel::slot_meetingExit() {
         m_pMeetingDlg = nullptr;
     }
     m_currentMeetingId = 0;
+    // 清理 RTP 状态
+    m_ssrcToUserId.clear();
 }
 
 //结束会议（仅主持人）
@@ -688,30 +825,34 @@ void Kernel::slot_meetingChat(QString content) {
 
 //发送会议音频
 void Kernel::slot_meetingAudio(const char* data, int len) {
-    m_audioSendCount++;
-    if (m_audioSendCount <= 3 || m_audioSendCount % 100 == 0)
-        TRACE("AUDIO_SEND #%d len=%d meetingId=%d", m_audioSendCount, len, m_currentMeetingId);
-    if (m_currentMeetingId == 0 || !data || len <= 0) {
-        m_audioSkipCount++;
-        if (m_audioSkipCount <= 3)
-            TRACE("AUDIO_SEND skip #%d meetingId=%d data=%d len=%d", m_audioSkipCount, m_currentMeetingId, (data!=nullptr), len);
+    if (m_currentMeetingId == 0 || !data || len <= 0) return;
+
+    // 优先走 UDP RTP
+    if (m_pUdpMediator && m_udpLocalPort > 0) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        static uint16_t audioSeq = 0;
+        static uint32_t audioTs = 0;
+        audioTs += 960;  // 20ms @ 48000Hz = 960 samples
+
+        QList<QByteArray> pkts = RtpPacketer::pack(
+            reinterpret_cast<const uint8_t*>(data), len,
+            m_ssrcAudio, PT_OPUS,
+            audioSeq, audioTs);
+
+        for (const auto& pkt : pkts) {
+            udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
+        }
         return;
     }
+
+    // 降级：走 TCP（保留旧逻辑）
     _STRU_MEETING_AUDIO_RQ rq;
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     rq.dataLen = len;
-    if (len > (int)sizeof(rq.data)) {
-        m_audioOverflowCount++;
-        if (m_audioOverflowCount <= 3)
-            qDebug() << "[AUDIO_KERNEL_SEND] OVERFLOW! len=" << len << " > buf=" << sizeof(rq.data);
-        return;
-    }
+    if (len > (int)sizeof(rq.data)) return;
     memcpy(rq.data, data, len);
-    // 变长发送: 只发固定头 + 实际数据, 避免每帧发满 4KB
     int sendLen = (int)(sizeof(rq) - sizeof(rq.data) + len);
-    if (m_audioSendCount <= 3 || m_audioSendCount % 100 == 0)
-        TRACE("AUDIO_SEND data #%d sendLen=%d", m_audioSendCount, sendLen);
     m_pMediator->sendData((char*)&rq, sendLen, 0);
 }
 
@@ -730,29 +871,44 @@ void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
 //发送会议视频
 void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 {
-    if (m_currentMeetingId == 0) return;
-    int len = data.size();
+    if (m_currentMeetingId == 0 || data.isEmpty()) return;
 
-    // 动态分配发送缓冲区：1920×1080 H.264 帧可达 400KB，栈上分配不安全
+    // 选择 SSRC 和 PT
+    uint32_t ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
+    uint8_t pt = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
+
+    // 优先走 UDP RTP
+    if (m_pUdpMediator && m_udpLocalPort > 0) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        static uint16_t camSeq = 0, screenSeq = 0;
+        static uint32_t camTs = 0, screenTs = 0;
+        uint16_t& seq = (videoSource == STREAM_SCREEN) ? screenSeq : camSeq;
+        uint32_t& ts  = (videoSource == STREAM_SCREEN) ? screenTs  : camTs;
+        ts += 3000;  // 15fps @ 90000Hz = 6000 per frame, 用 3000 近似
+
+        QList<QByteArray> pkts = RtpPacketer::pack(
+            reinterpret_cast<const uint8_t*>(data.constData()), data.size(),
+            ssrc, pt, seq, ts);
+
+        for (const auto& pkt : pkts) {
+            udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
+        }
+        return;
+    }
+
+    // 降级：走 TCP
+    int len = data.size();
     int headerSize = sizeof(_STRU_MEETING_VIDEO_RQ) - sizeof(_STRU_MEETING_VIDEO_RQ().data);
     int sendLen = headerSize + len;
     std::vector<char> buf(sendLen);
     _STRU_MEETING_VIDEO_RQ* rq = reinterpret_cast<_STRU_MEETING_VIDEO_RQ*>(buf.data());
-
     rq->type = _DEF_MEETING_VIDEO_RQ;
     rq->userId = m_myId;
     rq->meetingId = m_currentMeetingId;
     rq->dataLen = len;
-#ifdef USE_H264
     rq->codec = 1;
-#endif
     rq->videoSource = videoSource;
-    if (len > 0) memcpy(rq->data, data.constData(), len);
-
-    m_videoSendCount++;
-    if (m_videoSendCount <= 3 || m_videoSendCount % 30 == 0)
-        fprintf(stderr, "[SEND] video frame #%d dataLen=%d source=%d\n", m_videoSendCount, len, videoSource);
-
+    memcpy(rq->data, data.constData(), len);
     m_pMediator->sendData(buf.data(), sendLen, 0);
 }
 
