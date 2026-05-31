@@ -31,6 +31,10 @@ Kernel::Kernel(QObject *parent) :
     m_ssrcAudio = generateSsrc();
     m_ssrcCamera = generateSsrc();
     m_ssrcScreen = generateSsrc();
+    // 确保三个 SSRC 互不相同（generateSsrc 可能在同一毫秒返回重复值）
+    if (m_ssrcCamera == m_ssrcAudio) m_ssrcCamera = m_ssrcAudio + 1;
+    if (m_ssrcScreen == m_ssrcAudio || m_ssrcScreen == m_ssrcCamera)
+        m_ssrcScreen = m_ssrcAudio + 2;
     m_pLoginDlg = new LoginDialog;
     m_pFriendList = new FriendList;
     m_pLoginDlg->show();
@@ -667,10 +671,54 @@ void Kernel::dealMeetingChatNotify(char* data, int len, long from) {
 void Kernel::dealMeetingMemberInfo(char* data, int len, long from) {
     Q_UNUSED(len); Q_UNUSED(from);
     _STRU_MEETING_MEMBER_INFO* info = (_STRU_MEETING_MEMBER_INFO*)data;
-    TRACE("MEMBER_INFO userId=%d userName=%s isCreator=%d dlg=%d",
-          info->userId, info->userName, info->isCreator, (m_pMeetingDlg!=nullptr));
+    TRACE("MEMBER_INFO userId=%d userName=%s isCreator=%d ssrcAudio=%u dlg=%d",
+          info->userId, info->userName, info->isCreator, info->ssrcAudio, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg) {
         m_pMeetingDlg->addMember(info->userId, info->userName, info->isCreator != 0);
+    }
+    // 注册远端成员的 RTP SSRC 回调（新加入者通过 MEMBER_INFO 获知已有成员）
+    if (m_pUdpMediator && info->ssrcAudio && info->userId != m_myId) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        m_ssrcToUserId[info->ssrcAudio]  = info->userId;
+        m_ssrcToUserId[info->ssrcCamera] = info->userId;
+        m_ssrcToUserId[info->ssrcScreen] = info->userId;
+
+        auto audioCb = [this](unsigned int, const QByteArray& payload) {
+            if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
+                m_pMeetingDlg->getAudioWrite()->slot_net_rx(
+                    payload.constData(), payload.size());
+            }
+        };
+        udp->registerSsrc(info->ssrcAudio, audioCb, nullptr);
+
+        if (info->ssrcCamera) {
+            auto camCb = [this](unsigned int, const QByteArray& payload) {
+                if (m_pMeetingDlg) {
+                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
+                    if (dec) {
+                        QByteArray pkt(payload);
+                        QMetaObject::invokeMethod(dec, "slot_decodePacket",
+                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt));
+                    }
+                }
+            };
+            udp->registerSsrc(info->ssrcCamera, nullptr, camCb);
+        }
+        if (info->ssrcScreen) {
+            auto screenCb = [this](unsigned int, const QByteArray& payload) {
+                if (m_pMeetingDlg) {
+                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
+                    if (dec) {
+                        QByteArray pkt(payload);
+                        QMetaObject::invokeMethod(dec, "slot_decodePacket",
+                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt));
+                    }
+                }
+            };
+            udp->registerSsrc(info->ssrcScreen, nullptr, screenCb);
+        }
+        TRACE("MEMBER_INFO SSRC registered: audio=%u cam=%u screen=%u userId=%d",
+              info->ssrcAudio, info->ssrcCamera, info->ssrcScreen, info->userId);
     }
 }
 
@@ -697,6 +745,10 @@ void Kernel::slot_meetingCreate() {
     _STRU_MEETING_CREATE_RQ rq;
     rq.userId = m_myId;
     strcpy(rq.userName, m_name.toStdString().c_str());
+    rq.udpPort = m_udpLocalPort;
+    rq.ssrcAudio = m_ssrcAudio;
+    rq.ssrcCamera = m_ssrcCamera;
+    rq.ssrcScreen = m_ssrcScreen;
     m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
 }
 
@@ -842,6 +894,8 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
         for (const auto& pkt : pkts) {
             udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
         }
+        if (audioSeq % 50 == 0)
+            TRACE("AUDIO_UDP_SEND seq=%u ssrc=%u port=%d", audioSeq, m_ssrcAudio, m_udpLocalPort);
         return;
     }
 
@@ -893,6 +947,8 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
         for (const auto& pkt : pkts) {
             udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
         }
+        if (seq % 50 == 0)
+            TRACE("VIDEO_UDP_SEND seq=%u ssrc=%u src=%d", seq, ssrc, videoSource);
         return;
     }
 

@@ -3,6 +3,9 @@
 #include"../common.h"
 #include<list>
 #include<algorithm>
+#include<sys/socket.h>
+#include<netinet/in.h>
+#include<arpa/inet.h>
 #include"../Mediator/TCPServerMediator.h"
 #include "bcrypt/BCrypt.hpp"
 
@@ -671,6 +674,43 @@ void Kernel::dealMeetingCreateRq(char* data, int len, int sockfd) {
     memberInfo.isCreator = 1;  // 创建者即主持人
     strcpy(memberInfo.userName, rq->userName);
     m_pMediator->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
+
+    // 注册创建者的 SSRC 到 UdpRelay
+    if (m_pUdpRelay) {
+        SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, meetingCode, 0, {}};
+        m_pUdpRelay->addSsrc(audioEntry);
+        printf("[Kernel] addSsrc(audio) ssrc=%u userId=%d meetingId=%d (creator)\n", rq->ssrcAudio, rq->userId, meetingCode);
+        if (rq->ssrcCamera) {
+            SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, meetingCode, 1, {}};
+            m_pUdpRelay->addSsrc(camEntry);
+            printf("[Kernel] addSsrc(camera) ssrc=%u userId=%d (creator)\n", rq->ssrcCamera, rq->userId);
+        }
+        if (rq->ssrcScreen) {
+            SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, meetingCode, 2, {}};
+            m_pUdpRelay->addSsrc(screenEntry);
+            printf("[Kernel] addSsrc(screen) ssrc=%u userId=%d (creator)\n", rq->ssrcScreen, rq->userId);
+        }
+    }
+
+    // 存储创建者的 UDP/SSRC 信息，供后续加入者查询
+    MemberUdpInfo info;
+    info.udpPort = rq->udpPort;
+    info.ssrcAudio = rq->ssrcAudio;
+    info.ssrcCamera = rq->ssrcCamera;
+    info.ssrcScreen = rq->ssrcScreen;
+    m_mapMemberUdp[meetingCode][rq->userId] = info;
+
+    // 主动注册创建者的 UDP 地址到 relay（通过 TCP sockfd 获取 IP）
+    if (m_pUdpRelay && rq->udpPort > 0) {
+        sockaddr_in clientAddr{};
+        socklen_t addrLen = sizeof(clientAddr);
+        if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
+            clientAddr.sin_port = htons(rq->udpPort);
+            m_pUdpRelay->addMemberAddr(rq->userId, meetingCode, clientAddr);
+            printf("[Kernel] registered creator UDP addr userId=%d ip=%s port=%d\n",
+                   rq->userId, inet_ntoa(clientAddr.sin_addr), rq->udpPort);
+        }
+    }
 }
 
 // 处理加入会议请求
@@ -743,6 +783,14 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
             memberInfo.userId = memberId;
             memberInfo.isCreator = (memberId == creatorId);
             strcpy(memberInfo.userName, memberName.c_str());
+            // 填充已有成员的 UDP/SSRC 信息，让新加入者能接收其媒体流
+            auto itUdp = m_mapMemberUdp[rq->meetingId].find(memberId);
+            if (itUdp != m_mapMemberUdp[rq->meetingId].end()) {
+                memberInfo.udpPort = itUdp->second.udpPort;
+                memberInfo.ssrcAudio = itUdp->second.ssrcAudio;
+                memberInfo.ssrcCamera = itUdp->second.ssrcCamera;
+                memberInfo.ssrcScreen = itUdp->second.ssrcScreen;
+            }
             m_pMediator->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
         }
     }
@@ -770,13 +818,36 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
         if (m_pUdpRelay) {
             SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, rq->meetingId, 0, {}};
             m_pUdpRelay->addSsrc(audioEntry);
+            printf("[Kernel] addSsrc audio ssrc=%u userId=%d meetingId=%d\n", rq->ssrcAudio, rq->userId, rq->meetingId);
             if (rq->ssrcCamera) {
                 SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, rq->meetingId, 1, {}};
                 m_pUdpRelay->addSsrc(camEntry);
+                printf("[Kernel] addSsrc camera ssrc=%u userId=%d\n", rq->ssrcCamera, rq->userId);
             }
             if (rq->ssrcScreen) {
                 SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, rq->meetingId, 2, {}};
                 m_pUdpRelay->addSsrc(screenEntry);
+                printf("[Kernel] addSsrc screen ssrc=%u userId=%d\n", rq->ssrcScreen, rq->userId);
+            }
+        }
+
+        // 存储加入者的 UDP/SSRC 信息，供后续加入者查询
+        MemberUdpInfo info;
+        info.udpPort = rq->udpPort;
+        info.ssrcAudio = rq->ssrcAudio;
+        info.ssrcCamera = rq->ssrcCamera;
+        info.ssrcScreen = rq->ssrcScreen;
+        m_mapMemberUdp[rq->meetingId][rq->userId] = info;
+
+        // 主动注册加入者的 UDP 地址到 relay（通过 TCP sockfd 获取 IP）
+        if (m_pUdpRelay && rq->udpPort > 0) {
+            sockaddr_in clientAddr{};
+            socklen_t addrLen = sizeof(clientAddr);
+            if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
+                clientAddr.sin_port = htons(rq->udpPort);
+                m_pUdpRelay->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
+                printf("[Kernel] registered joiner UDP addr userId=%d ip=%s port=%d\n",
+                       rq->userId, inet_ntoa(clientAddr.sin_addr), rq->udpPort);
             }
         }
     }
@@ -802,6 +873,13 @@ void Kernel::dealMeetingExitRq(char* data, int len, int sockfd) {
             m_mapMutedUsers[rq->meetingId].erase(rq->userId);
             if (m_mapMutedUsers[rq->meetingId].empty()) {
                 m_mapMutedUsers.erase(rq->meetingId);
+            }
+        }
+        // 清理 UDP/SSRC 信息
+        if (m_mapMemberUdp.count(rq->meetingId) > 0) {
+            m_mapMemberUdp[rq->meetingId].erase(rq->userId);
+            if (m_mapMemberUdp[rq->meetingId].empty()) {
+                m_mapMemberUdp.erase(rq->meetingId);
             }
         }
     }
@@ -852,6 +930,7 @@ void Kernel::dealMeetingEndRq(char* data, int len, int sockfd) {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_mapMutedUsers.erase(rq->meetingId);
+        m_mapMemberUdp.erase(rq->meetingId);
     }
 
     // 标记会议结束

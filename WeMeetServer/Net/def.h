@@ -238,7 +238,12 @@ typedef struct _STRU_MEETING_CREATE_RQ {
     packType type;
     int userId;
     char userName[_DEF_MAX_LENGTH];
-    _STRU_MEETING_CREATE_RQ() : type(_DEF_MEETING_CREATE_RQ), userId(0) {
+    unsigned short udpPort;       // 客户端绑定的 UDP 端口
+    unsigned int ssrcAudio;     // 音频流 SSRC
+    unsigned int ssrcCamera;    // 摄像头流 SSRC
+    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
+    _STRU_MEETING_CREATE_RQ() : type(_DEF_MEETING_CREATE_RQ), userId(0),
+        udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_CREATE_RQ;

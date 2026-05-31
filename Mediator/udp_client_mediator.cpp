@@ -1,5 +1,6 @@
 #include "udp_client_mediator.h"
 #include "../Net/udp_client.h"
+#include "../tracelog.h"
 #include <QDebug>
 
 UdpClientMediator::UdpClientMediator()
@@ -37,8 +38,16 @@ void UdpClientMediator::transmitData(char* data, int len, long from) {
     RtpPacket pkt = m_packeter.unpack(reinterpret_cast<const uint8_t*>(data), len);
     if (pkt.payload.isEmpty()) return;  // FU-A 分片尚未收齐
 
+    static int recvCount = 0;
+    if (++recvCount <= 5 || recvCount % 100 == 0)
+        TRACE("UDP_RECV #%d ssrc=%u pt=%d payload=%d", recvCount, pkt.ssrc, pkt.pt, pkt.payload.size());
+
     auto it = m_ssrcMap.find(pkt.ssrc);
-    if (it == m_ssrcMap.end()) return;  // 未注册的 SSRC，丢弃
+    if (it == m_ssrcMap.end()) {
+        if (recvCount <= 5)
+            TRACE("UDP_RECV ssrc=%u NOT FOUND in ssrcMap (size=%d)", pkt.ssrc, (int)m_ssrcMap.size());
+        return;  // 未注册的 SSRC，丢弃
+    }
 
     if (pkt.pt == PT_OPUS && it->second.onAudio) {
         it->second.onAudio(pkt.ssrc, pkt.payload);

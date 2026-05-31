@@ -69,19 +69,42 @@ void* UdpRelay::relayThread(void* arg)
                       | (static_cast<unsigned int>(buf[10] & 0xFF) << 8)
                       | (buf[11] & 0xFF);
 
+        static int relayPktCount = 0;
+        if (++relayPktCount <= 5 || relayPktCount % 200 == 0)
+            printf("[UdpRelay] pkt#%d len=%d ssrc=%u\n", relayPktCount, len, ssrc);
+
         std::lock_guard<std::mutex> lock(self->m_mutex);
 
         auto it = self->m_ssrcTable.find(ssrc);
-        if (it == self->m_ssrcTable.end()) continue;
+        if (it == self->m_ssrcTable.end()) {
+            if (relayPktCount <= 5)
+                printf("[UdpRelay] ssrc=%u NOT FOUND tableSize=%zu\n", ssrc, self->m_ssrcTable.size());
+            continue;
+        }
 
         int meetingId = it->second.meetingId;
         int senderId = it->second.userId;
 
-        // 更新发送端的实际地址（NAT 穿透后可能变化）
+        // 更新发送端的实际地址，并自动学习新成员的地址（在当前锁内直接操作）
         it->second.clientAddr = fromAddr;
+        {
+            auto& v = self->m_meetingAddrs[meetingId];
+            bool found = false;
+            for (auto& m : v) {
+                if (m.first == senderId) { m.second = fromAddr; found = true; break; }
+            }
+            if (!found) {
+                v.push_back({senderId, fromAddr});
+                printf("[UdpRelay] auto-learned address for userId=%d meetingId=%d\n", senderId, meetingId);
+            }
+        }
 
         auto addrsIt = self->m_meetingAddrs.find(meetingId);
         if (addrsIt == self->m_meetingAddrs.end()) continue;
+
+        if (relayPktCount <= 5 || relayPktCount % 200 == 0)
+            printf("[UdpRelay] forwarding to %zu members (excl sender=%d) meetingId=%d\n",
+                   addrsIt->second.size(), senderId, meetingId);
 
         // 转发给会议中除发送者外的所有其他成员
         for (const auto& member : addrsIt->second) {
