@@ -2,10 +2,10 @@
 #include <cstring>
 
 static constexpr int RTP_HDR = 12;
-static constexpr uint8_t FU_A_TYPE = 28;
+static constexpr unsigned char FU_A_TYPE = 28;
 
-void RtpPacketer::writeRtpHeader(uint8_t* buf, uint8_t pt, bool marker,
-                                  uint16_t seq, uint32_t timestamp, uint32_t ssrc)
+void RtpPacketer::writeRtpHeader(unsigned char* buf, unsigned char pt, bool marker,
+                                  unsigned short seq, unsigned int timestamp, unsigned int ssrc)
 {
     // RTP 固定头 12 字节：V=2, P=0, X=0, CC=0
     buf[0] = 0x80 | (marker ? 0x01 : 0x00);
@@ -25,27 +25,27 @@ void RtpPacketer::writeRtpHeader(uint8_t* buf, uint8_t pt, bool marker,
     buf[11] = ssrc & 0xFF;
 }
 
-void RtpPacketer::readRtpHeader(const uint8_t* buf, uint8_t& pt, bool& marker,
-                                 uint16_t& seq, uint32_t& timestamp, uint32_t& ssrc)
+void RtpPacketer::readRtpHeader(const unsigned char* buf, unsigned char& pt, bool& marker,
+                                 unsigned short& seq, unsigned int& timestamp, unsigned int& ssrc)
 {
     marker    = (buf[0] & 0x01) != 0;
     pt        = buf[1] & 0x7F;
-    seq       = (static_cast<uint16_t>(buf[2]) << 8) | buf[3];
-    timestamp = (static_cast<uint32_t>(buf[4]) << 24)
-              | (static_cast<uint32_t>(buf[5]) << 16)
-              | (static_cast<uint32_t>(buf[6]) << 8)
+    seq       = (static_cast<unsigned short>(buf[2]) << 8) | buf[3];
+    timestamp = (static_cast<unsigned int>(buf[4]) << 24)
+              | (static_cast<unsigned int>(buf[5]) << 16)
+              | (static_cast<unsigned int>(buf[6]) << 8)
               | buf[7];
-    ssrc      = (static_cast<uint32_t>(buf[8]) << 24)
-              | (static_cast<uint32_t>(buf[9]) << 16)
-              | (static_cast<uint32_t>(buf[10]) << 8)
+    ssrc      = (static_cast<unsigned int>(buf[8]) << 24)
+              | (static_cast<unsigned int>(buf[9]) << 16)
+              | (static_cast<unsigned int>(buf[10]) << 8)
               | buf[11];
 }
 
 QList<QByteArray> RtpPacketer::pack(
-    const uint8_t* payload, int payloadLen,
-    uint32_t ssrc, uint8_t pt,
-    uint16_t& seq, uint32_t timestamp,
-    uint16_t mtu)
+    const unsigned char* payload, int payloadLen,
+    unsigned int ssrc, unsigned char pt,
+    unsigned short& seq, unsigned int timestamp,
+    unsigned short mtu)
 {
     QList<QByteArray> packets;
     if (!payload || payloadLen <= 0) return packets;
@@ -53,7 +53,7 @@ QList<QByteArray> RtpPacketer::pack(
     // Opus音频 或 小H.264帧：单包发送
     if (pt == PT_OPUS || payloadLen <= static_cast<int>(mtu - RTP_HDR)) {
         QByteArray pkt(RTP_HDR + payloadLen, Qt::Uninitialized);
-        writeRtpHeader(reinterpret_cast<uint8_t*>(pkt.data()),
+        writeRtpHeader(reinterpret_cast<unsigned char*>(pkt.data()),
                        pt, true, seq++, timestamp, ssrc);
         memcpy(pkt.data() + RTP_HDR, payload, payloadLen);
         packets.append(pkt);
@@ -61,10 +61,10 @@ QList<QByteArray> RtpPacketer::pack(
     }
 
     // H.264 FU-A 分片
-    uint8_t naluHeader = payload[0];
+    unsigned char naluHeader = payload[0];
     // FU indicator: F=0, NRI保留, Type=28(FU-A)
-    uint8_t fuIndicator = 0x1C | (naluHeader & 0x60);
-    const uint8_t* naluData = payload + 1;
+    unsigned char fuIndicator = 0x1C | (naluHeader & 0x60);
+    const unsigned char* naluData = payload + 1;
     int naluDataLen = payloadLen - 1;
     int maxFuPayload = mtu - RTP_HDR - 2; // 每个FU-A分片额外2字节头
 
@@ -74,7 +74,7 @@ QList<QByteArray> RtpPacketer::pack(
         bool last = (chunk == naluDataLen);
 
         QByteArray pkt(RTP_HDR + 2 + chunk, Qt::Uninitialized);
-        uint8_t* buf = reinterpret_cast<uint8_t*>(pkt.data());
+        unsigned char* buf = reinterpret_cast<unsigned char*>(pkt.data());
         writeRtpHeader(buf, pt, last, seq++, timestamp, ssrc);
 
         // FU indicator
@@ -94,17 +94,17 @@ QList<QByteArray> RtpPacketer::pack(
     return packets;
 }
 
-RtpPacket RtpPacketer::unpack(const uint8_t* data, int len)
+RtpPacket RtpPacketer::unpack(const unsigned char* data, int len)
 {
     RtpPacket result;
     result.payload.clear();
 
     if (!data || len < RTP_HDR) return result;
 
-    uint8_t pt; bool marker; uint16_t seq; uint32_t ts; uint32_t ssrc;
+    unsigned char pt; bool marker; unsigned short seq; unsigned int ts; unsigned int ssrc;
     readRtpHeader(data, pt, marker, seq, ts, ssrc);
 
-    const uint8_t* pay = data + RTP_HDR;
+    const unsigned char* pay = data + RTP_HDR;
     int payLen = len - RTP_HDR;
 
     // 单包NALU（非FU-A）：直接取payload
@@ -121,9 +121,9 @@ RtpPacket RtpPacketer::unpack(const uint8_t* data, int len)
     // FU-A 分片重组
     if (payLen < 2) return result; // 至少需要 FU indicator + FU header
 
-    uint8_t sBit     = pay[1] & 0x80; // Start bit
-    uint8_t eBit     = pay[1] & 0x40; // End bit
-    uint8_t naluType = pay[1] & 0x1F; // NALU 类型 (低5位)
+    unsigned char sBit     = pay[1] & 0x80; // Start bit
+    unsigned char eBit     = pay[1] & 0x40; // End bit
+    unsigned char naluType = pay[1] & 0x1F; // NALU 类型 (低5位)
 
     FuABuffer& buf = m_fuABuffers[ssrc];
 
@@ -131,7 +131,7 @@ RtpPacket RtpPacketer::unpack(const uint8_t* data, int len)
         // 起始分片：清空旧缓冲，重建 NALU 头
         buf.fragments.clear();
         buf.startSeq = seq;
-        uint8_t reconstructedNalu = (pay[0] & 0x60) | naluType;
+        unsigned char reconstructedNalu = (pay[0] & 0x60) | naluType;
         buf.fragments.append(QByteArray(1, reinterpret_cast<char>(reconstructedNalu)));
         buf.fragments.append(QByteArray(reinterpret_cast<const char*>(pay + 2), payLen - 2));
     } else if (!buf.fragments.isEmpty()) {
@@ -158,7 +158,7 @@ RtpPacket RtpPacketer::unpack(const uint8_t* data, int len)
     return result;
 }
 
-void RtpPacketer::cleanSsrc(uint32_t ssrc)
+void RtpPacketer::cleanSsrc(unsigned int ssrc)
 {
     m_fuABuffers.erase(ssrc);
 }

@@ -1,6 +1,5 @@
 #pragma once
 #include<string.h>
-#include <stdint.h>
 
 /*-------------数据库信息-----------------*/
 #define _DEF_DB_NAME                ("wechat_db")
@@ -259,10 +258,10 @@ typedef struct _STRU_MEETING_JOIN_RQ {
     int userId;
     char userName[_DEF_MAX_LENGTH];
     int meetingId;
-    uint16_t udpPort;       // 客户端绑定的 UDP 端口
-    uint32_t ssrcAudio;     // 音频流 SSRC
-    uint32_t ssrcCamera;    // 摄像头流 SSRC
-    uint32_t ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned short udpPort;       // 客户端绑定的 UDP 端口
+    unsigned int ssrcAudio;     // 音频流 SSRC
+    unsigned int ssrcCamera;    // 摄像头流 SSRC
+    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
     _STRU_MEETING_JOIN_RQ() : type(_DEF_MEETING_JOIN_RQ), userId(0), meetingId(0),
         udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
@@ -295,10 +294,10 @@ typedef struct _STRU_MEETING_JOIN_NOTIFY {
     int userId;
     char userName[_DEF_MAX_LENGTH];
     int isCreator;  // 新成员是否为会议主持人
-    uint16_t udpPort;       // 客户端绑定的 UDP 端口
-    uint32_t ssrcAudio;     // 音频流 SSRC
-    uint32_t ssrcCamera;    // 摄像头流 SSRC
-    uint32_t ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned short udpPort;       // 客户端绑定的 UDP 端口
+    unsigned int ssrcAudio;     // 音频流 SSRC
+    unsigned int ssrcCamera;    // 摄像头流 SSRC
+    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
     _STRU_MEETING_JOIN_NOTIFY() : type(_DEF_MEETING_JOIN_NOTIFY), meetingId(0), userId(0), isCreator(0),
         udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
@@ -348,10 +347,10 @@ typedef struct _STRU_MEETING_MEMBER_INFO {
     int userId;
     char userName[_DEF_MAX_LENGTH];
     int isCreator;  // 是否为会议主持人
-    uint16_t udpPort;       // 客户端绑定的 UDP 端口
-    uint32_t ssrcAudio;     // 音频流 SSRC
-    uint32_t ssrcCamera;    // 摄像头流 SSRC
-    uint32_t ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned short udpPort;       // 客户端绑定的 UDP 端口
+    unsigned int ssrcAudio;     // 音频流 SSRC
+    unsigned int ssrcCamera;    // 摄像头流 SSRC
+    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
     _STRU_MEETING_MEMBER_INFO() : type(_DEF_MEETING_MEMBER_INFO), meetingId(0), userId(0), isCreator(0),
         udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);

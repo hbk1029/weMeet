@@ -64,9 +64,9 @@ void* UdpRelay::relayThread(void* arg)
         if (len < 12) continue;
 
         // 读取 RTP 包中的 SSRC（偏移 8..11，网络字节序）
-        uint32_t ssrc = (static_cast<uint32_t>(buf[8] & 0xFF) << 24)
-                      | (static_cast<uint32_t>(buf[9] & 0xFF) << 16)
-                      | (static_cast<uint32_t>(buf[10] & 0xFF) << 8)
+        unsigned int ssrc = (static_cast<unsigned int>(buf[8] & 0xFF) << 24)
+                      | (static_cast<unsigned int>(buf[9] & 0xFF) << 16)
+                      | (static_cast<unsigned int>(buf[10] & 0xFF) << 8)
                       | (buf[11] & 0xFF);
 
         std::lock_guard<std::mutex> lock(self->m_mutex);
@@ -98,7 +98,7 @@ void UdpRelay::addSsrc(const SsrcEntry& entry) {
     m_ssrcTable[entry.ssrc] = entry;
 }
 
-void UdpRelay::removeSsrc(uint32_t ssrc) {
+void UdpRelay::removeSsrc(unsigned int ssrc) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_ssrcTable.erase(ssrc);
 }

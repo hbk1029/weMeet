@@ -164,10 +164,10 @@ void Kernel::setProtocol() {
 }
 
 // 生成 30 位随机 SSRC
-uint32_t Kernel::generateSsrc() {
+unsigned int Kernel::generateSsrc() {
     qsrand(static_cast<uint>(QTime::currentTime().msecsSinceStartOfDay())
            + reinterpret_cast<uintptr_t>(this));
-    return (static_cast<uint32_t>(qrand()) << 15) | (qrand() & 0x7FFF);
+    return (static_cast<unsigned int>(qrand()) << 15) | (qrand() & 0x7FFF);
 }
 
 //处理注册回复
@@ -575,7 +575,7 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
         m_ssrcToUserId[notify->ssrcScreen] = notify->userId;
 
         // 音频回调：PCM→AudioWrite
-        auto audioCb = [this](uint32_t /*ssrc*/, const QByteArray& payload) {
+        auto audioCb = [this](unsigned int /*ssrc*/, const QByteArray& payload) {
             if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
                 m_pMeetingDlg->getAudioWrite()->slot_net_rx(
                     payload.constData(), payload.size());
@@ -585,7 +585,7 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
 
         // 摄像头视频回调：H.264→VideoDecoder
         if (notify->ssrcCamera) {
-            auto camCb = [this](uint32_t /*ssrc*/, const QByteArray& payload) {
+            auto camCb = [this](unsigned int /*ssrc*/, const QByteArray& payload) {
                 if (m_pMeetingDlg) {
                     VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
                     if (dec) {
@@ -600,7 +600,7 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
 
         // 屏幕共享视频回调
         if (notify->ssrcScreen) {
-            auto screenCb = [this](uint32_t /*ssrc*/, const QByteArray& payload) {
+            auto screenCb = [this](unsigned int /*ssrc*/, const QByteArray& payload) {
                 if (m_pMeetingDlg) {
                     VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
                     if (dec) {
@@ -830,12 +830,12 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
     // 优先走 UDP RTP
     if (m_pUdpMediator && m_udpLocalPort > 0) {
         auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
-        static uint16_t audioSeq = 0;
-        static uint32_t audioTs = 0;
+        static unsigned short audioSeq = 0;
+        static unsigned int audioTs = 0;
         audioTs += 960;  // 20ms @ 48000Hz = 960 samples
 
         QList<QByteArray> pkts = RtpPacketer::pack(
-            reinterpret_cast<const uint8_t*>(data), len,
+            reinterpret_cast<const unsigned char*>(data), len,
             m_ssrcAudio, PT_OPUS,
             audioSeq, audioTs);
 
@@ -874,20 +874,20 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
     if (m_currentMeetingId == 0 || data.isEmpty()) return;
 
     // 选择 SSRC 和 PT
-    uint32_t ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
-    uint8_t pt = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
+    unsigned int ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
+    unsigned char pt = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
 
     // 优先走 UDP RTP
     if (m_pUdpMediator && m_udpLocalPort > 0) {
         auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
-        static uint16_t camSeq = 0, screenSeq = 0;
-        static uint32_t camTs = 0, screenTs = 0;
-        uint16_t& seq = (videoSource == STREAM_SCREEN) ? screenSeq : camSeq;
-        uint32_t& ts  = (videoSource == STREAM_SCREEN) ? screenTs  : camTs;
+        static unsigned short camSeq = 0, screenSeq = 0;
+        static unsigned int camTs = 0, screenTs = 0;
+        unsigned short& seq = (videoSource == STREAM_SCREEN) ? screenSeq : camSeq;
+        unsigned int& ts  = (videoSource == STREAM_SCREEN) ? screenTs  : camTs;
         ts += 3000;  // 15fps @ 90000Hz = 6000 per frame, 用 3000 近似
 
         QList<QByteArray> pkts = RtpPacketer::pack(
-            reinterpret_cast<const uint8_t*>(data.constData()), data.size(),
+            reinterpret_cast<const unsigned char*>(data.constData()), data.size(),
             ssrc, pt, seq, ts);
 
         for (const auto& pkt : pkts) {

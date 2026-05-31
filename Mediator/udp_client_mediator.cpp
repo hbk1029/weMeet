@@ -47,11 +47,11 @@ void UdpClientMediator::transmitData(char* data, int len, long from) {
     }
 }
 
-void UdpClientMediator::registerSsrc(uint32_t ssrc, RtpCallback audioCb, RtpCallback videoCb) {
+void UdpClientMediator::registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb) {
     m_ssrcMap[ssrc] = {audioCb, videoCb};
 }
 
-void UdpClientMediator::unregisterSsrc(uint32_t ssrc) {
+void UdpClientMediator::unregisterSsrc(unsigned int ssrc) {
     m_ssrcMap.erase(ssrc);
     m_packeter.cleanSsrc(ssrc);
 }

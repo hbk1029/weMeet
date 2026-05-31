@@ -10,7 +10,7 @@
 
 // SSRC 路由表条目：记录每个媒体流的 SSRC、所属用户/会议、流类型和客户端地址
 struct SsrcEntry {
-    uint32_t ssrc;
+    unsigned int ssrc;
     int userId;
     int meetingId;
     int streamType;  // 0=Audio, 1=Camera, 2=Screen
@@ -34,7 +34,7 @@ public:
     // 添加一条 SSRC 路由（客户端开始推流时调用）
     void addSsrc(const SsrcEntry& entry);
     // 移除指定 SSRC 的路由（停止推流时调用）
-    void removeSsrc(uint32_t ssrc);
+    void removeSsrc(unsigned int ssrc);
     // 移除某用户在指定会议中的所有路由（用户退出时调用）
     void removeUserFromMeeting(int userId, int meetingId);
     // 清理整个会议的路由表（会议结束时调用）
@@ -53,11 +53,11 @@ private:
     // 保护 SSRC 表和会议地址表的互斥锁
     std::mutex m_mutex;
     // SSRC → 路由条目
-    std::map<uint32_t, SsrcEntry> m_ssrcTable;
+    std::map<unsigned int, SsrcEntry> m_ssrcTable;
     // meetingId → [(userId, clientAddr), ...]
     std::map<int, std::vector<std::pair<int, sockaddr_in>>> m_meetingAddrs;
 
-    uint16_t m_port;
+    unsigned short m_port;
 };
 
 #endif

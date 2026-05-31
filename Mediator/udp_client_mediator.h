@@ -7,7 +7,7 @@
 #include <functional>
 
 // 远端 RTP 流回调：收到完整帧时调用
-typedef std::function<void(uint32_t ssrc, const QByteArray& payload)> RtpCallback;
+typedef std::function<void(unsigned int ssrc, const QByteArray& payload)> RtpCallback;
 
 class UdpClient;
 
@@ -29,8 +29,8 @@ public:
     void setServerAddr(const char* ip, unsigned short port);
 
     // RTP 回调注册：每个 SSRC 注册音频+视频回调，pt 字段自动路由
-    void registerSsrc(uint32_t ssrc, RtpCallback audioCb, RtpCallback videoCb);
-    void unregisterSsrc(uint32_t ssrc);
+    void registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb);
+    void unregisterSsrc(unsigned int ssrc);
 
     // 获取 RtpPacketer（供 kernel 发送时调用 pack）
     RtpPacketer* packeter() { return &m_packeter; }
@@ -43,7 +43,7 @@ private:
         RtpCallback onAudio;
         RtpCallback onVideo;
     };
-    std::map<uint32_t, SsrcHandlers> m_ssrcMap;
+    std::map<unsigned int, SsrcHandlers> m_ssrcMap;
 };
 
 #endif
