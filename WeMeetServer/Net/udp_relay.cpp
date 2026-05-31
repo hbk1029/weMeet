@@ -1,6 +1,7 @@
 #include "udp_relay.h"
 #include <iostream>
 #include <cstring>
+#include <algorithm>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -116,7 +117,7 @@ void UdpRelay::removeUserFromMeeting(int userId, int meetingId) {
     if (addrIt != m_meetingAddrs.end()) {
         auto& v = addrIt->second;
         v.erase(std::remove_if(v.begin(), v.end(),
-            [userId](const auto& p) { return p.first == userId; }), v.end());
+            [userId](const std::pair<int, sockaddr_in>& p) { return p.first == userId; }), v.end());
     }
 }
 
