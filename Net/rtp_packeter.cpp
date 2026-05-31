@@ -51,7 +51,7 @@ QList<QByteArray> RtpPacketer::pack(
     if (!payload || payloadLen <= 0) return packets;
 
     // Opus音频 或 小H.264帧：单包发送
-    if (pt == PT_OPUS || payloadLen <= static_cast<int>(mtu - RTP_HDR - 2)) {
+    if (pt == PT_OPUS || payloadLen <= static_cast<int>(mtu - RTP_HDR)) {
         QByteArray pkt(RTP_HDR + payloadLen, Qt::Uninitialized);
         writeRtpHeader(reinterpret_cast<uint8_t*>(pkt.data()),
                        pt, true, seq++, timestamp, ssrc);
