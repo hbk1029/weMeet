@@ -66,6 +66,7 @@ SOURCES += \
     Mediator/INetMediator.cpp \
     Mediator/TCPClientMediator.cpp \
     Net/TCPClient.cpp \
+    Net/udp_client.cpp \
     Net/network_send_worker.cpp \
     addfrienddialog.cpp \
     friendrequestdialog.cpp \
@@ -90,6 +91,7 @@ HEADERS += \
     Mediator/TCPClientMediator.h \
     Net/INet.h \
     Net/TCPClient.h \
+    Net/udp_client.h \
     Net/network_send_worker.h \
     Net/def.h \
     addfrienddialog.h \
