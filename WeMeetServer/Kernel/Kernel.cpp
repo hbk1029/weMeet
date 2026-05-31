@@ -8,7 +8,7 @@
 
 Kernel* Kernel::m_pKernel = nullptr;
 
-Kernel::Kernel(): m_pMediator(nullptr) {
+Kernel::Kernel(): m_pMediator(nullptr), m_pUdpRelay(nullptr) {
     m_pKernel = this;
     setProtocol();
 }
@@ -64,6 +64,13 @@ bool Kernel::startServer() {
         cout << "打开数据库失败" << endl;
         return false;
     }
+
+    // 启动 UDP 转发器，监听 8081 端口
+    m_pUdpRelay = new UdpRelay;
+    if (!m_pUdpRelay->start(8081)) {
+        cerr << "Warning: UdpRelay failed to start on port 8081" << endl;
+    }
+
     return true;
 }
 
@@ -752,7 +759,26 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
         notify.userId = rq->userId;
         notify.isCreator = (rq->userId == creatorId);
         strcpy(notify.userName, rq->userName);
+        // 传递 UDP/SSRC 信息给其他成员
+        notify.udpPort = rq->udpPort;
+        notify.ssrcAudio = rq->ssrcAudio;
+        notify.ssrcCamera = rq->ssrcCamera;
+        notify.ssrcScreen = rq->ssrcScreen;
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), sockfd);
+
+        // 注册 SSRC 到 UdpRelay
+        if (m_pUdpRelay) {
+            SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, rq->meetingId, 0, {}};
+            m_pUdpRelay->addSsrc(audioEntry);
+            if (rq->ssrcCamera) {
+                SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, rq->meetingId, 1, {}};
+                m_pUdpRelay->addSsrc(camEntry);
+            }
+            if (rq->ssrcScreen) {
+                SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, rq->meetingId, 2, {}};
+                m_pUdpRelay->addSsrc(screenEntry);
+            }
+        }
     }
 }
 
@@ -778,6 +804,11 @@ void Kernel::dealMeetingExitRq(char* data, int len, int sockfd) {
                 m_mapMutedUsers.erase(rq->meetingId);
             }
         }
+    }
+
+    // 清理退会用户的 SSRC 路由
+    if (m_pUdpRelay) {
+        m_pUdpRelay->removeUserFromMeeting(rq->userId, rq->meetingId);
     }
 
     _STRU_MEETING_EXIT_NOTIFY notify;
@@ -811,6 +842,11 @@ void Kernel::dealMeetingEndRq(char* data, int len, int sockfd) {
         }
     }
     if (!isCreator) return;
+
+    // 清理该会议的 SSRC 路由表
+    if (m_pUdpRelay) {
+        m_pUdpRelay->clearMeeting(rq->meetingId);
+    }
 
     // 清理该会议的禁言状态
     {
@@ -926,6 +962,13 @@ void Kernel::handleDisconnect(int sockfd) {
             mutePair.second.erase(userId);
         }
         m_mapIdToSockfd.erase(userId);
+    }
+
+    // 清理该用户在所有会议中的 SSRC 路由
+    if (m_pUdpRelay) {
+        for (int meetingId : affectedMeetings) {
+            m_pUdpRelay->removeUserFromMeeting(userId, meetingId);
+        }
     }
 
     // 锁外: 从数据库获取用户名

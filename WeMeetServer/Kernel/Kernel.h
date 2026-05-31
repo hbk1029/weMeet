@@ -1,6 +1,7 @@
 #pragma once
 #include"../Mediator/INetMediator.h"
 #include"../MySQL/MySQL.h"
+#include"../Net/udp_relay.h"
 #include<map>
 #include<vector>
 #include <set>
@@ -14,6 +15,7 @@ typedef void (Kernel::*PFUN)(char* data, int len, int sockfd);
 class Kernel {
 public:
     INetMediator* m_pMediator;
+    UdpRelay* m_pUdpRelay;
     MySQL m_sql;
     PFUN m_protocol[_DEF_PROTOCOL_COUNT];
     map<int, int> m_mapIdToSockfd;
