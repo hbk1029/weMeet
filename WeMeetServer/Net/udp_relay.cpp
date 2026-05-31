@@ -1,0 +1,143 @@
+#include "udp_relay.h"
+#include <iostream>
+#include <cstring>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+using namespace std;
+
+UdpRelay::UdpRelay() : m_sock(-1), m_running(false), m_thread(0), m_port(0) {}
+
+UdpRelay::~UdpRelay() { stop(); }
+
+bool UdpRelay::start(unsigned short port)
+{
+    m_sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (m_sock < 0) { perror("UdpRelay socket"); return false; }
+
+    // 设置接收缓冲区 2MB，减少丢包
+    int rcvBuf = 2 * 1024 * 1024;
+    setsockopt(m_sock, SOL_SOCKET, SO_RCVBUF, &rcvBuf, sizeof(rcvBuf));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = INADDR_ANY;
+    if (bind(m_sock, (sockaddr*)&addr, sizeof(addr)) < 0) {
+        perror("UdpRelay bind");
+        close(m_sock);
+        return false;
+    }
+
+    m_port = port;
+    m_running = true;
+    pthread_create(&m_thread, nullptr, &UdpRelay::relayThread, this);
+    cout << "UdpRelay: listening on port " << port << endl;
+    return true;
+}
+
+void UdpRelay::stop()
+{
+    m_running = false;
+    if (m_sock >= 0) {
+        shutdown(m_sock, SHUT_RDWR);
+        close(m_sock);
+        m_sock = -1;
+    }
+    if (m_thread) {
+        pthread_join(m_thread, nullptr);
+        m_thread = 0;
+    }
+}
+
+void* UdpRelay::relayThread(void* arg)
+{
+    auto* self = static_cast<UdpRelay*>(arg);
+    char buf[65536];
+
+    while (self->m_running) {
+        sockaddr_in fromAddr{};
+        socklen_t fromLen = sizeof(fromAddr);
+        int len = recvfrom(self->m_sock, buf, sizeof(buf), 0,
+                           (sockaddr*)&fromAddr, &fromLen);
+        if (len < 12) continue;
+
+        // 读取 RTP 包中的 SSRC（偏移 8..11，网络字节序）
+        uint32_t ssrc = (static_cast<uint32_t>(buf[8] & 0xFF) << 24)
+                      | (static_cast<uint32_t>(buf[9] & 0xFF) << 16)
+                      | (static_cast<uint32_t>(buf[10] & 0xFF) << 8)
+                      | (buf[11] & 0xFF);
+
+        std::lock_guard<std::mutex> lock(self->m_mutex);
+
+        auto it = self->m_ssrcTable.find(ssrc);
+        if (it == self->m_ssrcTable.end()) continue;
+
+        int meetingId = it->second.meetingId;
+        int senderId = it->second.userId;
+
+        // 更新发送端的实际地址（NAT 穿透后可能变化）
+        it->second.clientAddr = fromAddr;
+
+        auto addrsIt = self->m_meetingAddrs.find(meetingId);
+        if (addrsIt == self->m_meetingAddrs.end()) continue;
+
+        // 转发给会议中除发送者外的所有其他成员
+        for (const auto& member : addrsIt->second) {
+            if (member.first == senderId) continue;
+            sendto(self->m_sock, buf, len, 0,
+                   (const sockaddr*)&member.second, sizeof(sockaddr_in));
+        }
+    }
+    return nullptr;
+}
+
+void UdpRelay::addSsrc(const SsrcEntry& entry) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ssrcTable[entry.ssrc] = entry;
+}
+
+void UdpRelay::removeSsrc(uint32_t ssrc) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ssrcTable.erase(ssrc);
+}
+
+void UdpRelay::removeUserFromMeeting(int userId, int meetingId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // 移除该用户在该会议中的所有 SSRC 路由
+    for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
+        if (it->second.userId == userId && it->second.meetingId == meetingId)
+            it = m_ssrcTable.erase(it);
+        else
+            ++it;
+    }
+    // 移除该用户在会议地址表中的记录
+    auto addrIt = m_meetingAddrs.find(meetingId);
+    if (addrIt != m_meetingAddrs.end()) {
+        auto& v = addrIt->second;
+        v.erase(std::remove_if(v.begin(), v.end(),
+            [userId](const auto& p) { return p.first == userId; }), v.end());
+    }
+}
+
+void UdpRelay::clearMeeting(int meetingId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // 移除该会议的所有 SSRC 路由
+    for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
+        if (it->second.meetingId == meetingId)
+            it = m_ssrcTable.erase(it);
+        else
+            ++it;
+    }
+    m_meetingAddrs.erase(meetingId);
+}
+
+void UdpRelay::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto& v = m_meetingAddrs[meetingId];
+    // 如果用户已存在，更新地址；否则新增
+    for (auto& m : v) {
+        if (m.first == userId) { m.second = addr; return; }
+    }
+    v.push_back({userId, addr});
+}
