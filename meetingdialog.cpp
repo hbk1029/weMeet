@@ -41,7 +41,8 @@ MeetingDialog::MeetingDialog(QWidget *parent)
       m_pRecordTimer(nullptr), m_recordSec(0),
       m_hasLocalAudio(false), m_hasRemoteAudio(false),
       m_pPlayer(nullptr),
-      m_pAudioDSP(nullptr), m_isSidebarVisible(true)
+      m_pAudioDSP(nullptr), m_isSidebarVisible(true),
+      m_selectedMemberId(0), m_isMutedByHost(false)
 {
     ui->setupUi(this);
 
@@ -91,6 +92,11 @@ MeetingDialog::MeetingDialog(QWidget *parent)
 
     //回车发送
     connect(ui->le_input, &QLineEdit::returnPressed, this, &MeetingDialog::on_pb_send_clicked);
+
+    // 成员列表右键菜单
+    ui->lw_memberList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->lw_memberList, &QListWidget::customContextMenuRequested,
+            this, &MeetingDialog::slot_memberListContextMenu);
 }
 
 MeetingDialog::~MeetingDialog()
@@ -154,6 +160,9 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     ui->lb_meetingId->setText(QString::number(meetingId));
     ui->lw_memberList->clear();
     m_mapUserIdToItem.clear();
+    m_mapMemberIsCreator.clear();
+    m_mutedUserIds.clear();
+    m_isMutedByHost = false;
     ui->tb_messages->clear();
     m_elapsedSec = 0;
     ui->lb_timer->setText("00:00");
@@ -419,9 +428,10 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
 }
 
 //添加成员
-void MeetingDialog::addMember(int userId, QString userName)
+void MeetingDialog::addMember(int userId, QString userName, bool isCreator)
 {
-    TRACE("MEETING_UI addMember userId=%d name=%s count=%d", userId, userName.toStdString().c_str(), m_mapUserIdToItem.size());
+    TRACE("MEETING_UI addMember userId=%d name=%s isCreator=%d count=%d",
+          userId, userName.toStdString().c_str(), isCreator, m_mapUserIdToItem.size());
     if (m_mapUserIdToItem.count(userId) > 0) {
         TRACE("MEETING_UI addMember skip duplicate userId=%d", userId);
         return;
@@ -439,15 +449,22 @@ void MeetingDialog::addMember(int userId, QString userName)
     innerLayout->setContentsMargins(8, 0, 8, 0);
     innerLayout->setSpacing(12);
 
-    //头像圆片
+    // 头像圆片：主持人金色，普通成员蓝色
     QLabel* avatar = new QLabel(memberWidget);
     avatar->setFixedSize(32, 32);
     avatar->setAlignment(Qt::AlignCenter);
     QString firstChar = userName.isEmpty() ? QString("?") : QString(userName.at(0));
-    avatar->setText(firstChar);
-    avatar->setStyleSheet(
-        "background: #1677FF; color: white; border-radius: 16px;"
-        "font-size: 14px; font-weight: bold; font-family: Microsoft YaHei;");
+    QString avatarText = isCreator ? QString::fromUtf8("\U0001F451") : firstChar;
+    avatar->setText(avatarText);
+    if (isCreator) {
+        avatar->setStyleSheet(
+            "background: #FFD700; color: white; border-radius: 16px;"
+            "font-size: 16px; font-weight: bold; font-family: Microsoft YaHei;");
+    } else {
+        avatar->setStyleSheet(
+            "background: #1677FF; color: white; border-radius: 16px;"
+            "font-size: 14px; font-weight: bold; font-family: Microsoft YaHei;");
+    }
 
     QLabel* nameLabel = new QLabel(userName, memberWidget);
     nameLabel->setStyleSheet("font-size: 14px; color: #333; font-family: Microsoft YaHei;");
@@ -460,6 +477,7 @@ void MeetingDialog::addMember(int userId, QString userName)
 
     ui->lw_memberList->setItemWidget(item, memberWidget);
     m_mapUserIdToItem[userId] = item;
+    m_mapMemberIsCreator[userId] = isCreator;
 }
 
 void MeetingDialog::removeMember(int userId)
@@ -470,6 +488,8 @@ void MeetingDialog::removeMember(int userId)
     ui->lw_memberList->takeItem(row);
     delete item;
     m_mapUserIdToItem.erase(userId);
+    m_mapMemberIsCreator.erase(userId);
+    m_mutedUserIds.erase(userId);
     //远端视频画面清空（两路解码器）
     if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
     m_hasRemoteScreen = false;
@@ -633,6 +653,10 @@ void MeetingDialog::on_pb_copy_clicked()
 //麦克风
 void MeetingDialog::on_pb_microphone_clicked()
 {
+    // 被主持人禁言时不允许开启麦克风
+    if (m_isMutedByHost && m_isMicMuted) {
+        return;
+    }
 #ifdef USE_SDL2
     if (m_isMicMuted) {
         m_pSDLAudioRead->slot_openAudio();
@@ -850,4 +874,130 @@ void MeetingDialog::updateVideoLayout()
     int y = margin;
     m_pVideoWriteLocal->move(x, y);
     m_pVideoWriteLocal->raise();
+}
+
+// ---- 会议管理：成员列表右键菜单 ----
+void MeetingDialog::slot_memberListContextMenu(const QPoint& pos)
+{
+    QListWidgetItem* item = ui->lw_memberList->itemAt(pos);
+    if (!item || !m_isCreator) return;  // 仅主持人可操作
+
+    // 查找该 item 对应的 userId
+    int userId = -1;
+    for (auto& pair : m_mapUserIdToItem) {
+        if (pair.second == item) {
+            userId = pair.first;
+            break;
+        }
+    }
+    if (userId == -1) return;
+
+    // 不能对自己操作
+    // 注：Kernel 中的 m_myId 此处不可访问，通过 isCreator 和自身判断
+    // 简单策略：如果该成员也是主持人（m_mapMemberIsCreator[userId]==true）则不显示菜单
+    if (m_mapMemberIsCreator.count(userId) && m_mapMemberIsCreator[userId]) return;
+
+    m_selectedMemberId = userId;
+
+    QMenu menu(this);
+    menu.setStyleSheet(
+        "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px;"
+        "  padding: 4px; font-size: 14px; font-family: Microsoft YaHei; }"
+        "QMenu::item { padding: 8px 24px; border-radius: 4px; }"
+        "QMenu::item:selected { background: #F0F2F5; }");
+
+    QAction* kickAction = menu.addAction(QString::fromUtf8("踢出会议"));
+    connect(kickAction, &QAction::triggered, this, &MeetingDialog::slot_kickAction);
+
+    bool isMuted = m_mutedUserIds.count(userId) > 0;
+    QAction* muteAction = menu.addAction(isMuted
+        ? QString::fromUtf8("解除禁言")
+        : QString::fromUtf8("禁言"));
+    connect(muteAction, &QAction::triggered, this, &MeetingDialog::slot_muteAction);
+
+    menu.exec(ui->lw_memberList->viewport()->mapToGlobal(pos));
+}
+
+void MeetingDialog::slot_kickAction()
+{
+    if (m_selectedMemberId == 0) return;
+    Q_EMIT sig_kickMember(m_meetingId, m_selectedMemberId);
+    m_selectedMemberId = 0;
+}
+
+void MeetingDialog::slot_muteAction()
+{
+    if (m_selectedMemberId == 0) return;
+    bool isMuted = m_mutedUserIds.count(m_selectedMemberId) > 0;
+    Q_EMIT sig_muteMember(m_meetingId, m_selectedMemberId, isMuted ? 0 : 1);
+    m_selectedMemberId = 0;
+}
+
+// 设置成员的禁言标识（更新成员项 UI）
+void MeetingDialog::setMemberMuted(int userId, bool muted)
+{
+    if (muted) {
+        m_mutedUserIds.insert(userId);
+    } else {
+        m_mutedUserIds.erase(userId);
+    }
+
+    // 更新成员列表项显示
+    if (m_mapUserIdToItem.count(userId) == 0) return;
+    QListWidgetItem* item = m_mapUserIdToItem[userId];
+    QWidget* w = ui->lw_memberList->itemWidget(item);
+    if (!w) return;
+
+    // 查找 nameLabel 并追加/移除禁言标记
+    QList<QLabel*> labels = w->findChildren<QLabel*>();
+    for (QLabel* label : labels) {
+        // 通过样式判断是否是 nameLabel（非 avatar）
+        if (label->styleSheet().contains("color: #333") ||
+            label->styleSheet().contains("color: #999")) {
+            // 获取原始用户名：移除已有的 🔇 后缀
+            QString text = label->text();
+            if (muted && !text.contains(QString::fromUtf8("\U0001F507"))) {
+                label->setText(text + QString::fromUtf8(" \U0001F507"));
+                label->setStyleSheet("font-size: 14px; color: #999; font-family: Microsoft YaHei;");
+            } else if (!muted && text.contains(QString::fromUtf8("\U0001F507"))) {
+                text.replace(QString::fromUtf8(" \U0001F507"), "");
+                label->setText(text);
+                label->setStyleSheet("font-size: 14px; color: #333; font-family: Microsoft YaHei;");
+            }
+            break;
+        }
+    }
+}
+
+// 被主持人禁言/解除：控制麦克风 + 输入框
+void MeetingDialog::setMutedByHost(bool muted)
+{
+    m_isMutedByHost = muted;
+    if (muted) {
+        // 强制关闭麦克风
+#ifdef USE_SDL2
+        if (m_pSDLAudioRead && !m_isMicMuted) {
+            m_pSDLAudioRead->slot_closeAudio();
+            m_isMicMuted = true;
+        }
+#else
+        if (m_pAudioRead && !m_isMicMuted) {
+            m_pAudioRead->slot_pauseRecord();
+            m_isMicMuted = true;
+        }
+#endif
+        ui->pb_microphone->setText(QString::fromUtf8("麦克风(已被禁言)"));
+        ui->pb_microphone->setEnabled(false);
+        // 禁用聊天输入
+        ui->le_input->setEnabled(false);
+        ui->le_input->setPlaceholderText(QString::fromUtf8("已被主持人禁言"));
+        ui->pb_send->setEnabled(false);
+    } else {
+        ui->pb_microphone->setEnabled(true);
+        ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
+        // 恢复聊天输入
+        ui->le_input->setEnabled(true);
+        ui->le_input->setPlaceholderText(QString::fromUtf8("输入消息..."));
+        ui->pb_send->setEnabled(true);
+    }
 }

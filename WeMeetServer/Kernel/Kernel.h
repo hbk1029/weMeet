@@ -19,6 +19,7 @@ public:
     map<int, int> m_mapIdToSockfd;
     std::mutex m_mutex;
     map<int, vector<int>> m_mapMeetingMembers;
+    map<int, set<int>> m_mapMutedUsers;  // meetingId → 被禁言 userId 集合
 
 private:
     Kernel();
@@ -51,6 +52,8 @@ public:
     void dealGetFriendRequestsRq(char* data, int len, int sockfd);
     void dealFriendRequestActionRq(char* data, int len, int sockfd);
     void dealMeetingEndRq(char* data, int len, int sockfd);
+    void dealMeetingKickRq(char* data, int len, int sockfd);
+    void dealMeetingMuteRq(char* data, int len, int sockfd);
     void dealDeleteFriendRq(char* data, int len, int sockfd);
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);

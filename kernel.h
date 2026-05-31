@@ -56,6 +56,10 @@ public:
     void dealMeetingChatNotify(char* data, int len, long from);
     //处理会议成员信息
     void dealMeetingMemberInfo(char* data, int len, long from);
+    //处理被踢通知
+    void dealMeetingKickNotify(char* data, int len, long from);
+    //处理禁言通知
+    void dealMeetingMuteNotify(char* data, int len, long from);
     //处理删除好友回复
     void dealDeleteFriendRs(char* data, int len, long from);
     //处理好友状态推送
@@ -116,6 +120,8 @@ public slots:
     void slot_fetchPendingRequests();
     void slot_logout();                           // 退出登录 → 回到登录界面
     void slot_switchAccount(QString tel);          // 切换账号 → 快速登录
+    void slot_kickMember(int meetingId, int targetUserId);    // 踢人
+    void slot_muteMember(int meetingId, int targetUserId, int isMuted); // 禁言/解除
 };
 
 #endif // KERNEL_H

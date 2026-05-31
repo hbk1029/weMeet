@@ -38,6 +38,8 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_AUDIO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAudioRq;
     m_protocol[_DEF_MEETING_VIDEO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingVideoRq;
     m_protocol[_DEF_MEETING_END_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingEndRq;
+    m_protocol[_DEF_MEETING_KICK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingKickRq;
+    m_protocol[_DEF_MEETING_MUTE_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMuteRq;
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRq;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRq;
     m_protocol[_DEF_DELETE_FRIEND_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRq;
@@ -659,6 +661,7 @@ void Kernel::dealMeetingCreateRq(char* data, int len, int sockfd) {
     _STRU_MEETING_MEMBER_INFO memberInfo;
     memberInfo.meetingId = meetingCode;
     memberInfo.userId = rq->userId;
+    memberInfo.isCreator = 1;  // 创建者即主持人
     strcpy(memberInfo.userName, rq->userName);
     m_pMediator->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
 }
@@ -705,13 +708,15 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
     }
 
     rs.result = 0;
-    // 检查加入者是否为会议主持人
+    // 获取会议主持人 ID（同时用于 rs.isCreator、MEMBER_INFO、JOIN_NOTIFY）
+    int creatorId = 0;
     {
         char csql[256] = "";
         sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
         list<string> clst;
         if (m_sql.SelectMysql(csql, 1, clst) && !clst.empty()) {
-            rs.isCreator = (stoi(clst.front()) == rq->userId);
+            creatorId = stoi(clst.front());
+            rs.isCreator = (creatorId == rq->userId);
         }
     }
     m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
@@ -729,6 +734,7 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
             _STRU_MEETING_MEMBER_INFO memberInfo;
             memberInfo.meetingId = rq->meetingId;
             memberInfo.userId = memberId;
+            memberInfo.isCreator = (memberId == creatorId);
             strcpy(memberInfo.userName, memberName.c_str());
             m_pMediator->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
         }
@@ -744,6 +750,7 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
         _STRU_MEETING_JOIN_NOTIFY notify;
         notify.meetingId = rq->meetingId;
         notify.userId = rq->userId;
+        notify.isCreator = (rq->userId == creatorId);
         strcpy(notify.userName, rq->userName);
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), sockfd);
     }
@@ -763,6 +770,13 @@ void Kernel::dealMeetingExitRq(char* data, int len, int sockfd) {
         if (m_mapMeetingMembers.count(rq->meetingId) > 0) {
             auto& vec = m_mapMeetingMembers[rq->meetingId];
             vec.erase(std::remove(vec.begin(), vec.end(), rq->userId), vec.end());
+        }
+        // 清理禁言状态
+        if (m_mapMutedUsers.count(rq->meetingId) > 0) {
+            m_mapMutedUsers[rq->meetingId].erase(rq->userId);
+            if (m_mapMutedUsers[rq->meetingId].empty()) {
+                m_mapMutedUsers.erase(rq->meetingId);
+            }
         }
     }
 
@@ -798,6 +812,12 @@ void Kernel::dealMeetingEndRq(char* data, int len, int sockfd) {
     }
     if (!isCreator) return;
 
+    // 清理该会议的禁言状态
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_mapMutedUsers.erase(rq->meetingId);
+    }
+
     // 标记会议结束
     {
         char sql[256] = "";
@@ -829,6 +849,17 @@ void Kernel::dealMeetingChatRq(char* data, int len, int sockfd) {
     cout << __func__ << endl;
     _STRU_MEETING_CHAT_RQ* rq = (_STRU_MEETING_CHAT_RQ*)data;
 
+    // 禁言检查：被禁言者不能发聊天消息
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_mapMutedUsers.count(rq->meetingId) > 0) {
+            auto& mutedSet = m_mapMutedUsers[rq->meetingId];
+            if (mutedSet.count(rq->userId) > 0) {
+                return;  // 被禁言，静默丢弃
+            }
+        }
+    }
+
     _STRU_MEETING_CHAT_NOTIFY notify;
     memset(&notify, 0, sizeof(notify));
     notify.type = _DEF_MEETING_CHAT_NOTIFY;
@@ -847,6 +878,16 @@ void Kernel::dealMeetingChatRq(char* data, int len, int sockfd) {
 
 void Kernel::dealMeetingAudioRq(char* data, int len, int sockfd) {
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
+    // 禁言检查：被禁言者的音频包丢弃不转发
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_mapMutedUsers.count(rq->meetingId) > 0) {
+            auto& mutedSet = m_mapMutedUsers[rq->meetingId];
+            if (mutedSet.count(rq->userId) > 0) {
+                return;  // 被禁言，静默丢弃
+            }
+        }
+    }
     broadcastToMeeting(rq->meetingId, data, len, sockfd);
 }
 
@@ -871,7 +912,7 @@ void Kernel::handleDisconnect(int sockfd) {
         if (userId == -1) return;
         cout << "handleDisconnect userId=" << userId << " sockfd=" << sockfd << endl;
 
-        // 遍历所有会议，移除该用户
+        // 遍历所有会议，移除该用户 + 清理禁言状态
         for (auto& meetingPair : m_mapMeetingMembers) {
             int meetingId = meetingPair.first;
             auto& members = meetingPair.second;
@@ -879,6 +920,10 @@ void Kernel::handleDisconnect(int sockfd) {
                 members.erase(std::remove(members.begin(), members.end(), userId), members.end());
                 affectedMeetings.push_back(meetingId);
             }
+        }
+        // 清理禁言状态
+        for (auto& mutePair : m_mapMutedUsers) {
+            mutePair.second.erase(userId);
         }
         m_mapIdToSockfd.erase(userId);
     }
@@ -902,6 +947,114 @@ void Kernel::handleDisconnect(int sockfd) {
         strcpy(notify.userName, userName);
         broadcastToMeeting(meetingId, (char*)&notify, sizeof(notify), sockfd);
     }
+}
+
+// 处理踢人请求（仅主持人可操作）
+void Kernel::dealMeetingKickRq(char* data, int len, int sockfd) {
+    (void)len;
+    _STRU_MEETING_KICK_RQ* rq = (_STRU_MEETING_KICK_RQ*)data;
+    cout << __func__ << " userId=" << rq->userId << " target=" << rq->targetUserId << endl;
+
+    // 验证操作者是否为主持人
+    {
+        char csql[256] = "";
+        sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
+        list<string> clst;
+        if (!m_sql.SelectMysql(csql, 1, clst) || clst.empty()) return;
+        if (stoi(clst.front()) != rq->userId) return;  // 非主持人，忽略
+    }
+
+    // 不能踢自己
+    if (rq->targetUserId == rq->userId) return;
+
+    // 从数据库删除被踢成员的会议记录
+    {
+        char sql[256] = "";
+        sprintf(sql, "delete from t_meeting_member where meeting_id = %d and user_id = %d;",
+                rq->meetingId, rq->targetUserId);
+        m_sql.UpdateMysql(sql);
+    }
+
+    // 从内存移除 + 清理禁言状态
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_mapMeetingMembers.count(rq->meetingId) > 0) {
+            auto& vec = m_mapMeetingMembers[rq->meetingId];
+            vec.erase(std::remove(vec.begin(), vec.end(), rq->targetUserId), vec.end());
+        }
+        if (m_mapMutedUsers.count(rq->meetingId) > 0) {
+            m_mapMutedUsers[rq->meetingId].erase(rq->targetUserId);
+        }
+    }
+
+    // 获取被踢者用户名
+    char targetName[_DEF_MAX_LENGTH] = {0};
+    {
+        char sql[256] = "";
+        sprintf(sql, "select name from t_user where id = %d;", rq->targetUserId);
+        list<string> lstStr;
+        if (m_sql.SelectMysql(sql, 1, lstStr) && !lstStr.empty()) {
+            strcpy(targetName, lstStr.front().c_str());
+        }
+    }
+
+    // 广播退出通知（告知全体成员有人被踢）
+    _STRU_MEETING_EXIT_NOTIFY exitNotify;
+    exitNotify.meetingId = rq->meetingId;
+    exitNotify.userId = rq->targetUserId;
+    exitNotify.isMeetingEnd = 0;
+    strcpy(exitNotify.userName, targetName);
+    broadcastToMeeting(rq->meetingId, (char*)&exitNotify, sizeof(exitNotify), -1);
+
+    // 点对点发送踢人通知给被踢者
+    if (m_mapIdToSockfd.count(rq->targetUserId) > 0) {
+        _STRU_MEETING_KICK_NOTIFY kickNotify;
+        kickNotify.meetingId = rq->meetingId;
+        m_pMediator->sendData((char*)&kickNotify, sizeof(kickNotify),
+                              m_mapIdToSockfd[rq->targetUserId]);
+    }
+}
+
+// 处理禁言请求（仅主持人可操作）
+void Kernel::dealMeetingMuteRq(char* data, int len, int sockfd) {
+    (void)len;
+    _STRU_MEETING_MUTE_RQ* rq = (_STRU_MEETING_MUTE_RQ*)data;
+    cout << __func__ << " userId=" << rq->userId << " target=" << rq->targetUserId
+         << " muted=" << rq->isMuted << endl;
+
+    // 验证操作者是否为主持人
+    {
+        char csql[256] = "";
+        sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
+        list<string> clst;
+        if (!m_sql.SelectMysql(csql, 1, clst) || clst.empty()) return;
+        if (stoi(clst.front()) != rq->userId) return;
+    }
+
+    // 不能禁言自己
+    if (rq->targetUserId == rq->userId) return;
+
+    // 更新内存中的禁言状态
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (rq->isMuted) {
+            m_mapMutedUsers[rq->meetingId].insert(rq->targetUserId);
+        } else {
+            if (m_mapMutedUsers.count(rq->meetingId) > 0) {
+                m_mapMutedUsers[rq->meetingId].erase(rq->targetUserId);
+                if (m_mapMutedUsers[rq->meetingId].empty()) {
+                    m_mapMutedUsers.erase(rq->meetingId);
+                }
+            }
+        }
+    }
+
+    // 广播禁言通知给全体成员（主持人和被禁言者都需要更新 UI）
+    _STRU_MEETING_MUTE_NOTIFY muteNotify;
+    muteNotify.meetingId = rq->meetingId;
+    muteNotify.userId = rq->targetUserId;
+    muteNotify.isMuted = rq->isMuted;
+    broadcastToMeeting(rq->meetingId, (char*)&muteNotify, sizeof(muteNotify), -1);
 }
 
 //处理获取好友请求列表

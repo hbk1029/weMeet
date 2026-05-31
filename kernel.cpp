@@ -46,6 +46,8 @@ Kernel::Kernel(QObject *parent) :
             connect(m_pMeetingDlg, &MeetingDialog::sig_meetingAudio, this, &Kernel::slot_meetingAudio);
             connect(m_pMeetingDlg, &MeetingDialog::sig_videoFrame, this, &Kernel::slot_meetingVideo);
             connect(m_pMeetingDlg, &MeetingDialog::sig_meetingEnd, this, &Kernel::slot_meetingEnd);
+            connect(m_pMeetingDlg, &MeetingDialog::sig_kickMember, this, &Kernel::slot_kickMember);
+            connect(m_pMeetingDlg, &MeetingDialog::sig_muteMember, this, &Kernel::slot_muteMember);
 
             // 网络层丢摄像头帧 → 强制编码器输出 IDR（修复接收端 H.264 参考链断裂）
             TCPClientMediator* mediator = static_cast<TCPClientMediator*>(m_pMediator);
@@ -140,6 +142,9 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_MEMBER_INFO - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMemberInfo;
     m_protocol[_DEF_MEETING_AUDIO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAudioNotify;
     m_protocol[_DEF_MEETING_VIDEO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingVideoNotify;
+    //会议管理协议
+    m_protocol[_DEF_MEETING_KICK_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingKickNotify;
+    m_protocol[_DEF_MEETING_MUTE_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMuteNotify;
     //好友相关协议
     m_protocol[_DEF_DELETE_FRIEND_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRs;
     m_protocol[_DEF_FRIEND_STATUS_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendStatusNotify;
@@ -284,8 +289,6 @@ void Kernel::dealAddFriendRs(char *data, int len, long from) {
 
 void Kernel::dealFriendRequestNotify(char *data, int len, long from) {
     qDebug()<<__func__;
-    Q_UNUSED(len);
-    Q_UNUSED(from);
     _STRU_FRIEND_REQUEST_NOTIFY* notify = (_STRU_FRIEND_REQUEST_NOTIFY*)data;
     // 检查是否已存在相同请求
     for (const auto& req : m_pendingRequests) {
@@ -526,7 +529,7 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
     _STRU_MEETING_JOIN_NOTIFY* notify = (_STRU_MEETING_JOIN_NOTIFY*)data;
     TRACE("JOIN_NOTIFY userId=%d userName=%s dlg=%d", notify->userId, notify->userName, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg) {
-        m_pMeetingDlg->addMember(notify->userId, notify->userName);
+        m_pMeetingDlg->addMember(notify->userId, notify->userName, notify->isCreator != 0);
         m_pMeetingDlg->appendSystemMsg(QString("%1 加入了会议").arg(notify->userName));
         // 新成员加入 → 强制发送 IDR 关键帧（含 SPS/PPS），让新成员即刻解码出画面
         m_pMeetingDlg->requestCameraKeyFrame();
@@ -574,9 +577,10 @@ void Kernel::dealMeetingChatNotify(char* data, int len, long from) {
 void Kernel::dealMeetingMemberInfo(char* data, int len, long from) {
     Q_UNUSED(len); Q_UNUSED(from);
     _STRU_MEETING_MEMBER_INFO* info = (_STRU_MEETING_MEMBER_INFO*)data;
-    TRACE("MEMBER_INFO userId=%d userName=%s dlg=%d", info->userId, info->userName, (m_pMeetingDlg!=nullptr));
+    TRACE("MEMBER_INFO userId=%d userName=%s isCreator=%d dlg=%d",
+          info->userId, info->userName, info->isCreator, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg) {
-        m_pMeetingDlg->addMember(info->userId, info->userName);
+        m_pMeetingDlg->addMember(info->userId, info->userName, info->isCreator != 0);
     }
 }
 
@@ -912,4 +916,56 @@ void Kernel::slot_refuseFriendRequest(int requestId) {
     rq.requestId = requestId;
     rq.action = _DEF_REQUEST_REFUSE_ACTION;
     m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
+}
+
+// ---- 会议管理：踢人 ----
+void Kernel::slot_kickMember(int meetingId, int targetUserId) {
+    qDebug() << __func__ << "meeting=" << meetingId << "target=" << targetUserId;
+    _STRU_MEETING_KICK_RQ rq;
+    rq.userId = m_myId;
+    rq.meetingId = meetingId;
+    rq.targetUserId = targetUserId;
+    m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
+}
+
+// ---- 会议管理：禁言/解除禁言 ----
+void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
+    qDebug() << __func__ << "meeting=" << meetingId << "target=" << targetUserId << "muted=" << isMuted;
+    _STRU_MEETING_MUTE_RQ rq;
+    rq.userId = m_myId;
+    rq.meetingId = meetingId;
+    rq.targetUserId = targetUserId;
+    rq.isMuted = isMuted;
+    m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
+}
+
+// ---- 处理被踢通知 ----
+void Kernel::dealMeetingKickNotify(char* data, int len, long from) {
+    Q_UNUSED(len); Q_UNUSED(from);
+    _STRU_MEETING_KICK_NOTIFY* notify = (_STRU_MEETING_KICK_NOTIFY*)data;
+    Q_UNUSED(notify);
+    qDebug() << __func__ << "meetingId=" << notify->meetingId;
+    if (m_pMeetingDlg) {
+        m_pMeetingDlg->hide();
+        m_pMeetingDlg->deleteLater();
+        m_pMeetingDlg = nullptr;
+        m_currentMeetingId = 0;
+        // 注意：不调 updateMeetingStatus(false)，会议仍在进行中（主持人还在）
+        QMessageBox::about(m_pFriendList, "提示", "你已被主持人移出会议");
+    }
+}
+
+// ---- 处理禁言通知 ----
+void Kernel::dealMeetingMuteNotify(char* data, int len, long from) {
+    Q_UNUSED(len); Q_UNUSED(from);
+    _STRU_MEETING_MUTE_NOTIFY* notify = (_STRU_MEETING_MUTE_NOTIFY*)data;
+    qDebug() << __func__ << "meetingId=" << notify->meetingId
+             << "userId=" << notify->userId << "isMuted=" << notify->isMuted;
+    if (m_pMeetingDlg) {
+        m_pMeetingDlg->setMemberMuted(notify->userId, notify->isMuted != 0);
+        // 如果是自己被禁言，禁用/启用音频采集
+        if (notify->userId == m_myId) {
+            m_pMeetingDlg->setMutedByHost(notify->isMuted != 0);
+        }
+    }
 }

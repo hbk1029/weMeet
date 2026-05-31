@@ -113,7 +113,15 @@ typedef int packType;
 #define _DEF_GET_FRIEND_REQUESTS_RS  (_DEF_PROTOCOL_BASE + 31)
 #define _DEF_FRIEND_REQUEST_ACTION_RQ (_DEF_PROTOCOL_BASE + 32)
 #define _DEF_FRIEND_REQUEST_ACTION_RS (_DEF_PROTOCOL_BASE + 33)
-#define _DEF_PROTOCOL_COUNT         (40)
+//踢人请求
+#define _DEF_MEETING_KICK_RQ        (_DEF_PROTOCOL_BASE + 28)
+//踢人通知
+#define _DEF_MEETING_KICK_NOTIFY    (_DEF_PROTOCOL_BASE + 29)
+//禁言请求
+#define _DEF_MEETING_MUTE_RQ        (_DEF_PROTOCOL_BASE + 34)
+//禁言通知
+#define _DEF_MEETING_MUTE_NOTIFY    (_DEF_PROTOCOL_BASE + 35)
+#define _DEF_PROTOCOL_COUNT         (45)
 
 //结构体声明
 //注册请求
@@ -280,7 +288,8 @@ typedef struct _STRU_MEETING_JOIN_NOTIFY {
     int meetingId;
     int userId;
     char userName[_DEF_MAX_LENGTH];
-    _STRU_MEETING_JOIN_NOTIFY() : type(_DEF_MEETING_JOIN_NOTIFY), meetingId(0), userId(0) {
+    int isCreator;  // 新成员是否为会议主持人
+    _STRU_MEETING_JOIN_NOTIFY() : type(_DEF_MEETING_JOIN_NOTIFY), meetingId(0), userId(0), isCreator(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_JOIN_NOTIFY;
@@ -327,10 +336,50 @@ typedef struct _STRU_MEETING_MEMBER_INFO {
     int meetingId;
     int userId;
     char userName[_DEF_MAX_LENGTH];
-    _STRU_MEETING_MEMBER_INFO() : type(_DEF_MEETING_MEMBER_INFO), meetingId(0), userId(0) {
+    int isCreator;  // 是否为会议主持人
+    _STRU_MEETING_MEMBER_INFO() : type(_DEF_MEETING_MEMBER_INFO), meetingId(0), userId(0), isCreator(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_MEMBER_INFO;
+
+// 踢人请求（主持人 → 服务端）
+typedef struct _STRU_MEETING_KICK_RQ {
+    packType type;
+    int userId;
+    int meetingId;
+    int targetUserId;
+    _STRU_MEETING_KICK_RQ() : type(_DEF_MEETING_KICK_RQ), userId(0), meetingId(0), targetUserId(0) {
+    }
+}_STRU_MEETING_KICK_RQ;
+
+// 踢人通知（服务端 → 被踢者）
+typedef struct _STRU_MEETING_KICK_NOTIFY {
+    packType type;
+    int meetingId;
+    _STRU_MEETING_KICK_NOTIFY() : type(_DEF_MEETING_KICK_NOTIFY), meetingId(0) {
+    }
+}_STRU_MEETING_KICK_NOTIFY;
+
+// 禁言请求（主持人 → 服务端）
+typedef struct _STRU_MEETING_MUTE_RQ {
+    packType type;
+    int userId;
+    int meetingId;
+    int targetUserId;
+    int isMuted;  // 1=禁言, 0=解除
+    _STRU_MEETING_MUTE_RQ() : type(_DEF_MEETING_MUTE_RQ), userId(0), meetingId(0), targetUserId(0), isMuted(0) {
+    }
+}_STRU_MEETING_MUTE_RQ;
+
+// 禁言通知（服务端 → 被禁言者 + 广播）
+typedef struct _STRU_MEETING_MUTE_NOTIFY {
+    packType type;
+    int meetingId;
+    int userId;   // 被禁言者
+    int isMuted;  // 1=禁言, 0=解除
+    _STRU_MEETING_MUTE_NOTIFY() : type(_DEF_MEETING_MUTE_NOTIFY), meetingId(0), userId(0), isMuted(0) {
+    }
+}_STRU_MEETING_MUTE_NOTIFY;
 
 // --- 音频协议 ---
 #define _DEF_MEETING_AUDIO_RQ        (_DEF_PROTOCOL_BASE + 22)

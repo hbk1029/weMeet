@@ -8,7 +8,9 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QTimer>
+#include <QMenu>
 #include <map>
+#include <set>
 #include"AudioApi/audio_common.h"
 #include"AudioApi/audio_read.h"
 #include"AudioApi/audio_write.h"
@@ -43,8 +45,8 @@ public:
     void setMeetingInfo(int meetingId, bool isCreator);
     //设置窗口标题显示用户名
     void setUserName(const QString& name);
-    //添加成员
-    void addMember(int userId, QString userName);
+    //添加成员（isCreator: 是否为会议主持人）
+    void addMember(int userId, QString userName, bool isCreator = false);
     //获取音频播放对象
 #ifdef USE_SDL2
     SDLAudioWrite* getAudioWrite() { return m_pSDLAudioWrite; }
@@ -70,6 +72,10 @@ public:
     bool isSendQueueBackpressured() const;
     //移除成员
     void removeMember(int userId);
+    //设置成员禁言标识（UI 更新）
+    void setMemberMuted(int userId, bool muted);
+    //被主持人禁言/解除（控制麦克风）
+    void setMutedByHost(bool muted);
     //清空远端视频
     void clearRemoteVideo();
     void clearRemoteScreenVideo();  // 清空远端屏幕共享画面
@@ -89,6 +95,10 @@ signals:
     void sig_meetingAudio(const char* data, int len);
     //发送视频帧信号（videoSource: 0=摄像头, 1=屏幕共享）
     void sig_videoFrame(QByteArray data, int videoSource = 0);
+    //踢人请求信号（主持人 → Kernel）
+    void sig_kickMember(int meetingId, int targetUserId);
+    //禁言请求信号（主持人 → Kernel）
+    void sig_muteMember(int meetingId, int targetUserId, int isMuted);
 
 private slots:
     void on_pb_send_clicked();
@@ -106,6 +116,10 @@ private slots:
     void slot_recordTimerTick();
     //音频混合：本地 + 远端 PCM → MediaRecorder
     void mixAudioFrames();
+    //成员列表右键菜单
+    void slot_memberListContextMenu(const QPoint& pos);
+    void slot_kickAction();
+    void slot_muteAction();
 
 private:
     Ui::MeetingDialog *ui;
@@ -114,6 +128,9 @@ private:
     int m_meetingId;
     bool m_isCreator;
     map<int, QListWidgetItem*> m_mapUserIdToItem;
+    map<int, bool> m_mapMemberIsCreator;  // userId → 是否为主持人
+    std::set<int> m_mutedUserIds;         // 被禁言的 userId 集合
+    int m_selectedMemberId;               // 右键点击的成员 userId
 #ifdef USE_SDL2
     SDLAudioRead*  m_pSDLAudioRead;
     SDLAudioWrite* m_pSDLAudioWrite;
@@ -137,6 +154,7 @@ private:
     bool m_isScreenSharing;            // 当前是否在屏幕共享模式
     bool m_hasRemoteScreen;            // 是否正在接收远端屏幕共享画面
     bool m_isMicMuted;
+    bool m_isMutedByHost;              // 被主持人禁言标志
     // 录制
     WavRecorder* m_pRecorder;
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
