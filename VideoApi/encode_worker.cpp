@@ -146,3 +146,8 @@ void EncodeWorker::slot_requestKeyFrame()
 {
     if (m_pEncoder) m_pEncoder->slot_requestKeyFrame();
 }
+
+void EncodeWorker::slot_setBitrate(int bitrate)
+{
+    if (m_pEncoder) m_pEncoder->setBitrate(bitrate);
+}

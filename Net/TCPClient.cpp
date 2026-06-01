@@ -1,4 +1,4 @@
-﻿#include"TCPClient.h"
+#include"TCPClient.h"
 #include"../Mediator/TCPClientMediator.h"
 #include"def.h"
 
@@ -86,8 +86,9 @@ void TCPClient::recvData() {
 		//先接包大小
         int packLen = 0;
         int nRecvNum = recv(m_sock, (char*)&packLen, sizeof(int), 0);
-        if (SOCKET_ERROR == nRecvNum) {
-			cout << "recv packLen error:" << WSAGetLastError() << endl;
+        if (nRecvNum <= 0) {
+			// 0=服务端正常关闭连接, SOCKET_ERROR=异常断开
+			cout << "recv packLen closed/error:" << WSAGetLastError() << endl;
 			break;
 		}
         char* recvBuf = new char[packLen];
@@ -100,7 +101,9 @@ void TCPClient::recvData() {
                 packLen -= nRecvNum;
 			}
 			else {
-				cout << "recv error:" << WSAGetLastError() << endl;
+				cout << "recv closed/error:" << WSAGetLastError() << endl;
+				delete[] recvBuf;
+				m_isRunning = 0;
 				return;
 			}
 		}
@@ -108,6 +111,7 @@ void TCPClient::recvData() {
         m_INetMedia->transmitData(recvBuf, offset, (long)m_sock);
         delete[] recvBuf; //立即释放
 	}
+	m_isRunning = 0; //确保退出循环后标记为停止
 }
 void TCPClient::uninitNet() {
 	m_isRunning = 0;

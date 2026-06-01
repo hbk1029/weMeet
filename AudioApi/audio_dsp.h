@@ -45,8 +45,6 @@ public:
     void destroy();
     bool isInit() const { return m_isInit; }
 
-    // 保留旧接口兼容（内部转调 queuePlayback）
-    void processPlayback(const spx_int16_t* pcm);
     void processPlaybackSilence(int samples);
 
 private:

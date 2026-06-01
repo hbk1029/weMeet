@@ -114,6 +114,19 @@ H264Encoder::~H264Encoder()
 
 void H264Encoder::setPts(int64_t pts) { m_pts = pts; }
 
+void H264Encoder::setBitrate(int bitrate)
+{
+    if (!m_pCodecCtx || bitrate <= 0) return;
+    int oldRate = m_pCodecCtx->bit_rate;
+    m_pCodecCtx->bit_rate = bitrate;
+    m_pCodecCtx->rc_max_rate = bitrate;
+    m_pCodecCtx->rc_buffer_size = bitrate;
+    fprintf(stderr, "[H264] bitrate changed: %d → %d kbps\n",
+            oldRate / 1000, bitrate / 1000);
+    // 强制 IDR 确保新参数以关键帧开始生效
+    slot_requestKeyFrame();
+}
+
 void H264Encoder::slot_requestKeyFrame()
 {
     m_requestKeyFrame = true;

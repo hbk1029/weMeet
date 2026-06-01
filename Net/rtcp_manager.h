@@ -1,0 +1,146 @@
+#ifndef RTCP_MANAGER_H
+#define RTCP_MANAGER_H
+
+#include <map>
+#include <functional>
+#include <QByteArray>
+
+// RTCP Payload Type（与 RTP PT 96-98 区分，200-204 为 RTCP 固定范围）
+#define PT_RTCP_SR      (200)
+#define PT_RTCP_RR      (201)
+#define RTCP_INTERVAL_MS (3000)    // RTCP 报告间隔 3 秒
+
+// AIMD 参数
+#define RTCP_ADAPT_MIN_BITRATE        (500000)   // 最低 500kbps
+#define RTCP_ADAPT_MAX_CAMERA_BITRATE (4000000)  // 摄像头最高 4Mbps
+#define RTCP_ADAPT_MAX_SCREEN_BITRATE (6000000)  // 屏幕共享最高 6Mbps
+#define RTCP_ADAPT_CAMERA_STEP        (100000)   // 摄像头加性增加步长 100kbps
+#define RTCP_ADAPT_SCREEN_STEP        (200000)   // 屏幕加性增加步长 200kbps
+#define RTCP_ADAPT_LOSS_THRESHOLD_HI  (0.05f)    // 丢包率 >5% 触发乘性减少
+#define RTCP_ADAPT_LOSS_THRESHOLD_LO  (0.02f)    // 丢包率 <2% 触发加性增加
+#define RTCP_ADAPT_DECREASE_FACTOR    (0.8f)     // 乘性减少因子
+#define RTCP_ADAPT_HI_CONSECUTIVE     (2)        // 连续高丢包次数才触发下调
+#define RTCP_ADAPT_LO_CONSECUTIVE     (3)        // 连续低丢包次数才触发上调
+
+// 流类型（用于码率边界判断）
+enum RtcpStreamType {
+    RTCP_STREAM_CAMERA = 0,
+    RTCP_STREAM_SCREEN = 1
+};
+
+// 发送统计（per 本地 SSRC）
+struct RtcpSendStats {
+    unsigned int  pktCount    = 0;   // 累计发送 RTP 包数
+    unsigned int  octetCount  = 0;   // 累计发送字节数（RTP 头+载荷）
+    unsigned int  lastRtpTs   = 0;   // 最近一次 RTP 时间戳
+    int           streamType  = 0;   // STREAM_CAMERA / STREAM_SCREEN
+    int           currentBitrate = 0; // 当前编码码率（bps）
+    // AIMD 状态
+    int  consecutiveHiLoss = 0;      // 连续高丢包计数
+    int  consecutiveLoLoss = 0;      // 连续低丢包计数
+    float lastLossRate      = 0.0f;  // 最近一次丢包率
+};
+
+// 接收统计（per 远端 SSRC）
+struct RtcpRecvStats {
+    unsigned int  pktCount     = 0;   // 累计接收 RTP 包数
+    unsigned int  octetCount   = 0;   // 累计接收字节数
+    unsigned short maxSeq      = 0;   // 已收到最大序号
+    unsigned short baseSeq     = 0;   // 初始序号（首个收到的包）
+    bool     baseSeqSet        = false; // 是否已设置初始序号
+    unsigned int  cycles       = 0;   // 序号回绕次数
+    unsigned int  expectedPrior= 0;   // 上次报告时的期待包数
+    unsigned int  receivedPrior= 0;   // 上次报告时的实收包数
+    unsigned int  cumLost      = 0;   // 累计丢包数
+    // 抖动计算（RFC 3550）
+    unsigned int  lastRtpTs    = 0;   // 最近一次 RTP 时间戳
+    unsigned int  lastRecvTime = 0;   // 最近一次本地接收时间（ms）
+    unsigned int  jitter       = 0;   // 当前抖动（timestamp units）
+    bool     firstPkt          = true; // 首个包标记
+    // LSR/DLSR
+    unsigned int  lastSRNtpMsw = 0;   // 最近收到的 SR 的 NTP MSW
+    unsigned int  lastSRNtpLsw = 0;   // 最近收到的 SR 的 NTP LSW
+    unsigned int  lastSRRecvTime = 0; // 收到该 SR 的本地时间（ms）
+};
+
+// RTCP 发送回调：传 raw 字节由 Kernel 通过 UdpClientMediator 发出
+typedef std::function<void(const unsigned char* data, int len)> RtcpSendFunc;
+
+class RtcpManager
+{
+public:
+    RtcpManager();
+    ~RtcpManager();
+
+    // ---- 发送端统计（发送 RTP 包后调用，rtpTs 用于 SR 报告）----
+    void onRtpSent(unsigned int ssrc, int pktSize, unsigned int rtpTs);
+
+    // ---- 接收端统计（收到 RTP 包后调用，pt 用于区分时钟频率）----
+    void onRtpReceived(unsigned int ssrc, unsigned short seq, int pktSize,
+                       unsigned int rtpTs, unsigned int recvTimeMs, unsigned char pt);
+
+    // ---- 注册本地流（发送 SR 前必须调用）----
+    void registerLocalStream(unsigned int ssrc, int streamType, int currentBitrate);
+
+    // ---- 注销本地流 ----
+    void unregisterLocalStream(unsigned int ssrc);
+
+    // ---- 清除远端流统计（远端退出时调用）----
+    void unregisterRemoteStream(unsigned int ssrc);
+
+    // ---- 生成并发送 SR（遍历所有本地 SSRC）----
+    void sendAllSR(RtcpSendFunc sendFunc);
+
+    // ---- 生成并发送 RR（遍历所有远端 SSRC）----
+    void sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc);
+
+    // ---- 处理收到的 RTCP 包 ----
+    // 返回 true 表示该包是 RTCP 且已处理
+    bool processRTCP(const unsigned char* data, int len, unsigned int recvTimeMs);
+
+    // ---- AIMD 自适应决策 ----
+    // 返回 (ssrc, recommendedBitrate) 对；仅在有变更时返回非零码率
+    struct AdaptDecision {
+        unsigned int ssrc;
+        int  recommendedBitrate;  // 0=无需调整
+    };
+    AdaptDecision checkAdaptation(unsigned int remoteSsrc);
+
+    // ---- 更新当前码率（编码器外部通知）----
+    void updateLocalBitrate(unsigned int ssrc, int bitrate);
+
+private:
+    // 发送统计：本地 SSRC → stats
+    std::map<unsigned int, RtcpSendStats> m_sendStats;
+
+    // 接收统计：远端 SSRC → stats
+    std::map<unsigned int, RtcpRecvStats> m_recvStats;
+
+    // NTP 时间戳（RTCP 协议用 64-bit NTP 格式）
+    void getNtpTimestamp(unsigned int& msw, unsigned int& lsw);
+
+    // 构建 SR 包（28 字节，不含 RTP 头——RTCP 自带 SSRC）
+    QByteArray buildSR(unsigned int ssrc, unsigned int pktCount, unsigned int octetCount,
+                       unsigned int rtpTs);
+
+    // 构建 RR + 1 report block（32 字节）
+    QByteArray buildRR(unsigned int reporterSsrc, unsigned int reporteeSsrc,
+                       unsigned char fracLost, unsigned int cumLost,
+                       unsigned int extMaxSeq, unsigned int jitter,
+                       unsigned int lsr, unsigned int dlsr);
+
+    // 序列号扩展（回绕处理）
+    unsigned int extendSeq(unsigned short seq, unsigned short base, unsigned int cycles,
+                          unsigned short& maxSeq, bool& baseSet);
+
+    // 计算丢包率
+    float calcLossRate(const RtcpRecvStats& stats);
+
+    // 计算 fraction lost（8-bit 定点，对应 RR 的 fraction lost 字段）
+    unsigned char calcFractionLost(const RtcpRecvStats& stats);
+
+    // 计算 expected packets
+    unsigned int expectedPackets(const RtcpRecvStats& stats);
+};
+
+#endif // RTCP_MANAGER_H

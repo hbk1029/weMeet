@@ -63,11 +63,23 @@ void* UdpRelay::relayThread(void* arg)
                            (sockaddr*)&fromAddr, &fromLen);
         if (len < 12) continue;
 
-        // 读取 RTP 包中的 SSRC（偏移 8..11，网络字节序）
-        unsigned int ssrc = (static_cast<unsigned int>(buf[8] & 0xFF) << 24)
-                      | (static_cast<unsigned int>(buf[9] & 0xFF) << 16)
-                      | (static_cast<unsigned int>(buf[10] & 0xFF) << 8)
-                      | (buf[11] & 0xFF);
+        // 读取 PT 判断包类型：RTP (96-127) vs RTCP (200-204)
+        unsigned char pt = buf[1] & 0x7F;
+        bool isRtcp = (pt >= 200 && pt <= 204);
+
+        // RTP: SSRC 在偏移 8..11，RTCP: SSRC 在偏移 4..7
+        unsigned int ssrc;
+        if (isRtcp) {
+            ssrc = (static_cast<unsigned int>(buf[4] & 0xFF) << 24)
+                 | (static_cast<unsigned int>(buf[5] & 0xFF) << 16)
+                 | (static_cast<unsigned int>(buf[6] & 0xFF) << 8)
+                 | (buf[7] & 0xFF);
+        } else {
+            ssrc = (static_cast<unsigned int>(buf[8] & 0xFF) << 24)
+                 | (static_cast<unsigned int>(buf[9] & 0xFF) << 16)
+                 | (static_cast<unsigned int>(buf[10] & 0xFF) << 8)
+                 | (buf[11] & 0xFF);
+        }
 
         static int relayPktCount = 0;
         if (++relayPktCount <= 5 || relayPktCount % 200 == 0)

@@ -21,8 +21,6 @@
 #include <QDir>
 #include "VideoApi/h264_encoder.h"
 #include "VideoApi/media_recorder.h"
-#include "AudioApi/wav_recorder.h"
-#include "AudioApi/wav_player.h"
 #include <QMouseEvent>
 
 MeetingDialog::MeetingDialog(QWidget *parent)
@@ -37,10 +35,9 @@ MeetingDialog::MeetingDialog(QWidget *parent)
       m_pVideoDecoder(nullptr), m_pVideoDecoderScreen(nullptr), m_pScreenShare(nullptr),
       m_isVideoOn(false), m_isScreenSharing(false), m_hasRemoteScreen(false),
       m_isMicMuted(false),
-      m_pRecorder(nullptr), m_pMediaRecorder(nullptr),
+      m_pMediaRecorder(nullptr),
       m_pRecordTimer(nullptr), m_recordSec(0),
       m_hasLocalAudio(false), m_hasRemoteAudio(false),
-      m_pPlayer(nullptr),
       m_pAudioDSP(nullptr), m_isSidebarVisible(true),
       m_selectedMemberId(0), m_isMutedByHost(false)
 {
@@ -133,6 +130,20 @@ void MeetingDialog::requestScreenKeyFrame()
     }
 }
 
+void MeetingDialog::setCameraBitrate(int bitrate)
+{
+    if (m_pVideoRead) {
+        m_pVideoRead->setBitrate(bitrate);
+    }
+}
+
+void MeetingDialog::setScreenBitrate(int bitrate)
+{
+    if (m_pScreenShare) {
+        m_pScreenShare->setBitrate(bitrate);
+    }
+}
+
 void MeetingDialog::bindNetBackpressure(std::atomic<int>* pDepth)
 {
     if (m_pScreenShare && pDepth) {
@@ -205,13 +216,6 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         delete m_pAudioDSP;
         m_pAudioDSP = nullptr;
     }
-    // 原始 PCM → WAV 录制（录制需要原始PCM，非编码后数据）
-    connect(m_pSDLAudioRead, &SDLAudioRead::SIG_sendAudioFrame, this,
-            [this](QByteArray data) {
-        if (m_pRecorder && m_pRecorder->isRecording()) {
-            m_pRecorder->writePcmData(data.data(), data.size());
-        }
-    });
     // 原始 PCM → Opus 编码 → 网络发送
     connect(m_pSDLAudioRead, &SDLAudioRead::SIG_sendAudioFrame, this,
             [this](QByteArray data) {
@@ -253,13 +257,9 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     }
     m_pAudioRead = new Audio_Read(this);
     m_pAudioWrite = new Audio_Write(this);
-    // 非 SDL2 路径也需在录制时写入 WAV
     connect(m_pAudioRead, &Audio_Read::sig_audioFrame, this,
             [this](const char* data, int len) {
         Q_EMIT sig_meetingAudio(data, len);
-        if (m_pRecorder && m_pRecorder->isRecording()) {
-            m_pRecorder->writePcmData(data, len);
-        }
     });
 #endif
 
@@ -392,27 +392,15 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     // 暂停 H.264 本地预览: 改用 sig_localPreviewFrame QImage 直通
     // 网络传输 sig_videoFrame 保持 H.264
 
-    // wdg_videoArea 布局：主视频区填满整个区域
-    QHBoxLayout* videoLayout = ui->wdg_videoArea->findChild<QHBoxLayout*>();
-    if (!videoLayout) {
-        videoLayout = new QHBoxLayout(ui->wdg_videoArea);
-        videoLayout->setContentsMargins(0, 0, 0, 0);
-        videoLayout->setSpacing(0);
-    }
-    videoLayout->addWidget(m_pVideoWrite);  // 主视频区独占布局，填满 100%
+    // 主视频区填满 .ui 中预定义的 videoLayout
+    QHBoxLayout* videoLayout = ui->wdg_videoArea->findChild<QHBoxLayout*>("videoLayout");
+    videoLayout->addWidget(m_pVideoWrite);
     // 画中画改为绝对定位覆盖层（右上角），不再参与布局
     m_pVideoWriteLocal->setParent(ui->wdg_videoArea);
     m_pVideoWriteLocal->setFixedSize(160, 120);
     m_pVideoWriteLocal->raise();  // 保持在最上层
     m_pVideoWriteLocal->setVisible(false);
 
-    // 初始化录制/回放
-    if (!m_pRecorder) {
-        m_pRecorder = new WavRecorder(this);
-    }
-    if (!m_pPlayer) {
-        m_pPlayer = new WavPlayer(this);
-    }
     // 确保 records 目录存在
     QString recordsDir = QCoreApplication::applicationDirPath() + "/records/";
     QDir().mkpath(recordsDir);
@@ -628,9 +616,6 @@ void MeetingDialog::on_pb_exit_clicked()
         m_pRecordTimer->stop();
         ui->lb_recordTimer->setText("");
     }
-    if (m_pRecorder && m_pRecorder->isRecording()) {
-        m_pRecorder->stopRecording();
-    }
     ui->pb_record->setText(QString::fromUtf8("开始录制"));
     ui->pb_record->setStyleSheet(
         "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
@@ -756,10 +741,6 @@ void MeetingDialog::on_pb_record_clicked()
             "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
             "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
             "QPushButton:hover { background: #D3D4D9; }");
-        // 同时停止旧的 WavRecorder（若仍在运行）
-        if (m_pRecorder && m_pRecorder->isRecording()) {
-            m_pRecorder->stopRecording();
-        }
     } else {
         QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
         QString filePath = QCoreApplication::applicationDirPath()
@@ -789,19 +770,11 @@ void MeetingDialog::on_pb_playRecording_clicked()
     QString filePath = QFileDialog::getOpenFileName(this,
         QString::fromUtf8("选择录制文件"),
         QCoreApplication::applicationDirPath() + "/records/",
-        QString::fromUtf8("录制文件 (*.mp4 *.wav);;WAV 文件 (*.wav);;MP4 文件 (*.mp4)"));
+        QString::fromUtf8("录制文件 (*.mp4)"));
 
     if (filePath.isEmpty()) return;
 
-    // MP4 用系统默认播放器打开（WavPlayer 只支持 WAV）
-    if (filePath.endsWith(".mp4", Qt::CaseInsensitive)) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));
-        appendSystemMsg(QString::fromUtf8("播放录制(系统播放器): ") + filePath);
-        return;
-    }
-
-    if (!m_pPlayer) return;
-    m_pPlayer->play(filePath);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(filePath));
     appendSystemMsg(QString::fromUtf8("播放录制: ") + filePath);
 }
 
@@ -822,14 +795,29 @@ void MeetingDialog::slot_recordTimerTick()
 // 逐采样 int16 相加 + 限幅，生成混合 PCM 帧
 void MeetingDialog::mixAudioFrames()
 {
-    if (!m_pMediaRecorder || !m_pMediaRecorder->isRecording()) return;
+    static int mixCallCount = 0;
+    static int mixDropCount = 0;
+    mixCallCount++;
+
+    if (!m_pMediaRecorder || !m_pMediaRecorder->isRecording()) {
+        if (++mixDropCount <= 3 || mixDropCount % 100 == 0)
+            TRACE("AUDIO_MIX drop #%d isRecording=%d recorder=%p",
+                  mixDropCount,
+                  m_pMediaRecorder ? (int)m_pMediaRecorder->isRecording() : -1,
+                  (void*)m_pMediaRecorder);
+        return;
+    }
 
     // 两路都未就绪时不发送
-    if (!m_hasLocalAudio && !m_hasRemoteAudio) return;
+    if (!m_hasLocalAudio && !m_hasRemoteAudio) {
+        if (mixCallCount <= 5)
+            TRACE("AUDIO_MIX no audio yet (local=%d remote=%d)",
+                  (int)m_hasLocalAudio, (int)m_hasRemoteAudio);
+        return;
+    }
 
     const int frameSize = 1920;  // 960 samples × 2 bytes
 
-    // 选择参考帧大小：以本地帧为主，本地无帧时用远端帧
     QByteArray mixed(frameSize, 0);
 
     const int16_t *localPtr  = m_hasLocalAudio  && m_localAudioBuf.size()  >= frameSize
@@ -838,14 +826,26 @@ void MeetingDialog::mixAudioFrames()
                                ? reinterpret_cast<const int16_t*>(m_remoteAudioBuf.constData()) : nullptr;
     int16_t *mixedPtr = reinterpret_cast<int16_t*>(mixed.data());
 
+    // 计算 RMS 和峰值用于诊断
+    int64_t rmsSum = 0;
+    int16_t peakAbs = 0;
+    int clipCount = 0;
     for (int i = 0; i < frameSize / 2; i++) {
         int32_t sum = (localPtr ? (int32_t)localPtr[i] : 0)
                     + (remotePtr ? (int32_t)remotePtr[i] : 0);
         // 限幅 [-32768, 32767]
-        if (sum > 32767) sum = 32767;
-        else if (sum < -32768) sum = -32768;
+        if (sum > 32767) { sum = 32767; clipCount++; }
+        else if (sum < -32768) { sum = -32768; clipCount++; }
         mixedPtr[i] = (int16_t)sum;
+        int16_t absVal = mixedPtr[i] < 0 ? -mixedPtr[i] : mixedPtr[i];
+        if (absVal > peakAbs) peakAbs = absVal;
+        rmsSum += (int64_t)mixedPtr[i] * mixedPtr[i];
     }
+    int rms = (frameSize > 0) ? (int)sqrt((double)rmsSum / (frameSize / 2)) : 0;
+
+    if (mixCallCount <= 5 || mixCallCount % 50 == 0)
+        TRACE("AUDIO_MIX #%d local=%d remote=%d rms=%d peak=%d clip=%d",
+              mixCallCount, localPtr ? 1 : 0, remotePtr ? 1 : 0, rms, peakAbs, clipCount);
 
     m_pMediaRecorder->writeAudioFrame(mixed);
 }
@@ -972,6 +972,7 @@ void MeetingDialog::setMemberMuted(int userId, bool muted)
 // 被主持人禁言/解除：控制麦克风 + 输入框
 void MeetingDialog::setMutedByHost(bool muted)
 {
+    TRACE("MEETING_UI setMutedByHost muted=%d", muted);
     m_isMutedByHost = muted;
     if (muted) {
         // 强制关闭麦克风

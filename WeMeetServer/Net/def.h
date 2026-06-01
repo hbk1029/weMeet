@@ -121,6 +121,8 @@ typedef int packType;
 #define _DEF_MEETING_MUTE_RQ        (_DEF_PROTOCOL_BASE + 34)
 //禁言通知
 #define _DEF_MEETING_MUTE_NOTIFY    (_DEF_PROTOCOL_BASE + 35)
+//被其他登录踢下线通知
+#define _DEF_FORCE_LOGOUT_NOTIFY    (_DEF_PROTOCOL_BASE + 36)
 #define _DEF_PROTOCOL_COUNT         (45)
 
 //结构体声明

@@ -3,6 +3,8 @@
  <class>FriendRequestListDialog</class>
  <widget class="QDialog" name="FriendRequestListDialog">
   <property name="geometry"><rect><x>0</x><y>0</y><width>420</width><height>360</height></rect></property>
+  <property name="minimumSize"><size><width>420</width><height>360</height></size></property>
+  <property name="maximumSize"><size><width>420</width><height>360</height></size></property>
   <property name="windowTitle"><string>好友请求</string></property>
   <property name="styleSheet"><string>QDialog { background: #F5F6FA; font-family: Microsoft YaHei; }</string></property>
   <layout class="QVBoxLayout" name="vl_main">

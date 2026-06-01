@@ -8,6 +8,7 @@
 #include"VideoApi/h264_encoder.h"
 #include"VideoApi/video_decoder.h"
 #include<QSettings>
+#include<QTimer>
 #include<QApplication>
 #include<QFileInfo>
 #include<QInputDialog>
@@ -21,10 +22,11 @@ Kernel::Kernel(QObject *parent) :
     m_pFriendList(nullptr), m_pMeetingDlg(nullptr), m_currentMeetingId(0),
     m_myId(0), m_name()
     , m_pUdpMediator(nullptr)
+    , m_pRtcpManager(nullptr)
+    , m_pRtcpTimer(nullptr)
     , m_ssrcAudio(0), m_ssrcCamera(0), m_ssrcScreen(0)
     , m_udpLocalPort(0)
 {
-    //initConfig();
     setProtocol();
     m_pMediator = new TCPClientMediator;
     m_pUdpMediator = new UdpClientMediator;
@@ -63,13 +65,6 @@ Kernel::Kernel(QObject *parent) :
             connect(m_pMeetingDlg, &MeetingDialog::sig_kickMember, this, &Kernel::slot_kickMember);
             connect(m_pMeetingDlg, &MeetingDialog::sig_muteMember, this, &Kernel::slot_muteMember);
 
-            // 网络层丢摄像头帧 → 强制编码器输出 IDR（修复接收端 H.264 参考链断裂）
-            TCPClientMediator* mediator = static_cast<TCPClientMediator*>(m_pMediator);
-            connect(mediator, &TCPClientMediator::sig_cameraFrameDropped,
-                    m_pMeetingDlg, &MeetingDialog::requestCameraKeyFrame);
-
-            // 绑定全局背压指针 → 网络层积压时 ScreenShare 自动停止抓屏
-            m_pMeetingDlg->bindNetBackpressure(mediator->lowQueueDepthPtr());
         }
         m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
         m_pMeetingDlg->setUserName(m_name);
@@ -88,50 +83,107 @@ Kernel* Kernel::getSingleInstance()
     return &kernel;
 }
 
-//初始化配置
-void Kernel::initConfig()
-{
-    m_serverIP = _DEF_SERVER_IP;
-    //路径设置: 在exe同级config.ini
-    QString path = QApplication::applicationDirPath() + "/config.ini";
-    //判断是否存在
-    QFileInfo info(path);
-    //加载配置文件, ip设置为配置文件中的IP
-    QSettings settings(path, QSettings::IniFormat, nullptr); //有就打开, 没有就创建
-    if(info.exists()) {
-        //打开配置文件, 移动到ip组
-        settings.beginGroup("");
-        //读取ip -> addr
-        QVariant ip = settings.value("ip");
-        QString strIp = ip.toString();
-        //结束
-        settings.endGroup();
-        if(!strIp.isEmpty()) {
-            m_serverIP = strIp;
-
-        }
-    }
-    //如果没有配置文件, 就使用默认的
-    else {
-        settings.beginGroup("Net");
-        settings.setValue("ip", m_serverIP);
-        settings.endGroup();
-    }
-    qDebug()<<"Server ip:"<<m_serverIP;
-}
-
-
-//初始化数组
 // 重置所有日志计数器（新会议开始时调用）
 void Kernel::resetLogCounters() {
     m_dispCount      = 0;
-    m_audioSendCount = 0;
-    m_audioSkipCount = 0;
-    m_audioOverflowCount = 0;
     m_audioRecvCount = 0;
-    m_videoSendCount = 0;
     m_videoRecvCount = 0;
     m_videoSkipCount = 0;
+}
+
+// ---- RTCP 自适应码率 ----
+
+void Kernel::initRtcpManager()
+{
+    if (!m_pUdpMediator || m_udpLocalPort == 0) return;  // UDP 未启动，跳过
+
+    // 清理旧实例
+    cleanupRtcp();
+
+    m_pRtcpManager = new RtcpManager();
+
+    // 注册本地 SSRC（发送端统计 + 自适应参数）
+    if (m_ssrcCamera > 0)
+        m_pRtcpManager->registerLocalStream(m_ssrcCamera, RTCP_STREAM_CAMERA, CAMERA_BITRATE);
+    if (m_ssrcScreen > 0)
+        m_pRtcpManager->registerLocalStream(m_ssrcScreen, RTCP_STREAM_SCREEN, SCREEN_BITRATE);
+    if (m_ssrcAudio > 0)
+        m_pRtcpManager->registerLocalStream(m_ssrcAudio, RTCP_STREAM_CAMERA, 0);  // 音频不调码率
+
+    // 注入到 UdpClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
+    auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+    udp->setRtcpManager(m_pRtcpManager);
+
+    // 启动 RTCP 定时器（3 秒间隔）
+    m_pRtcpTimer = new QTimer(this);
+    connect(m_pRtcpTimer, &QTimer::timeout, this, &Kernel::slot_rtcpTick);
+    m_pRtcpTimer->start(RTCP_INTERVAL_MS);
+
+    TRACE("RTCP manager started: cameraSsrc=%u screenSsrc=%u audioSsrc=%u",
+          m_ssrcCamera, m_ssrcScreen, m_ssrcAudio);
+}
+
+void Kernel::cleanupRtcp()
+{
+    if (m_pRtcpTimer) {
+        m_pRtcpTimer->stop();
+        delete m_pRtcpTimer;
+        m_pRtcpTimer = nullptr;
+    }
+    // 从 UdpClientMediator 移除 RTCP 管理器
+    if (m_pUdpMediator) {
+        auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+        udp->setRtcpManager(nullptr);
+    }
+    if (m_pRtcpManager) {
+        delete m_pRtcpManager;
+        m_pRtcpManager = nullptr;
+    }
+}
+
+void Kernel::slot_rtcpTick()
+{
+    static int tickCount = 0;
+    tickCount++;
+
+    if (!m_pRtcpManager || !m_pUdpMediator || m_udpLocalPort == 0) {
+        TRACE("RTCP_TICK #%d skipped: mgr=%p udp=%p port=%d",
+              tickCount, m_pRtcpManager, m_pUdpMediator, m_udpLocalPort);
+        return;
+    }
+
+    auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
+
+    // RTCP 发送回调：直接通过 UDP 发出
+    RtcpSendFunc sendFunc = [udp](const unsigned char* data, int len) {
+        udp->sendData(const_cast<char*>(reinterpret_cast<const char*>(data)), len, 0);
+    };
+
+    // 1. 发送 SR（每个本地 SSRC）
+    m_pRtcpManager->sendAllSR(sendFunc);
+
+    // 2. 发送 RR（每个远端 SSRC，用本地第一个 SSRC 作为 reporter）
+    unsigned int reporterSsrc = m_ssrcAudio > 0 ? m_ssrcAudio
+                              : (m_ssrcCamera > 0 ? m_ssrcCamera : m_ssrcScreen);
+    m_pRtcpManager->sendAllRR(reporterSsrc, sendFunc);
+
+    TRACE("RTCP_TICK #%d SR+RR sent (audioSsrc=%u camSsrc=%u screenSsrc=%u)",
+          tickCount, m_ssrcAudio, m_ssrcCamera, m_ssrcScreen);
+
+    // 3. AIMD 自适应：根据丢包率调整码率
+    if (!m_pMeetingDlg) return;
+
+    auto dec = m_pRtcpManager->checkAdaptation(0);
+    if (dec.recommendedBitrate > 0 && dec.ssrc > 0) {
+        TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.recommendedBitrate / 1000);
+        if (dec.ssrc == m_ssrcCamera) {
+            m_pMeetingDlg->setCameraBitrate(dec.recommendedBitrate);
+            m_pRtcpManager->updateLocalBitrate(m_ssrcCamera, dec.recommendedBitrate);
+        } else if (dec.ssrc == m_ssrcScreen) {
+            m_pMeetingDlg->setScreenBitrate(dec.recommendedBitrate);
+            m_pRtcpManager->updateLocalBitrate(m_ssrcScreen, dec.recommendedBitrate);
+        }
+    }
 }
 
 void Kernel::setProtocol() {
@@ -159,6 +211,7 @@ void Kernel::setProtocol() {
     //会议管理协议
     m_protocol[_DEF_MEETING_KICK_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingKickNotify;
     m_protocol[_DEF_MEETING_MUTE_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMuteNotify;
+    m_protocol[_DEF_FORCE_LOGOUT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealForceLogoutNotify;
     //好友相关协议
     m_protocol[_DEF_DELETE_FRIEND_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRs;
     m_protocol[_DEF_FRIEND_STATUS_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendStatusNotify;
@@ -310,8 +363,9 @@ void Kernel::dealAddFriendRs(char *data, int len, long from) {
 }
 
 void Kernel::dealFriendRequestNotify(char *data, int len, long from) {
-    qDebug()<<__func__;
     _STRU_FRIEND_REQUEST_NOTIFY* notify = (_STRU_FRIEND_REQUEST_NOTIFY*)data;
+    TRACE("FRIEND_REQUEST_NOTIFY recv requestId=%d fromId=%d fromName=%s",
+          notify->requestId, notify->fromId, notify->fromName);
     // 检查是否已存在相同请求
     for (const auto& req : m_pendingRequests) {
         if (req.requestId == notify->requestId) return;
@@ -366,20 +420,6 @@ void Kernel::slot_closeProcess() {
         delete m_pMediator;
         m_pMediator = nullptr;
     }
-//    //清空map中new的对象
-//    for(auto it = m_mapIdTOFriendItem.begin(); it!= m_mapIdTOFriendItem.end();){
-//        //取出当前迭代器指向的对象
-//        FriendItem* item = it.value();
-//        //销毁
-//        delete item;
-//        //清除这个无效节点
-//        it = m_mapIdTOFriendItem.erase(it);
-//    }
-//    for(auto it = m_mapIdToChatDiaglog.begin(); it!= m_mapIdToChatDiaglog.end();){
-//        ChatDialog* chat = it.value();
-//        delete chat;
-//        it = m_mapIdToChatDiaglog.erase(it);
-//    }
     //关闭进程
     exit(0);
 }
@@ -492,12 +532,10 @@ void Kernel::slot_registerData(QString name, QString tel, QString pass) {
 }
 
 void Kernel::slot_loginData(QString tel, QString pass) {
-    qDebug()<<__func__ << tel << pass;
     m_myTel = tel;  // 记住当前手机号（切换账号时保存用）
     _STRU_LOGIN_RQ rq;
     strcpy_s(rq.tel, sizeof(rq.tel), tel.toStdString().c_str());
     strcpy_s(rq.pass, sizeof(rq.pass), pass.toStdString().c_str());
-    qDebug() << "rq size:" << sizeof(rq) << "rq.tel:" << rq.tel << "rq.pass:" << rq.pass;
     //发送给服务端
     bool ok = m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
     qDebug() << "sendData returned:" << ok;
@@ -505,7 +543,7 @@ void Kernel::slot_loginData(QString tel, QString pass) {
 
 void Kernel::slot_addFriendItem()
 {
-    qDebug() << __func__;
+    TRACE("ADD_FRIEND send by userId=%d name=%s", m_myId, m_name.toStdString().c_str());
     //弹出添加好友对话框
     AddFriendDialog dlg(m_pFriendList);
     if (dlg.exec() != QDialog::Accepted) {
@@ -516,6 +554,7 @@ void Kernel::slot_addFriendItem()
     if (name.isEmpty()) {
         return;
     }
+    TRACE("ADD_FRIEND target=%s", name.toStdString().c_str());
     //把添加好友的包发给服务器
     _STRU_ADD_FRIEND_RQ rq;
     rq.userId = m_myId;
@@ -531,6 +570,7 @@ void Kernel::dealMeetingCreateRs(char* data, int len, long from) {
     if (rs->result == 0) {
         m_currentMeetingId = rs->meetingId;
         resetLogCounters();  // 新会议开始，重置所有日志计数器
+        initRtcpManager();   // 启动 RTCP 自适应码率
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, true);
     } else {
@@ -545,6 +585,7 @@ void Kernel::dealMeetingJoinRs(char* data, int len, long from) {
     if (rs->result == 0) {
         m_currentMeetingId = rs->meetingId;
         resetLogCounters();  // 加入新会议，重置所有日志计数器
+        initRtcpManager();   // 启动 RTCP 自适应码率
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, rs->isCreator != 0);
     } else if (rs->result == 1) {
@@ -631,6 +672,7 @@ void Kernel::dealMeetingExitNotify(char* data, int len, long from) {
         m_pMeetingDlg = nullptr;
         m_pFriendList->updateMeetingStatus(QString::number(notify->meetingId), false);
         m_currentMeetingId = 0;
+        cleanupRtcp();
     } else {
         m_pMeetingDlg->removeMember(notify->userId);
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
@@ -639,6 +681,8 @@ void Kernel::dealMeetingExitNotify(char* data, int len, long from) {
             auto* udp = static_cast<UdpClientMediator*>(m_pUdpMediator);
             for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
                 if (it->second == notify->userId) {
+                    // 同时清理 RTCP 远端统计
+                    if (m_pRtcpManager) m_pRtcpManager->unregisterRemoteStream(it->first);
                     udp->unregisterSsrc(it->first);
                     it = m_ssrcToUserId.erase(it);
                 } else {
@@ -842,7 +886,8 @@ void Kernel::slot_meetingExit() {
         m_pMeetingDlg = nullptr;
     }
     m_currentMeetingId = 0;
-    // 清理 RTP 状态
+    // 清理 RTP/RTCP 状态
+    cleanupRtcp();
     m_ssrcToUserId.clear();
 }
 
@@ -855,6 +900,7 @@ void Kernel::slot_meetingEnd() {
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     m_pMediator->sendData((char*)&rq, sizeof(rq), 0);
+    cleanupRtcp();
 }
 
 //发送会议聊天
@@ -894,8 +940,6 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
         for (const auto& pkt : pkts) {
             udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
         }
-        if (audioSeq % 50 == 0)
-            TRACE("AUDIO_UDP_SEND seq=%u ssrc=%u port=%d", audioSeq, m_ssrcAudio, m_udpLocalPort);
         return;
     }
 
@@ -915,8 +959,6 @@ void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
     Q_UNUSED(from);
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     m_audioRecvCount++;
-    if (m_audioRecvCount <= 3 || m_audioRecvCount % 100 == 0)
-        TRACE("AUDIO_NOTIFY #%d dataLen=%d dlg=%d", m_audioRecvCount, rq->dataLen, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite() && rq->dataLen > 0) {
         m_pMeetingDlg->getAudioWrite()->slot_net_rx(rq->data, rq->dataLen);
     }
@@ -925,7 +967,21 @@ void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
 //发送会议视频
 void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 {
-    if (m_currentMeetingId == 0 || data.isEmpty()) return;
+    if (m_currentMeetingId == 0) return;
+
+    // 空帧：通知远端停止显示该视频流（通过 TCP 发送，接收端 dealMeetingVideoNotify 处理 dataLen==0）
+    if (data.isEmpty()) {
+        _STRU_MEETING_VIDEO_RQ rq;
+        memset(&rq, 0, sizeof(rq));
+        rq.type = _DEF_MEETING_VIDEO_RQ;
+        rq.userId = m_myId;
+        rq.meetingId = m_currentMeetingId;
+        rq.dataLen = 0;
+        rq.codec = 1;
+        rq.videoSource = videoSource;
+        m_pMediator->sendData((char*)&rq, sizeof(rq) - sizeof(rq.data), 0);
+        return;
+    }
 
     // 选择 SSRC 和 PT
     unsigned int ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
@@ -947,8 +1003,6 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
         for (const auto& pkt : pkts) {
             udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
         }
-        if (seq % 50 == 0)
-            TRACE("VIDEO_UDP_SEND seq=%u ssrc=%u src=%d", seq, ssrc, videoSource);
         return;
     }
 
@@ -975,16 +1029,11 @@ void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
     if (!m_pMeetingDlg) return;
     m_videoRecvCount++;
-    if (m_videoRecvCount <= 3 || m_videoRecvCount % 30 == 0)
-        TRACE("VIDEO_NOTIFY #%d dataLen=%d codec=%d source=%d",
-              m_videoRecvCount, rq->dataLen, rq->codec, rq->videoSource);
     // 空帧：根据 StreamType 清空对应画面
     if (rq->dataLen == 0) {
         if (rq->videoSource == STREAM_SCREEN) {
-            TRACE("VIDEO_NOTIFY clear screen frame");
             m_pMeetingDlg->clearRemoteScreenVideo();
         } else {
-            TRACE("VIDEO_NOTIFY clear camera frame");
             m_pMeetingDlg->clearRemoteVideo();
         }
         return;
@@ -992,8 +1041,6 @@ void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
     // 仅处理 H.264 编码帧
     if (rq->codec != 1) {
         m_videoSkipCount++;
-        if (m_videoSkipCount <= 3)
-            TRACE("VIDEO_NOTIFY unsupported codec=%d", rq->codec);
         return;
     }
     // 根据 VideoStreamType 分轨：STREAM_SCREEN→辅流解码器, STREAM_CAMERA→主流解码器
@@ -1171,13 +1218,25 @@ void Kernel::dealMeetingKickNotify(char* data, int len, long from) {
 void Kernel::dealMeetingMuteNotify(char* data, int len, long from) {
     Q_UNUSED(len); Q_UNUSED(from);
     _STRU_MEETING_MUTE_NOTIFY* notify = (_STRU_MEETING_MUTE_NOTIFY*)data;
-    qDebug() << __func__ << "meetingId=" << notify->meetingId
-             << "userId=" << notify->userId << "isMuted=" << notify->isMuted;
+    TRACE("MUTE_NOTIFY meetingId=%d userId=%d isMuted=%d myId=%d dlg=%d",
+          notify->meetingId, notify->userId, notify->isMuted, m_myId, m_pMeetingDlg != nullptr);
     if (m_pMeetingDlg) {
         m_pMeetingDlg->setMemberMuted(notify->userId, notify->isMuted != 0);
         // 如果是自己被禁言，禁用/启用音频采集
         if (notify->userId == m_myId) {
+            TRACE("MUTE_NOTIFY setMutedByHost(true) on self");
             m_pMeetingDlg->setMutedByHost(notify->isMuted != 0);
         }
     }
+}
+
+// ---- 处理被其他登录踢下线通知 ----
+void Kernel::dealForceLogoutNotify(char* data, int len, long from) {
+    Q_UNUSED(data); Q_UNUSED(len); Q_UNUSED(from);
+    TRACE("FORCE_LOGOUT_NOTIFY received, returning to login");
+    // 用 singleShot 延迟执行：避免在协议分发回调中嵌套事件循环导致崩溃
+    QTimer::singleShot(0, this, [this]() {
+        QMessageBox::about(m_pFriendList, "提示", "您的账号已在其他设备登录，您已被强制下线");
+        slot_logout();
+    });
 }

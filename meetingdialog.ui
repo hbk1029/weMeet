@@ -94,6 +94,13 @@ QPushButton:hover { background: #F0F5FF; }</string>
        <property name="styleSheet">
         <string>QWidget#wdg_videoArea { background: #1A1A2E; }</string>
        </property>
+       <layout class="QHBoxLayout" name="videoLayout">
+        <property name="spacing"><number>0</number></property>
+        <property name="leftMargin"><number>0</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+       </layout>
       </widget>
      </item>
      <!-- 右侧：边栏（成员+聊天），固定 320px -->

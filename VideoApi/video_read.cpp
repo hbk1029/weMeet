@@ -204,6 +204,15 @@ void Video_Read::slot_requestCameraKeyFrame()
 #endif
 }
 
+void Video_Read::setBitrate(int bitrate)
+{
+#ifdef USE_H264
+    if (m_pH264Encoder) {
+        m_pH264Encoder->setBitrate(bitrate);
+    }
+#endif
+}
+
 void Video_Read::slot_setFaceDetect(bool on)
 {
     m_isFaceDetect = on;

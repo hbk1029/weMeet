@@ -52,8 +52,6 @@ SOURCES += \
     AudioApi/opus_encoder.cpp \
     AudioApi/opus_decoder.cpp \
     AudioApi/vad_wrapper.cpp \
-    AudioApi/wav_recorder.cpp \
-    AudioApi/wav_player.cpp \
     AudioApi/audio_dsp.cpp \
     VideoApi/video_read.cpp \
     VideoApi/video_write.cpp \
@@ -68,6 +66,7 @@ SOURCES += \
     Net/TCPClient.cpp \
     Net/udp_client.cpp \
     Net/rtp_packeter.cpp \
+    Net/rtcp_manager.cpp \
     Mediator/udp_client_mediator.cpp \
     addfrienddialog.cpp \
     friendrequestdialog.cpp \
@@ -94,6 +93,7 @@ HEADERS += \
     Net/TCPClient.h \
     Net/udp_client.h \
     Net/rtp_packeter.h \
+    Net/rtcp_manager.h \
     Mediator/udp_client_mediator.h \
     Net/def.h \
     addfrienddialog.h \
@@ -113,8 +113,6 @@ HEADERS += \
     AudioApi/opus_encoder.h \
     AudioApi/opus_decoder.h \
     AudioApi/vad_wrapper.h \
-    AudioApi/wav_recorder.h \
-    AudioApi/wav_player.h \
     AudioApi/audio_dsp.h \
     VideoApi/video_read.h \
     VideoApi/video_write.h \

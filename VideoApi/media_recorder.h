@@ -84,10 +84,12 @@ private:
     qint64   m_startTimeMs = 0;  // 录制起始墙钟，视频 PTS 基准
 
     QString  m_filePath;
+    QByteArray m_audioBuffer;  // PCM 累积缓冲：每次 960 samples 输入攒够 1024 再送 AAC 编码器
     static constexpr int AUDIO_SAMPLE_RATE = 48000;
     static constexpr int AUDIO_CHANNELS = 1;
-    static constexpr int AUDIO_FRAME_SAMPLES = 960;  // 20ms@48kHz
-    static constexpr int AUDIO_BITRATE = 96000;
+    static constexpr int AUDIO_FRAME_SAMPLES = 960;   // 输入帧大小 20ms@48kHz（外部接口）
+    static constexpr int AAC_FRAME_SAMPLES = 1024;     // AAC 编码器原生帧大小
+    static constexpr int AUDIO_BITRATE = 192000;
     static constexpr int VIDEO_WIDTH = 640;
     static constexpr int VIDEO_HEIGHT = 480;
     static constexpr int VIDEO_FPS = 15;

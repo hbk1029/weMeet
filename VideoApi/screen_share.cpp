@@ -156,3 +156,11 @@ void ScreenShare::slot_requestKeyFrame()
                                   Qt::QueuedConnection);
     }
 }
+
+void ScreenShare::setBitrate(int bitrate)
+{
+    if (m_pEncoderWorker) {
+        QMetaObject::invokeMethod(m_pEncoderWorker, "slot_setBitrate",
+                                  Qt::QueuedConnection, Q_ARG(int, bitrate));
+    }
+}

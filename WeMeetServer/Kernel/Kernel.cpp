@@ -46,8 +46,6 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRq;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRq;
     m_protocol[_DEF_DELETE_FRIEND_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRq;
-    //m_protocol[_DEF_CHAT_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealChatRq;
-    //m_protocol[_DEF_OFFLINE_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealOfflineRq;
 }
 
 bool Kernel::startServer() {
@@ -214,8 +212,34 @@ void Kernel::dealLoginRq(char* data, int len, int sockfd) {
             rs.userId = userId;
             strcpy(rs.userName, name.c_str());
             //把当前用户的id和sockfd进行绑定
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_mapIdToSockfd[userId] = sockfd;
+            bool needKickOld = false;
+            int oldSockfd = -1;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (m_mapIdToSockfd.count(userId) > 0) {
+                    oldSockfd = m_mapIdToSockfd[userId];
+                    if (oldSockfd != sockfd) {
+                        needKickOld = true;
+                        // 先更新映射到新 socket（防止 handleDisconnect 误清会议状态）
+                        m_mapIdToSockfd[userId] = sockfd;
+                    }
+                }
+                if (!needKickOld) {
+                    m_mapIdToSockfd[userId] = sockfd;
+                }
+            }
+            // 锁外: 踢掉旧连接（先更新映射再关旧socket，handleDisconnect找不到旧sockfd不会误清会议）
+            if (needKickOld) {
+                cout << "[LOGIN] userId=" << userId << " already online (oldSockfd="
+                     << oldSockfd << "), kicking old connection" << endl;
+                // 同步发送踢下线通知（不能用异步 sendData，epoll 来不及发就被 close）
+                int notifyType = _DEF_FORCE_LOGOUT_NOTIFY;
+                int netLen = sizeof(notifyType);
+                send(oldSockfd, (const char*)&netLen, sizeof(int), MSG_NOSIGNAL);
+                send(oldSockfd, (const char*)&notifyType, sizeof(notifyType), MSG_NOSIGNAL);
+                shutdown(oldSockfd, SHUT_RDWR);
+                close(oldSockfd);
+            }
             //更新用户在线状态到数据库
             memset(sql, 0, sizeof(sql));
             sprintf(sql, "update t_user set status = %d where id = %d;", _DEF_STATUS_ONLINE, userId);
@@ -257,7 +281,7 @@ void Kernel::dealAddFriendRq(char* data, int len, int sockfd) {
     }
     //校验是否已经是好友(避免重复添加)
     int target_id = stoi(lstStr.front()); lstStr.pop_front();
-    int target_status = stoi(lstStr.front());
+    lstStr.pop_front();  // status 列，不再使用（改用 m_mapIdToSockfd 判断在线）
     //不能添加自己
     if (target_id == rq->userId) {
         rs.result = _DEF_CANNOT_ADD_SELF;
@@ -347,30 +371,27 @@ void Kernel::dealAddFriendRq(char* data, int len, int sockfd) {
     rs.result = _DEF_REQUEST_SEND;
     m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
 
-    //判断对方当前是否在线
-    if(target_status == _DEF_STATUS_OFFLINE) {
-        //不在线，数据库已保存，无需额外操作
-    }
-    else {
-        //在线/隐身，直接发送好友请求通知
-        if (m_mapIdToSockfd.count(target_id) > 0) {
-            //查询请求记录的ID
-            memset(sql, 0, sizeof(sql));
-            sprintf(sql, "select id from t_friend_requests where from_user_id = %d and to_user_id = %d and status = 0;", rq->userId, target_id);
-            lstStr.clear();  //清空 lstStr，防止残留数据
-            if(!m_sql.SelectMysql(sql, 1, lstStr)) {
-                cout << "查询数据库失败:" << sql << endl;
-                return;
-            }
-            if(!lstStr.empty()) {
-                int requestId = stoi(lstStr.front());
-                _STRU_FRIEND_REQUEST_NOTIFY notify;
-                notify.requestId = requestId;
-                notify.fromId = rq->userId;
-                strcpy(notify.fromName, rq->userName);
-                m_pMediator->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[target_id]);
-            }
+    //判断对方当前是否在线（直接查内存映射，不依赖可能陈旧的 DB status）
+    if (m_mapIdToSockfd.count(target_id) > 0) {
+        //查询请求记录的ID
+        memset(sql, 0, sizeof(sql));
+        sprintf(sql, "select id from t_friend_requests where from_user_id = %d and to_user_id = %d and status = 0;", rq->userId, target_id);
+        lstStr.clear();  //清空 lstStr，防止残留数据
+        if(!m_sql.SelectMysql(sql, 1, lstStr)) {
+            cout << "查询数据库失败:" << sql << endl;
+            return;
         }
+        if(!lstStr.empty()) {
+            int requestId = stoi(lstStr.front());
+            _STRU_FRIEND_REQUEST_NOTIFY notify;
+            notify.requestId = requestId;
+            notify.fromId = rq->userId;
+            strcpy(notify.fromName, rq->userName);
+            m_pMediator->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[target_id]);
+            cout << "FRIEND_REQUEST_NOTIFY sent to userId=" << target_id << endl;
+        }
+    } else {
+        cout << "target user " << target_id << " not online, request saved to DB" << endl;
     }
 }
 
@@ -388,54 +409,6 @@ void Kernel::dealAddFriendRs(char *data, int len, int sockfd) {
         //不需要通知对方
     }
 }
-
-////处理聊天请求
-//void Kernel::dealChatRq(char* data, int len, int sockfd) {
-//    cout << __func__ << endl;
-//    //拆包
-//    _STRU_CHAT_RQ* rq = (_STRU_CHAT_RQ*)data;
-//    //判断B客户端是否在线
-//    if (m_mapIdToSocket.count(rq->friendId) > 0) {
-//        //在线, 把数据转发给B客户端
-//        m_pMediator->sendData(data, len, m_mapIdToSocket[rq->friendId]);
-//    }
-//    else {
-//        //不在线, 给A客户端发一个聊天失败回复
-//        _STRU_CHAT_RS rs;
-//        rs.friendId = rq->friendId;
-//        m_pMediator->sendData((char*)&rs, sizeof(rs), from);
-//    }
-//}
-//void Kernel::dealOfflineRq(char* data, int len, int sockfd) {
-//    cout << __func__ << endl;
-//    //拆包
-//    _STRU_OFFLINE_RQ* rq = (_STRU_OFFLINE_RQ*)data;
-//    //根据id取出好友id
-//    char sql[1024] = "";
-//    sprintf(sql, "select idB from t_friend where idA = %d;", rq->userId);
-//    list<string> lstStr;
-//    if (!m_sql.SelectMysql(sql, 1, lstStr)) {
-//        cout << "查询数据库失败:" << sql << endl;
-//        return;
-//    }
-//    //遍历好友id列表
-//    while (!lstStr.empty()) {
-//        //每次取出1个好友id
-//        int friendId = stoi(lstStr.front());
-//        lstStr.pop_front();
-//        //判断好友是否在线
-//        if (m_mapIdToSocket.count(friendId) > 0) {
-//            //在线, 把当前下线请求转发给他
-//            m_pMediator->sendData(data, len, m_mapIdToSocket[friendId]);
-//        }
-//        //关闭下线用户的socket并回收map空间
-//        auto it = m_mapIdToSocket.find(friendId);
-//        if (it != m_mapIdToSocket.end()) {
-//            closesocket(it->second);
-//        }
-//        m_mapIdToSocket.erase(friendId);
-//    }
-//}
 //删除好友请求
 void Kernel::dealDeleteFriendRq(char* data, int len, int sockfd) {
     (void)len;

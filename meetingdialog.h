@@ -30,8 +30,6 @@ namespace Ui {
 class MeetingDialog;
 }
 
-class WavRecorder;
-class WavPlayer;
 class AudioDSP;
 class MediaRecorder;
 
@@ -66,6 +64,9 @@ public:
     void requestCameraKeyFrame();
     // 强制屏幕共享编码器下一帧输出 IDR（新成员加入会议时触发）
     void requestScreenKeyFrame();
+    // 动态调整码率（RTCP 自适应）
+    void setCameraBitrate(int bitrate);
+    void setScreenBitrate(int bitrate);
     // 绑定网络层背压指针 → 传递给 ScreenShare
     void bindNetBackpressure(std::atomic<int>* pDepth);
     // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
@@ -156,7 +157,6 @@ private:
     bool m_isMicMuted;
     bool m_isMutedByHost;              // 被主持人禁言标志
     // 录制
-    WavRecorder* m_pRecorder;
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器
     int m_recordSec;                   // 录制已持续秒数
@@ -165,8 +165,6 @@ private:
     QByteArray m_remoteAudioBuf;      // 最新远端 PCM（1920 bytes）
     bool m_hasLocalAudio;             // 本地音频是否就绪
     bool m_hasRemoteAudio;            // 远端音频是否就绪
-    // 回放
-    WavPlayer* m_pPlayer;
     // 音频 DSP（AEC + 降噪 + AGC）
     AudioDSP* m_pAudioDSP;
     // 侧边栏展开/收起

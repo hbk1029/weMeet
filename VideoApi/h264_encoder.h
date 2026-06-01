@@ -44,6 +44,8 @@ signals:
 
 public:
     void setPts(int64_t pts);
+    void setBitrate(int bitrate);  // 运行时动态调整码率（RTCP 自适应）
+    int  bitrate() const { return m_pCodecCtx ? m_pCodecCtx->bit_rate : 0; }
     void resetCounters();  // 重置错误/帧计数器（启停时调用）
 
 public slots:

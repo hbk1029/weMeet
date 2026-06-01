@@ -10,6 +10,7 @@
 typedef std::function<void(unsigned int ssrc, const QByteArray& payload)> RtpCallback;
 
 class UdpClient;
+class RtcpManager;
 
 class UdpClientMediator : public INetMediator
 {
@@ -35,15 +36,26 @@ public:
     // 获取 RtpPacketer（供 kernel 发送时调用 pack）
     RtpPacketer* packeter() { return &m_packeter; }
 
+    // RTCP 管理器（由 Kernel 注入）
+    void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }
+
 private:
     UdpClient* m_pUdpClient;
     RtpPacketer m_packeter;
+    RtcpManager* m_pRtcpManager = nullptr;
 
     struct SsrcHandlers {
         RtpCallback onAudio;
         RtpCallback onVideo;
     };
     std::map<unsigned int, SsrcHandlers> m_ssrcMap;
+
+    // 从 RTP 原始包中提取 SSRC 和 RTP 时间戳（大端序，偏移 8/4）
+    static unsigned int readRtpSsrc(const unsigned char* data, int len);
+    static unsigned int readRtpTs(const unsigned char* data, int len);
+    static unsigned short readRtpSeq(const unsigned char* data, int len);
+    static unsigned char readRtpPt(const unsigned char* data, int len);
+    static bool isRtcpPacket(const unsigned char* data, int len);
 };
 
 #endif

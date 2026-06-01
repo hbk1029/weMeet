@@ -173,6 +173,24 @@ QPushButton:hover { background: #4096FF; }</string>
          </widget>
         </item>
         <item>
+         <widget class="QPushButton" name="pb_friendRequests">
+          <property name="text"><string>好友请求</string></property>
+          <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+          <property name="visible"><bool>false</bool></property>
+          <property name="styleSheet">
+           <string>QPushButton { background: white; color: #1677FF; border: 1px solid #1677FF; border-radius: 8px; font-size: 14px; font-family: Microsoft YaHei; padding: 8px 20px; }
+QPushButton:hover { background: #F0F5FF; }</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="lb_friendCount">
+          <property name="text"><string>共 0 位好友</string></property>
+          <property name="visible"><bool>false</bool></property>
+          <property name="styleSheet"><string>color: #999; font-size: 13px; font-family: Microsoft YaHei;</string></property>
+         </widget>
+        </item>
+        <item>
          <spacer name="hs_actions">
           <property name="orientation"><enum>Qt::Horizontal</enum></property>
           <property name="sizeHint"><size><width>40</width><height>20</height></size></property>

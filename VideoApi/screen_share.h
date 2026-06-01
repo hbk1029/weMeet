@@ -26,6 +26,7 @@ public slots:
     void slot_stopCapture();                        // 快速停止（主线程，不阻塞）
     void forceStop(int timeoutMs = 3000);            // 阻塞清理：quit+wait+flush
     void slot_requestKeyFrame();                    // 强制下一帧为 IDR（转发到 EncodeWorker）
+    void setBitrate(int bitrate);                   // 动态调整码率（RTCP 自适应，跨线程安全）
 
 private slots:
     void slot_captureFrame();

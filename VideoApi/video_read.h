@@ -35,6 +35,8 @@ public slots:
     void slot_closeVideo();      // 关闭摄像头
     // 网络层丢帧后触发：强制下一帧为 IDR，修复接收端参考链断裂
     void slot_requestCameraKeyFrame();
+    // 动态调整码率（RTCP 自适应）
+    void setBitrate(int bitrate);
 
     //人脸检测开关
     void slot_setFaceDetect(bool on);

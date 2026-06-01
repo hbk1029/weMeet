@@ -205,13 +205,6 @@ void AudioDSP::applyAGC(spx_int16_t* pcm)
     }
 }
 
-// --- 兼容旧接口（内部转调 queuePlayback）---
-
-void AudioDSP::processPlayback(const spx_int16_t* pcm)
-{
-    queuePlayback(pcm);
-}
-
 void AudioDSP::processPlaybackSilence(int samples)
 {
     if (!m_isInit || samples <= 0) return;

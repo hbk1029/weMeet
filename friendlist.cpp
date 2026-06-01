@@ -35,23 +35,13 @@ FriendList::FriendList(QWidget *parent)
 
     loadMeetingHistory();
 
-    // 好友请求按钮 + 好友计数（动态插入到 hl_actions）
-    m_pFriendRequestsBtn = new QPushButton(QString::fromUtf8("好友请求"), ui->wdg_content);
-    m_pFriendRequestsBtn->setCursor(Qt::PointingHandCursor);
-    m_pFriendRequestsBtn->setStyleSheet(
-        "QPushButton { background: white; color: #1677FF; border: 1px solid #1677FF; border-radius: 8px;"
-        "  font-size: 14px; font-family: Microsoft YaHei; padding: 8px 20px; }"
-        "QPushButton:hover { background: #F0F5FF; }");
-    m_pFriendRequestsBtn->setVisible(false);
+    // 好友请求按钮 + 好友计数（.ui 中预定义，初始隐藏）
+    m_pFriendRequestsBtn = ui->pb_friendRequests;
     connect(m_pFriendRequestsBtn, &QPushButton::clicked, this, [this]() {
         Q_EMIT sig_showFriendRequests();
     });
-    ui->hl_actions->insertWidget(3, m_pFriendRequestsBtn);
 
-    m_pFriendCountLabel = new QLabel(QString::fromUtf8("共 0 位好友"), ui->wdg_content);
-    m_pFriendCountLabel->setStyleSheet("color: #999; font-size: 13px; font-family: Microsoft YaHei;");
-    m_pFriendCountLabel->setVisible(false);
-    ui->hl_actions->insertWidget(4, m_pFriendCountLabel);
+    m_pFriendCountLabel = ui->lb_friendCount;
 
     // 初始隐藏通讯录控件，默认显示会议视图
     ui->wdg_profile->setVisible(false);

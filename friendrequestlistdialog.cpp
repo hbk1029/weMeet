@@ -8,7 +8,6 @@ FriendRequestListDialog::FriendRequestListDialog(QWidget* parent)
     : QDialog(parent), ui(new Ui::FriendRequestListDialog)
 {
     ui->setupUi(this);
-    setFixedSize(420, 360);
 }
 
 FriendRequestListDialog::~FriendRequestListDialog()

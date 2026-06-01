@@ -6,7 +6,9 @@
 #include"./Net/def.h"
 #include"./Mediator/INetMediator.h"
 #include"./Mediator/udp_client_mediator.h"
+#include"./Net/rtcp_manager.h"
 #include<QObject>
+#include<QTimer>
 #include"common.h"
 #include"meetingdialog.h"
 #include"addfrienddialog.h"
@@ -21,8 +23,6 @@ class Kernel : public QObject
 public:
     explicit Kernel(QObject *parent = nullptr);
     static Kernel* getSingleInstance();
-    //初始化配置
-    void initConfig();
     //初始化数组
     void setProtocol();
     //处理注册回复
@@ -61,6 +61,8 @@ public:
     void dealMeetingKickNotify(char* data, int len, long from);
     //处理禁言通知
     void dealMeetingMuteNotify(char* data, int len, long from);
+    //处理被其他登录踢下线通知
+    void dealForceLogoutNotify(char* data, int len, long from);
     //处理删除好友回复
     void dealDeleteFriendRs(char* data, int len, long from);
     //处理好友状态推送
@@ -75,6 +77,10 @@ signals:
 private:
     INetMediator* m_pMediator;
     INetMediator* m_pUdpMediator;  // UdpClientMediator — RTP 媒体传输
+
+    // RTCP 自适应码率
+    RtcpManager* m_pRtcpManager;
+    QTimer* m_pRtcpTimer;
 
     // 本地 SSRC（加入会议时随机生成）
     unsigned int m_ssrcAudio;
@@ -101,17 +107,15 @@ private:
 
     // 可重置日志计数器（避免 static 导致启停后日志静默）
     int m_dispCount      = 0;  // slot_dealData 分派计数
-    int m_audioSendCount = 0;  // slot_meetingAudio 发送计数
-    int m_audioSkipCount = 0;  // slot_meetingAudio 跳过计数
-    int m_audioOverflowCount = 0;  // slot_meetingAudio 溢出计数
     int m_audioRecvCount = 0;  // dealMeetingAudioNotify 接收计数
-    int m_videoSendCount = 0;  // slot_meetingVideo 发送计数
     int m_videoRecvCount = 0;  // dealMeetingVideoNotify 接收计数
     int m_videoSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void doLogoutCleanup();  // 登出公共清理：关窗口/清数据/重建网络
     unsigned int generateSsrc();  // 生成 30 位随机 SSRC
+    void initRtcpManager();       // 入会后启动 RTCP
+    void cleanupRtcp();           // 退出/结束会议时清理 RTCP
 
 
 public slots:
@@ -137,6 +141,7 @@ public slots:
     void slot_switchAccount(QString tel);          // 切换账号 → 快速登录
     void slot_kickMember(int meetingId, int targetUserId);    // 踢人
     void slot_muteMember(int meetingId, int targetUserId, int isMuted); // 禁言/解除
+    void slot_rtcpTick();  // RTCP 定时发送 SR/RR + 自适应码率检查
 };
 
 #endif // KERNEL_H

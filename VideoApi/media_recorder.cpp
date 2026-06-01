@@ -1,8 +1,8 @@
 #include "media_recorder.h"
+#include "../tracelog.h"
 #include <QDebug>
 #include <QDateTime>
 #include <cstdio>
-#include <cstring>
 #include <cstring>
 
 // ─── 构造/析构 ───────────────────────────────────────────────
@@ -92,6 +92,7 @@ void MediaRecorder::slot_startRecording(const QString &filePath)
     }
 
     m_filePath = filePath;
+    m_audioBuffer.clear();  // 清空上次录制的残留数据
     m_audioPts = 0;
     m_startTimeMs = QDateTime::currentMSecsSinceEpoch();
 
@@ -149,58 +150,92 @@ void MediaRecorder::slot_stopRecording()
 
 void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
 {
-    if (!m_isRecording.load() || !m_pAudioEncCtx || !m_pAudioFrame || !m_pSwrCtx)
+    static int skipCount = 0;
+    if (!m_isRecording.load() || !m_pAudioEncCtx || !m_pAudioFrame) {
+        if (++skipCount <= 5)
+            TRACE("MEDIA_REC audio skip #%d isRec=%d enc=%p frame=%p",
+                  skipCount, (int)m_isRecording.load(), (void*)m_pAudioEncCtx,
+                  (void*)m_pAudioFrame);
         return;
+    }
 
     const int expectedSize = AUDIO_FRAME_SAMPLES * 2;  // 960 samples × 2 bytes (S16)
     if (pcmData.size() < expectedSize) {
-        fprintf(stderr, "[MediaRecorder] audio frame too small: %d < %d\n",
-                pcmData.size(), expectedSize);
+        static int szErr = 0;
+        if (++szErr <= 3)
+            TRACE("MEDIA_REC audio frame too small: %d < %d", pcmData.size(), expectedSize);
         return;
     }
 
-    // S16→FLTP 转换（帧计数器 PTS 保证不逆序，swr_convert 正常工作）
-    const uint8_t *src = reinterpret_cast<const uint8_t*>(pcmData.constData());
-    int srcSamples = pcmData.size() / 2;
-    int converted = swr_convert(m_pSwrCtx,
-                                m_pAudioFrame->data, AUDIO_FRAME_SAMPLES,
-                                &src, srcSamples);
-    if (converted < 0) {
-        fprintf(stderr, "[MediaRecorder] swr_convert error: %d\n", converted);
-        return;
-    }
+    // 追加到累积缓冲，只取前 960 samples（防止意外超量）
+    m_audioBuffer.append(pcmData.constData(), expectedSize);
 
-    m_pAudioFrame->pts = m_audioPts;
-    m_audioPts += AUDIO_FRAME_SAMPLES;
-
-    static int audioSendErr = 0;
-    static int audioRecvErr = 0;
     static int audioFrameCount = 0;
-    audioFrameCount++;
-    if (audioFrameCount <= 5 || audioFrameCount % 50 == 0)
-        fprintf(stderr, "[MediaRecorder] audio frame #%d pts=%lld totalSamples=%lld\n",
-                audioFrameCount, m_pAudioFrame->pts, m_audioPts);
+    static int aacPktCount = 0;
 
-    int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
-    if (ret < 0) {
-        if (++audioSendErr <= 3)
-            fprintf(stderr, "[MediaRecorder] audio send_frame error: %d\n", ret);
-        return;
-    }
-    audioSendErr = 0;
+    // 每攒够 1024 samples 就编码一帧 AAC
+    const int aacFrameBytes = AAC_FRAME_SAMPLES * 2;  // 1024 samples × 2 bytes
 
-    // 收取 AAC 编码包并写入 MP4
-    while (true) {
-        av_packet_unref(&m_pkt);
-        ret = avcodec_receive_packet(m_pAudioEncCtx, &m_pkt);
-        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
+    while (m_audioBuffer.size() >= aacFrameBytes) {
+        // 取出 1024 samples
+        const int16_t *s16Buf = reinterpret_cast<const int16_t*>(m_audioBuffer.constData());
+
+        // S16→FLTP 转换（swr_convert 处理精度/对齐/边界）; 注意要先 make_writable 避免覆盖编码器持有的缓冲
+        av_frame_make_writable(m_pAudioFrame);
+        m_pAudioFrame->nb_samples = AAC_FRAME_SAMPLES;
+        {
+            const uint8_t *srcPlanes[1] = { reinterpret_cast<const uint8_t*>(s16Buf) };
+            int converted = swr_convert(m_pSwrCtx,
+                                        m_pAudioFrame->data, AAC_FRAME_SAMPLES,
+                                        srcPlanes, AAC_FRAME_SAMPLES);
+            if (converted < 0) {
+                static int swrErr = 0;
+                if (++swrErr <= 3)
+                    TRACE("MEDIA_REC swr_convert error: %d", converted);
+                m_audioBuffer.remove(0, aacFrameBytes);
+                continue;
+            }
+        }
+
+        m_pAudioFrame->pts = m_audioPts;
+        m_audioPts += AAC_FRAME_SAMPLES;
+
+        audioFrameCount++;
+        if (audioFrameCount <= 5 || audioFrameCount % 50 == 0)
+            TRACE("MEDIA_REC audio frame #%d pts=%lld acc_samples=%lld buf=%d",
+                  audioFrameCount, m_pAudioFrame->pts, m_audioPts, m_audioBuffer.size());
+
+        int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
         if (ret < 0) {
-            if (++audioRecvErr <= 3)
-                fprintf(stderr, "[MediaRecorder] audio receive_packet error: %d\n", ret);
+            static int audioSendErr = 0;
+            if (++audioSendErr <= 3)
+                TRACE("MEDIA_REC audio send_frame error: %d", ret);
+            // 编码失败也移除已消费数据，避免死循环
+            m_audioBuffer.remove(0, aacFrameBytes);
             break;
         }
-        audioRecvErr = 0;
-        writeEncodedPacket(&m_pkt, m_pAudioStream);
+
+        // 收取 AAC 编码包并写入 MP4
+        while (true) {
+            av_packet_unref(&m_pkt);
+            ret = avcodec_receive_packet(m_pAudioEncCtx, &m_pkt);
+            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
+            if (ret < 0) {
+                static int audioRecvErr = 0;
+                if (++audioRecvErr <= 3)
+                    TRACE("MEDIA_REC audio receive_packet error: %d", ret);
+                break;
+            }
+            aacPktCount++;
+            if (aacPktCount <= 5 || aacPktCount % 30 == 0)
+                TRACE("MEDIA_REC AAC pkt #%d size=%d pts=%lld (after %d audio frames)",
+                      aacPktCount, m_pkt.size, m_pkt.pts, audioFrameCount);
+
+            writeEncodedPacket(&m_pkt, m_pAudioStream);
+        }
+
+        // 从缓冲中移除已编码的 1024 samples
+        m_audioBuffer.remove(0, aacFrameBytes);
     }
 }
 
@@ -329,19 +364,18 @@ bool MediaRecorder::initAudioEncoder()
     m_pAudioEncCtx->channel_layout = AV_CH_LAYOUT_MONO;
     m_pAudioEncCtx->channels = AUDIO_CHANNELS;
     m_pAudioEncCtx->bit_rate = AUDIO_BITRATE;
-    // 编码器仅支持 FLTP（已验证 S16 被拒绝）
     if (codec->sample_fmts)
         m_pAudioEncCtx->sample_fmt = codec->sample_fmts[0];
     else
         m_pAudioEncCtx->sample_fmt = AV_SAMPLE_FMT_FLTP;
     m_pAudioEncCtx->time_base = (AVRational){1, AUDIO_SAMPLE_RATE};
-    m_pAudioEncCtx->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+    m_pAudioEncCtx->profile = FF_PROFILE_AAC_LOW;
+    // 注意：不设 strict_std_compliance，避免使用 FFmpeg 4.2.2 的旧版实验 AAC 编码器
 
     if (m_pFmtCtx->oformat->flags & AVFMT_GLOBALHEADER)
         m_pAudioEncCtx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
     AVDictionary *opts = nullptr;
-
     int ret = avcodec_open2(m_pAudioEncCtx, codec, &opts);
     av_dict_free(&opts);
     if (ret < 0) {
@@ -352,10 +386,7 @@ bool MediaRecorder::initAudioEncoder()
     // 复制流参数到 MP4 轨道
     avcodec_parameters_from_context(m_pAudioStream->codecpar, m_pAudioEncCtx);
 
-    fprintf(stderr, "[MediaRecorder] AAC input fmt=%d, creating S16->FLTP swr\n",
-            m_pAudioEncCtx->sample_fmt);
-
-    // 创建 S16→FLTP 重采样器
+    // S16→FLTP 重采样器
     m_pSwrCtx = swr_alloc_set_opts(nullptr,
                                    m_pAudioEncCtx->channel_layout,
                                    m_pAudioEncCtx->sample_fmt,
@@ -366,29 +397,28 @@ bool MediaRecorder::initAudioEncoder()
         fprintf(stderr, "[MediaRecorder] swr_alloc_set_opts failed\n");
         return false;
     }
-    int swrRet = swr_init(m_pSwrCtx);
-    if (swrRet < 0) {
-        fprintf(stderr, "[MediaRecorder] swr_init error: %d\n", swrRet);
+    ret = swr_init(m_pSwrCtx);
+    if (ret < 0) {
+        fprintf(stderr, "[MediaRecorder] swr_init error: %d\n", ret);
         return false;
     }
 
-    // 创建音频输入帧（复用，不每帧 alloc/free）
+    // 创建音频输入帧（复用）
     m_pAudioFrame = av_frame_alloc();
     if (!m_pAudioFrame) return false;
     m_pAudioFrame->format = m_pAudioEncCtx->sample_fmt;
     m_pAudioFrame->channel_layout = m_pAudioEncCtx->channel_layout;
     m_pAudioFrame->sample_rate = AUDIO_SAMPLE_RATE;
-    m_pAudioFrame->nb_samples = AUDIO_FRAME_SAMPLES;
+    m_pAudioFrame->nb_samples = AAC_FRAME_SAMPLES;
 
     ret = av_frame_get_buffer(m_pAudioFrame, 0);
     if (ret < 0) {
         fprintf(stderr, "[MediaRecorder] audio frame get_buffer error: %d\n", ret);
         return false;
     }
-
-    fprintf(stderr, "[MediaRecorder] AAC encoder ready: %dHz %dch %dkbps fmt=%d\n",
+    fprintf(stderr, "[MediaRecorder] AAC encoder ready: %dHz %dch %dkbps fmt=%d frame_size=%d\n",
             AUDIO_SAMPLE_RATE, AUDIO_CHANNELS, AUDIO_BITRATE / 1000,
-            m_pAudioEncCtx->sample_fmt);
+            m_pAudioEncCtx->sample_fmt, m_pAudioEncCtx->frame_size);
     return true;
 }
 
@@ -531,6 +561,8 @@ void MediaRecorder::closeAll()
 
     // 释放混流器（最后释放，因为 encoder 引用了 stream）
     if (m_pFmtCtx)      { avformat_free_context(m_pFmtCtx); m_pFmtCtx = nullptr; }
+
+    m_audioBuffer.clear();
 
     m_pAudioStream = nullptr;
     m_pVideoStream = nullptr;
