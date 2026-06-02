@@ -9,6 +9,8 @@
 #include <QLabel>
 #include <QTimer>
 #include <QMenu>
+#include <QElapsedTimer>
+#include <atomic>
 #include <map>
 #include <set>
 #include"AudioApi/audio_common.h"
@@ -69,6 +71,16 @@ public:
     void setScreenBitrate(int bitrate);
     // 绑定网络层背压指针 → 传递给 ScreenShare
     void bindNetBackpressure(std::atomic<int>* pDepth);
+    // 音视频同步：设置会话时钟 + 采集时间戳访问
+    void setSessionClock(QElapsedTimer* pClock);
+    qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
+    qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
+    qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(std::memory_order_acquire); }
+    std::atomic<qint64>* audioCapturePtr()  { return &m_audioCaptureMs; }
+    std::atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
+    std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
+    // 音视频同步：获取音频播放位置（供视频帧调度）
+    qint64 audioPlaybackTimeMs() const;
     // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
     bool isSendQueueBackpressured() const;
     //移除成员
@@ -156,6 +168,14 @@ private:
     bool m_hasRemoteScreen;            // 是否正在接收远端屏幕共享画面
     bool m_isMicMuted;
     bool m_isMutedByHost;              // 被主持人禁言标志
+    // 音视频同步
+    QElapsedTimer* m_pSessionClock = nullptr;  // 指向 Kernel 的会话时钟（非所有者）
+    std::atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
+    std::atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
+    std::atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
+    // 视频帧暂存（同步等待：视频提前到达时暂存，等音频追上再渲染）
+    QImage m_heldCameraImg;
+    qint64 m_heldCameraMs = 0;
     // 录制
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器

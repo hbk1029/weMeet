@@ -92,6 +92,10 @@ void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
         qDebug() << "[AUDIO_CAP] cb=" << cbCount << " len=" << len << " vadPass=" << vadPass << " vadSkip=" << vadSkip << " STATUS=SEND";
 
     QByteArray sendBuffer((char*)stream, len);
+    // 音视频同步：记录采集时间戳
+    if (audio->m_pCaptureMs && audio->m_pClock) {
+        audio->m_pCaptureMs->store(audio->m_pClock->elapsed(), std::memory_order_release);
+    }
     Q_EMIT audio->SIG_sendAudioFrame(sendBuffer);
 }
 

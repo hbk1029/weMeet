@@ -113,6 +113,10 @@ void Video_Read::slot_getVideoFrame()
     // 本地预览：直接发射带萌拍的 QImage，绕过 H.264 色度丢失
     if (m_frameCount <= 3 || m_frameCount % 30 == 0)
         TRACE("VIDEO_CAP frame=%d thread=%lu", m_frameCount, GetCurrentThreadId());
+    // 音视频同步：记录摄像头采集时间戳
+    if (m_pCaptureMs && m_pClock) {
+        m_pCaptureMs->store(m_pClock->elapsed(), std::memory_order_release);
+    }
     Q_EMIT sig_localPreviewFrame(localImg);
 
     // 将带萌拍的 QImage 转回 cv::Mat 送入 H.264 编码器

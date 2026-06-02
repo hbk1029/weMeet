@@ -90,6 +90,11 @@ private:
     // 本地 UDP 端口（bind 后由 OS 分配）
     unsigned short m_udpLocalPort;
 
+    // 音视频同步：会话级统一时钟（入会时启动，elapsed() 为采集时间基准 ms）
+    QElapsedTimer m_sessionClock;
+    bool m_sessionClockStarted = false;
+    void startSessionClock();
+
     // 远端 SSRC → userId 映射（用于退出时清理）
     std::map<unsigned int, int> m_ssrcToUserId;
 

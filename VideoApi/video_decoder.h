@@ -37,12 +37,15 @@ public:
 public slots:
     // 主线程投递编码数据（通过 QMetaObject::invokeMethod 跨线程调用）
     void slot_decodePacket(QByteArray data);
+    // 音视频同步：带采集时间戳的解码（TCP 降级路径用 slot_decodePacket, captureMs=0）
+    void slot_decodePacketTs(QByteArray data, qint64 captureMs);
     // 清空解码器内部缓冲区（切换视频源时调用，避免新旧分辨率帧混叠）
     void slot_flushDecoder();
 
 signals:
     // Worker 线程解码完成后发射，QImage 跨线程安全深拷贝
-    void sig_decodedImage(QImage img);
+    // captureMs: 发送端采集时间戳（0 表示 TCP 降级路径，不参与同步）
+    void sig_decodedImage(QImage img, qint64 captureMs = 0);
 
 private:
     void processQueue();        // Worker 线程：从队列取包解码
@@ -71,6 +74,7 @@ private:
     int m_errCount2 = 0;
     int m_decodedCount = 0;
     qint64 m_lastFrameTime = 0;  // 每实例独立的帧率控制时间戳
+    qint64 m_pendingCaptureMs = 0;  // 当前正在解码帧的采集时间戳
 };
 
 #endif // VIDEO_DECODER_H

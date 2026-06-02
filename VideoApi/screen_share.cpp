@@ -143,6 +143,11 @@ void ScreenShare::slot_captureFrame()
         TRACE("SCREEN_CAP frame=%d skipped=%d pending=%d",
               m_frameCount, m_skippedCount, pending);
 
+    // 音视频同步：记录屏幕采集时间戳
+    if (m_pCaptureMs && m_pClock) {
+        m_pCaptureMs->store(m_pClock->elapsed(), std::memory_order_release);
+    }
+
     Q_EMIT sig_localPreviewFrame(image);
 
     m_pendingFrames.fetch_add(1, std::memory_order_release);

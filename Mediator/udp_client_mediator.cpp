@@ -125,10 +125,18 @@ void UdpClientMediator::transmitData(char* data, int len, long from) {
         return;  // 未注册的 SSRC，丢弃
     }
 
+    // 反算采集时间戳 ms（发送端统一用 captureMs*rate 生成 RTP ts）
+    unsigned int rtpTs = pkt.timestamp;
+    qint64 captureMs = 0;
+    if (pkt.pt == PT_OPUS)
+        captureMs = rtpTs / 48;        // 48000Hz 时钟
+    else if (pkt.pt == PT_H264 || pkt.pt == PT_SCREEN)
+        captureMs = rtpTs / 90;        // 90000Hz 时钟
+
     if (pkt.pt == PT_OPUS && it->second.onAudio) {
-        it->second.onAudio(pkt.ssrc, pkt.payload);
+        it->second.onAudio(pkt.ssrc, pkt.payload, captureMs);
     } else if ((pkt.pt == PT_H264 || pkt.pt == PT_SCREEN) && it->second.onVideo) {
-        it->second.onVideo(pkt.ssrc, pkt.payload);
+        it->second.onVideo(pkt.ssrc, pkt.payload, captureMs);
     }
 }
 

@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <QThread>
 #include <QElapsedTimer>
+#include <atomic>
 #include <vector>
 #include "common.h"
 #include "h264_encoder.h"
@@ -37,6 +38,10 @@ public slots:
     void slot_requestCameraKeyFrame();
     // 动态调整码率（RTCP 自适应）
     void setBitrate(int bitrate);
+    // 音视频同步：设置采集时间戳写入位置
+    void setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
+        m_pCaptureMs = pCaptureMs; m_pClock = pClock;
+    }
 
     //人脸检测开关
     void slot_setFaceDetect(bool on);
@@ -66,6 +71,9 @@ private:
 #endif
     FrameBuffer* m_pFrameBuffer;   // 采集→编码之间的帧缓冲队列
     QTimer* m_pConsumeTimer;       // 消费定时器，定时从队列取帧编码
+    // 音视频同步：采集时间戳
+    std::atomic<qint64>* m_pCaptureMs = nullptr;
+    QElapsedTimer* m_pClock = nullptr;
 };
 
 #endif // VIDEO_READ_H
