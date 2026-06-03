@@ -421,28 +421,6 @@ typedef struct _STRU_MEETING_AUDIO_RQ {
 // --- 好友状态推送协议 ---
 #define _DEF_FRIEND_STATUS_NOTIFY    (_DEF_PROTOCOL_BASE + 26)
 
-// 视频数据包
-#define _DEF_PACK_VIDEO              (_DEF_PROTOCOL_BASE + 28)
-
-typedef struct _STRU_VIDEO_PACKET {
-    packType type;    // _DEF_PACK_VIDEO
-    int id;      // userId
-    int width;   // 视频宽度
-    int height;  // 视频高度
-    int pts;     // 时间戳（微秒）
-    int len;     // 数据长度
-    char buf[];  // 柔性数组，视频编码数据
-
-    void init() {
-        type = _DEF_PACK_VIDEO;
-        id = 1;
-        width = 320;
-        height = 240;
-        pts = 0;
-        len = 0;
-    }
-}_STRU_VIDEO_PACKET;
-
 // 视频流类型：确保双流收发端对轨道标识达成一致
 enum VideoStreamType {
     STREAM_CAMERA = 0,  // 主流：摄像头
