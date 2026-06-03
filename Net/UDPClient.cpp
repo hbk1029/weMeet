@@ -1,17 +1,17 @@
-#include "udp_client.h"
+#include "UDPClient.h"
 #include "../Mediator/INetMediator.h"
 #include <cstring>
 using namespace std;
 
 // 构造函数：保存中介者指针，初始化成员
-UdpClient::UdpClient(INetMediator* mediator)
+UDPClient::UDPClient(INetMediator* mediator)
     : INet(), m_localPort(0), m_serverPort(0)
 {
     m_INetMedia = mediator;
 }
 
 // 初始化 UDP socket：创建、设置选项、绑定随机端口、启动接收线程
-bool UdpClient::initNet()
+bool UDPClient::initNet()
 {
     m_isRunning = 1; // 标记运行状态，在线程启动前设置
 
@@ -52,7 +52,7 @@ bool UdpClient::initNet()
 }
 
 // 设置服务端地址：保存 IP/Port，预填充 sockaddr_in 结构供 sendto 使用
-void UdpClient::setServerAddr(const char* ip, unsigned short port)
+void UDPClient::setServerAddr(const char* ip, unsigned short port)
 {
     m_serverIP = ip;
     m_serverPort = port;
@@ -64,7 +64,7 @@ void UdpClient::setServerAddr(const char* ip, unsigned short port)
 
 // 发送数据：通过 UDP 发送到预设的服务器地址
 // 参数 to 未使用（UDP 无连接，目标由 setServerAddr 指定），保留以兼容 INet 接口
-bool UdpClient::sendData(char* data, int len, long to)
+bool UDPClient::sendData(char* data, int len, long to)
 {
     Q_UNUSED(to); // UDP 无连接，忽略 to 参数
     if (!data || len <= 0 || m_sock == INVALID_SOCKET) return false;
@@ -75,7 +75,7 @@ bool UdpClient::sendData(char* data, int len, long to)
 }
 
 // 接收线程主循环：阻塞等待 UDP 数据，收到后转发给中介者
-void UdpClient::recvData()
+void UDPClient::recvData()
 {
     char buf[65536]; // UDP 最大报文 64KB-头部，这里用65536覆盖边界
     while (m_isRunning) {
@@ -95,7 +95,7 @@ void UdpClient::recvData()
 }
 
 // 反初始化：停止接收线程，关闭 socket
-void UdpClient::uninitNet()
+void UDPClient::uninitNet()
 {
     m_isRunning = 0; // 通知 recvData 循环退出
 
@@ -116,8 +116,8 @@ void UdpClient::uninitNet()
 }
 
 // 静态线程入口：转发到实例的 recvData()
-unsigned __stdcall UdpClient::RecvThread(void* arg)
+unsigned __stdcall UDPClient::RecvThread(void* arg)
 {
-    ((UdpClient*)arg)->recvData();
+    ((UDPClient*)arg)->recvData();
     return 0;
 }

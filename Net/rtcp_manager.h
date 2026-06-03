@@ -64,7 +64,7 @@ struct RtcpRecvStats {
     unsigned int  lastSRRecvTime = 0; // 收到该 SR 的本地时间（ms）
 };
 
-// RTCP 发送回调：传 raw 字节由 Kernel 通过 UdpClientMediator 发出
+// RTCP 发送回调：传 raw 字节由 Kernel 通过 UDPClientMediator 发出
 typedef function<void(const unsigned char* data, int len)> RtcpSendFunc;
 
 class RtcpManager

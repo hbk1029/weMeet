@@ -60,10 +60,10 @@ SOURCES += \
     Mediator/INetMediator.cpp \
     Mediator/TCPClientMediator.cpp \
     Net/TCPClient.cpp \
-    Net/udp_client.cpp \
+    Net/UDPClient.cpp \
     Net/rtp_packeter.cpp \
     Net/rtcp_manager.cpp \
-    Mediator/udp_client_mediator.cpp \
+    Mediator/UDPClientMediator.cpp \
     addfrienddialog.cpp \
     friendrequestdialog.cpp \
     friendrequestlistdialog.cpp \
@@ -87,10 +87,10 @@ HEADERS += \
     Mediator/TCPClientMediator.h \
     Net/INet.h \
     Net/TCPClient.h \
-    Net/udp_client.h \
+    Net/UDPClient.h \
     Net/rtp_packeter.h \
     Net/rtcp_manager.h \
-    Mediator/udp_client_mediator.h \
+    Mediator/UDPClientMediator.h \
     Net/def.h \
     addfrienddialog.h \
     friendrequestdialog.h \

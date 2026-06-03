@@ -5,10 +5,10 @@
 #include <QString>
 
 // UDP 客户端网络层：绑定随机端口，与服务器进行 UDP 收发
-class UdpClient : public INet
+class UDPClient : public INet
 {
 public:
-    explicit UdpClient(INetMediator* mediator);
+    explicit UDPClient(INetMediator* mediator);
 
     // ---- INet 接口 ----
     bool initNet() override;                        // 创建 UDP socket，绑定端口，启动接收线程

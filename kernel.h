@@ -5,7 +5,7 @@
 #include"frienditem.h"
 #include"./Net/def.h"
 #include"./Mediator/INetMediator.h"
-#include"./Mediator/udp_client_mediator.h"
+#include"./Mediator/UDPClientMediator.h"
 #include"./Net/rtcp_manager.h"
 #include<QObject>
 #include<QTimer>
@@ -71,8 +71,8 @@ signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
 private:
-    INetMediator* m_pMediator;
-    INetMediator* m_pUdpMediator;  // UdpClientMediator — RTP 媒体传输
+    INetMediator* m_pTcpMediator;
+    INetMediator* m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
 
     // RTCP 自适应码率
     RtcpManager* m_pRtcpManager;

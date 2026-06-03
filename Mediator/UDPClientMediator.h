@@ -12,15 +12,15 @@ using namespace std;
 // captureMs: 发送端采集时间戳（ms），从 RTP ts + PT 时钟率反算，用于音视频同步
 typedef function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs)> RtpCallback;
 
-class UdpClient;
+class UDPClient;
 class RtcpManager;
 
-class UdpClientMediator : public INetMediator
+class UDPClientMediator : public INetMediator
 {
     Q_OBJECT
 public:
-    explicit UdpClientMediator();
-    ~UdpClientMediator();
+    explicit UDPClientMediator();
+    ~UDPClientMediator();
 
     // INetMediator 接口
     bool openNet() override;
@@ -43,7 +43,7 @@ public:
     void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }
 
 private:
-    UdpClient* m_pUdpClient;
+    UDPClient* m_pUDPClient;
     RtpPacketer m_packeter;
     RtcpManager* m_pRtcpManager = nullptr;
 

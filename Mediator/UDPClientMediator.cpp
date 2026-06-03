@@ -1,58 +1,58 @@
-#include "udp_client_mediator.h"
-#include "../Net/udp_client.h"
+#include "UDPClientMediator.h"
+#include "../Net/UDPClient.h"
 #include "../Net/rtcp_manager.h"
 #include "../tracelog.h"
 #include <QDebug>
 #include <QDateTime>
 
-UdpClientMediator::UdpClientMediator()
+UDPClientMediator::UDPClientMediator()
 {
-    m_INet = new UdpClient(this);
-    m_pUdpClient = static_cast<UdpClient*>(m_INet);
+    m_INet = new UDPClient(this);
+    m_pUDPClient = static_cast<UDPClient*>(m_INet);
 }
 
-UdpClientMediator::~UdpClientMediator() { closeNet(); }
+UDPClientMediator::~UDPClientMediator() { closeNet(); }
 
-unsigned short UdpClientMediator::localPort() const {
-    return m_pUdpClient ? m_pUdpClient->localPort() : 0;
+unsigned short UDPClientMediator::localPort() const {
+    return m_pUDPClient ? m_pUDPClient->localPort() : 0;
 }
 
-void UdpClientMediator::setServerAddr(const char* ip, unsigned short port) {
-    if (m_pUdpClient) m_pUdpClient->setServerAddr(ip, port);
+void UDPClientMediator::setServerAddr(const char* ip, unsigned short port) {
+    if (m_pUDPClient) m_pUDPClient->setServerAddr(ip, port);
 }
 
-bool UdpClientMediator::openNet() {
+bool UDPClientMediator::openNet() {
     return m_INet->initNet();
 }
 
-void UdpClientMediator::closeNet() {
+void UDPClientMediator::closeNet() {
     m_INet->uninitNet();
 }
 
 // ---- RTP 头字段提取（大端序）----
-unsigned int UdpClientMediator::readRtpSsrc(const unsigned char* data, int len) {
+unsigned int UDPClientMediator::readRtpSsrc(const unsigned char* data, int len) {
     if (len < 12) return 0;
     return (static_cast<unsigned int>(data[8]) << 24)
          | (static_cast<unsigned int>(data[9]) << 16)
          | (static_cast<unsigned int>(data[10]) << 8)
          | data[11];
 }
-unsigned int UdpClientMediator::readRtpTs(const unsigned char* data, int len) {
+unsigned int UDPClientMediator::readRtpTs(const unsigned char* data, int len) {
     if (len < 8) return 0;
     return (static_cast<unsigned int>(data[4]) << 24)
          | (static_cast<unsigned int>(data[5]) << 16)
          | (static_cast<unsigned int>(data[6]) << 8)
          | data[7];
 }
-unsigned short UdpClientMediator::readRtpSeq(const unsigned char* data, int len) {
+unsigned short UDPClientMediator::readRtpSeq(const unsigned char* data, int len) {
     if (len < 4) return 0;
     return (static_cast<unsigned short>(data[2]) << 8) | data[3];
 }
-unsigned char UdpClientMediator::readRtpPt(const unsigned char* data, int len) {
+unsigned char UDPClientMediator::readRtpPt(const unsigned char* data, int len) {
     if (len < 2) return 0;
     return data[1] & 0x7F;
 }
-bool UdpClientMediator::isRtcpPacket(const unsigned char* data, int len) {
+bool UDPClientMediator::isRtcpPacket(const unsigned char* data, int len) {
     if (len < 2) return false;
     unsigned char pt = data[1] & 0x7F;
     // RTCP PT range: 200-204
@@ -60,7 +60,7 @@ bool UdpClientMediator::isRtcpPacket(const unsigned char* data, int len) {
 }
 
 // 发送 RTP 包（UDP sendto，非阻塞，直接发送）
-bool UdpClientMediator::sendData(char* data, int len, long to) {
+bool UDPClientMediator::sendData(char* data, int len, long to) {
     bool ok = m_INet->sendData(data, len, to);
 
     // RTCP 统计：记录发送（仅 RTP 包，不记录 RTCP 包自己）
@@ -82,7 +82,7 @@ static unsigned int recvTimeMs()
 }
 
 // 收到原始 UDP 数据：RTP 解包 → 按 PT 路由到回调
-void UdpClientMediator::transmitData(char* data, int len, long from) {
+void UDPClientMediator::transmitData(char* data, int len, long from) {
     Q_UNUSED(from);
 
     if (len < 12) return;
@@ -140,11 +140,11 @@ void UdpClientMediator::transmitData(char* data, int len, long from) {
     }
 }
 
-void UdpClientMediator::registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb) {
+void UDPClientMediator::registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb) {
     m_ssrcMap[ssrc] = {audioCb, videoCb};
 }
 
-void UdpClientMediator::unregisterSsrc(unsigned int ssrc) {
+void UDPClientMediator::unregisterSsrc(unsigned int ssrc) {
     m_ssrcMap.erase(ssrc);
     m_packeter.cleanSsrc(ssrc);
 }
