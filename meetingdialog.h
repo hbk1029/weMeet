@@ -14,10 +14,7 @@
 #include <map>
 #include <set>
 #include"AudioApi/audio_common.h"
-#include"AudioApi/audio_read.h"
-#include"AudioApi/audio_write.h"
 #include"VideoApi/video_read.h"
-#include"VideoApi/video_write.h"
 #include "AudioApi/sdl_audio_read.h"
 #include "AudioApi/sdl_audio_write.h"
 #include "AudioApi/opus_encoder.h"
@@ -48,17 +45,9 @@ public:
     //添加成员（isCreator: 是否为会议主持人）
     void addMember(int userId, QString userName, bool isCreator = false);
     //获取音频播放对象
-#ifdef USE_SDL2
     SDLAudioWrite* getAudioWrite() { return m_pSDLAudioWrite; }
-#else
-    Audio_Write* getAudioWrite() { return m_pAudioWrite; }
-#endif
     //获取视频显示对象
-#ifdef USE_OPENGL
     OpenGLRender* getVideoWrite() { return m_pVideoWrite; }
-#else
-    Video_Write* getVideoWrite() { return m_pVideoWrite; }
-#endif
     VideoDecoder* getVideoDecoder() { return m_pVideoDecoder; }
     VideoDecoder* getVideoDecoderScreen() { return m_pVideoDecoderScreen; }  // 第二路解码器（屏幕共享）
     bool isScreenSharing() const { return m_isScreenSharing; }
@@ -70,15 +59,15 @@ public:
     void setCameraBitrate(int bitrate);
     void setScreenBitrate(int bitrate);
     // 绑定网络层背压指针 → 传递给 ScreenShare
-    void bindNetBackpressure(std::atomic<int>* pDepth);
+    void bindNetBackpressure(atomic<int>* pDepth);
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
-    qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
-    qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
-    qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(std::memory_order_acquire); }
-    std::atomic<qint64>* audioCapturePtr()  { return &m_audioCaptureMs; }
-    std::atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
-    std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
+    qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(memory_order_acquire); }
+    qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(memory_order_acquire); }
+    qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(memory_order_acquire); }
+    atomic<qint64>* audioCapturePtr()  { return &m_audioCaptureMs; }
+    atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
+    atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
     // 音视频同步：获取音频播放位置（供视频帧调度）
     qint64 audioPlaybackTimeMs() const;
     // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
@@ -142,26 +131,16 @@ private:
     bool m_isCreator;
     map<int, QListWidgetItem*> m_mapUserIdToItem;
     map<int, bool> m_mapMemberIsCreator;  // userId → 是否为主持人
-    std::set<int> m_mutedUserIds;         // 被禁言的 userId 集合
+    set<int> m_mutedUserIds;         // 被禁言的 userId 集合
     int m_selectedMemberId;               // 右键点击的成员 userId
-#ifdef USE_SDL2
     SDLAudioRead*  m_pSDLAudioRead;
     SDLAudioWrite* m_pSDLAudioWrite;
     OpusEncoder*   m_pOpusEncoder;
-#else
-    Audio_Read*  m_pAudioRead;
-    Audio_Write* m_pAudioWrite;
-#endif
     Video_Read*  m_pVideoRead;
     VideoDecoder* m_pVideoDecoder;   // H.264 解码 Worker 线程（远端摄像头）
     VideoDecoder* m_pVideoDecoderScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
-#ifdef USE_OPENGL
     OpenGLRender* m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
     OpenGLRender* m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
-#else
-    Video_Write* m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
-    Video_Write* m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
-#endif
     ScreenShare* m_pScreenShare;       // 屏幕共享采集+编码
     bool m_isVideoOn;
     bool m_isScreenSharing;            // 当前是否在屏幕共享模式
@@ -170,9 +149,9 @@ private:
     bool m_isMutedByHost;              // 被主持人禁言标志
     // 音视频同步
     QElapsedTimer* m_pSessionClock = nullptr;  // 指向 Kernel 的会话时钟（非所有者）
-    std::atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
-    std::atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
-    std::atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
+    atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
+    atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
+    atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
     // 视频帧暂存（同步等待：视频提前到达时暂存，等音频追上再渲染）
     QImage m_heldCameraImg;
     qint64 m_heldCameraMs = 0;

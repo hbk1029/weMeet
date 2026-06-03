@@ -14,6 +14,8 @@
 #include"addfrienddialog.h"
 #include"friendrequestdialog.h"
 
+using namespace std;
+
 class Kernel;
 typedef void (Kernel::*PFUN)(char* data, int len, long from);
 
@@ -35,12 +37,6 @@ public:
     void dealAddFriendRs(char* data, int len, long from);
     //处理好友请求通知
     void dealFriendRequestNotify(char* data, int len, long from);
-    //处理聊天请求
-    void dealChatRq(char* data, int len, long from);
-    //处理聊天回复
-    void dealChatRs(char* data, int len, long from);
-    //处理下线请求
-    void dealOfflineRq(char* data, int len, long from);
     //处理音频帧接收
     void dealMeetingAudioNotify(char* data, int len, long from);
     //处理视频帧接收
@@ -96,7 +92,7 @@ private:
     void startSessionClock();
 
     // 远端 SSRC → userId 映射（用于退出时清理）
-    std::map<unsigned int, int> m_ssrcToUserId;
+    map<unsigned int, int> m_ssrcToUserId;
 
     LoginDialog* m_pLoginDlg;
     FriendList* m_pFriendList;

@@ -6,6 +6,8 @@
 #include <QImage>
 #include <QDebug>
 
+using namespace std;
+
 ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
     m_pCaptureTimer(nullptr), m_pWorkerThread(nullptr),
     m_pEncoderWorker(nullptr), m_frameCount(0)
@@ -48,9 +50,9 @@ ScreenShare::~ScreenShare()
 // ========== 快速停止（主线程，非阻塞，用于按钮响应）==========
 void ScreenShare::slot_stopCapture()
 {
-    m_isRunning.store(false, std::memory_order_release);
+    m_isRunning.store(false, memory_order_release);
     m_pCaptureTimer->stop();
-    m_pendingFrames.store(0, std::memory_order_release);
+    m_pendingFrames.store(0, memory_order_release);
 
     // 异步通知 Worker 停止
     m_pWorkerThread->requestInterruption();
@@ -62,9 +64,9 @@ void ScreenShare::slot_stopCapture()
 // quit() 后 Worker 事件循环会处理完排队的 slot_stop 再退出，天然同步
 void ScreenShare::forceStop(int timeoutMs)
 {
-    m_isRunning.store(false, std::memory_order_release);
+    m_isRunning.store(false, memory_order_release);
     m_pCaptureTimer->stop();
-    m_pendingFrames.store(0, std::memory_order_release);
+    m_pendingFrames.store(0, memory_order_release);
 
     if (!m_pWorkerThread || !m_pWorkerThread->isRunning()) return;
 
@@ -86,7 +88,7 @@ void ScreenShare::forceStop(int timeoutMs)
     }
 
     // 5. 兜底清零：无论 Worker 如何退出，主线程状态复位
-    m_pendingFrames.store(0, std::memory_order_release);
+    m_pendingFrames.store(0, memory_order_release);
     m_frameCount = 0;
     m_skippedCount = 0;
 }
@@ -94,10 +96,10 @@ void ScreenShare::forceStop(int timeoutMs)
 // ========== 启动采集 ==========
 void ScreenShare::slot_startCapture()
 {
-    m_isRunning.store(true, std::memory_order_release);
+    m_isRunning.store(true, memory_order_release);
     m_frameCount = 0;
     m_skippedCount = 0;
-    m_pendingFrames.store(0, std::memory_order_release);
+    m_pendingFrames.store(0, memory_order_release);
 
     QMetaObject::invokeMethod(m_pEncoderWorker, "slot_start",
                               Qt::QueuedConnection);
@@ -107,10 +109,10 @@ void ScreenShare::slot_startCapture()
 // ========== 定时截屏（主线程）==========
 void ScreenShare::slot_captureFrame()
 {
-    if (!m_isRunning.load(std::memory_order_acquire)) return;
+    if (!m_isRunning.load(memory_order_acquire)) return;
 
     // 背压①：编码器积压 ≥2 帧 → 跳过抓屏
-    int pending = m_pendingFrames.load(std::memory_order_acquire);
+    int pending = m_pendingFrames.load(memory_order_acquire);
     if (pending >= 2) {
         m_skippedCount++;
         if (m_skippedCount <= 3 || m_skippedCount % 30 == 0)
@@ -118,11 +120,11 @@ void ScreenShare::slot_captureFrame()
         return;
     }
     // 背压②：网络层低优队列积压 ≥2 帧 → 跳过抓屏（网络发不出去，源头刹车）
-    if (m_pNetQueueDepth && m_pNetQueueDepth->load(std::memory_order_acquire) >= 2) {
+    if (m_pNetQueueDepth && m_pNetQueueDepth->load(memory_order_acquire) >= 2) {
         m_skippedCount++;
         if (m_skippedCount <= 3 || m_skippedCount % 30 == 0)
             TRACE("SCREEN_CAP SKIP net #%d netDepth=%d", m_skippedCount,
-                  m_pNetQueueDepth->load(std::memory_order_acquire));
+                  m_pNetQueueDepth->load(memory_order_acquire));
         return;
     }
 
@@ -145,12 +147,12 @@ void ScreenShare::slot_captureFrame()
 
     // 音视频同步：记录屏幕采集时间戳
     if (m_pCaptureMs && m_pClock) {
-        m_pCaptureMs->store(m_pClock->elapsed(), std::memory_order_release);
+        m_pCaptureMs->store(m_pClock->elapsed(), memory_order_release);
     }
 
     Q_EMIT sig_localPreviewFrame(image);
 
-    m_pendingFrames.fetch_add(1, std::memory_order_release);
+    m_pendingFrames.fetch_add(1, memory_order_release);
     Q_EMIT sig_frameForEncode(image);
 }
 

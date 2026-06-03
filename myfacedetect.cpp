@@ -3,6 +3,7 @@
 #include "opencv2/imgproc.hpp"
 #include <QCoreApplication>
 #include <QDebug>
+using namespace std;
 
 static cv::CascadeClassifier face_cascade;
 static cv::CascadeClassifier eyes_cascade;
@@ -36,7 +37,7 @@ void MyFaceDetect::FaceDetectInit()
     g_bInit = true;
 }
 
-void MyFaceDetect::detectAndDisplay(cv::Mat &frame, std::vector<cv::Rect> &faces)
+void MyFaceDetect::detectAndDisplay(cv::Mat &frame, vector<cv::Rect> &faces)
 {
     if (!g_bInit) return;
 
@@ -61,7 +62,7 @@ void MyFaceDetect::detectAndDisplay(cv::Mat &frame, std::vector<cv::Rect> &faces
     for (auto ite = faces.begin(); ite != faces.end(); ) {
         cv::Rect rct = *ite;
         cv::Mat faceROI = frame_gray(rct);
-        std::vector<cv::Rect> eyes;
+        vector<cv::Rect> eyes;
         eyes_cascade.detectMultiScale(faceROI, eyes, 1.1, 2, 0, cv::Size(20, 20));
 
         // 至少检测到1只眼睛 + 眼睛位置在脸上半部分才认为是真脸

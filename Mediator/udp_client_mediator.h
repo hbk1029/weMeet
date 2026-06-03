@@ -6,9 +6,11 @@
 #include <map>
 #include <functional>
 
+using namespace std;
+
 // 远端 RTP 流回调：收到完整帧时调用
 // captureMs: 发送端采集时间戳（ms），从 RTP ts + PT 时钟率反算，用于音视频同步
-typedef std::function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs)> RtpCallback;
+typedef function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs)> RtpCallback;
 
 class UdpClient;
 class RtcpManager;
@@ -49,7 +51,7 @@ private:
         RtpCallback onAudio;
         RtpCallback onVideo;
     };
-    std::map<unsigned int, SsrcHandlers> m_ssrcMap;
+    map<unsigned int, SsrcHandlers> m_ssrcMap;
 
     // 从 RTP 原始包中提取 SSRC 和 RTP 时间戳（大端序，偏移 8/4）
     static unsigned int readRtpSsrc(const unsigned char* data, int len);

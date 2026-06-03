@@ -3,6 +3,7 @@
 #include"../ThreadPool/ThreadPool.h"
 #include"common.h"
 #include <set>
+using namespace std;
 
 class TCPServer : public INet {
 public:
@@ -15,7 +16,7 @@ public:
     static unordered_map<int, vector<char>> m_sendBuf;
     static unordered_map<int, vector<char>> m_recvBuf;  // 已接收的包体数据
     static unordered_map<int, int> m_recvLen;                // 还需接收的字节数（0表示等待长度头）
-    static std::set<int> m_sendingFds;                       // 正在发送中的fd集合
+    static set<int> m_sendingFds;                       // 正在发送中的fd集合
 
 public:
     TCPServer(INetMediator* pThis);

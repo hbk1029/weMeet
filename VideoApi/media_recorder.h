@@ -24,6 +24,8 @@ extern "C" {
 #pragma GCC diagnostic pop
 #endif
 
+using namespace std;
+
 // 音视频本地录制：PCM→AAC + QImage→H.264 → MP4 混流
 // 独立 QThread 执行所有 FFmpeg 操作，不阻塞 GUI
 class MediaRecorder : public QObject
@@ -64,7 +66,7 @@ private:
     void writeEncodedPacket(AVPacket *pkt, AVStream *stream);
 
     QThread *m_pWorkerThread;
-    std::atomic<bool> m_isRecording{false};
+    atomic<bool> m_isRecording{false};
 
     // FFmpeg 资源
     AVFormatContext *m_pFmtCtx = nullptr;

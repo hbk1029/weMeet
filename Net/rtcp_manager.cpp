@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+using namespace std;
 
 // ---- 时间工具（std::chrono，跨平台兼容 MinGW）----
 

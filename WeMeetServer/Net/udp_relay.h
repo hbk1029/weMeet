@@ -7,6 +7,7 @@
 #include <atomic>
 #include <netinet/in.h>
 #include <pthread.h>
+using namespace std;
 
 // SSRC 路由表条目：记录每个媒体流的 SSRC、所属用户/会议、流类型和客户端地址
 struct SsrcEntry {
@@ -47,15 +48,15 @@ public:
 
 private:
     int m_sock;
-    std::atomic<bool> m_running;
+    atomic<bool> m_running;
     pthread_t m_thread;
 
     // 保护 SSRC 表和会议地址表的互斥锁
-    std::mutex m_mutex;
+    mutex m_mutex;
     // SSRC → 路由条目
-    std::map<unsigned int, SsrcEntry> m_ssrcTable;
+    map<unsigned int, SsrcEntry> m_ssrcTable;
     // meetingId → [(userId, clientAddr), ...]
-    std::map<int, std::vector<std::pair<int, sockaddr_in>>> m_meetingAddrs;
+    map<int, vector<pair<int, sockaddr_in>>> m_meetingAddrs;
 
     unsigned short m_port;
 };

@@ -1,6 +1,5 @@
 #include "udp_client.h"
 #include "../Mediator/INetMediator.h"
-#include <iostream>
 #include <cstring>
 using namespace std;
 
@@ -19,7 +18,6 @@ bool UdpClient::initNet()
     // 1. 创建 UDP socket
     m_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (m_sock == INVALID_SOCKET) {
-        cout << "UdpClient: socket error:" << WSAGetLastError() << endl;
         return false;
     }
 
@@ -37,7 +35,6 @@ bool UdpClient::initNet()
     localAddr.sin_port = 0;                 // 0 = 由 OS 自动分配端口
     localAddr.sin_addr.s_addr = INADDR_ANY;
     if (bind(m_sock, (sockaddr*)&localAddr, sizeof(localAddr)) == SOCKET_ERROR) {
-        cout << "UdpClient: bind error:" << WSAGetLastError() << endl;
         closesocket(m_sock);
         m_sock = INVALID_SOCKET;
         return false;
@@ -47,7 +44,6 @@ bool UdpClient::initNet()
     int addrLen = sizeof(localAddr);
     getsockname(m_sock, (sockaddr*)&localAddr, &addrLen);
     m_localPort = ntohs(localAddr.sin_port);
-    cout << "UdpClient: bound to port " << m_localPort << endl;
 
     // 6. 启动接收线程
     m_hand = (HANDLE)_beginthreadex(nullptr, 0, &RecvThread, this, 0, nullptr);
@@ -89,8 +85,6 @@ void UdpClient::recvData()
                            (sockaddr*)&fromAddr, &fromLen);
         if (ret == SOCKET_ERROR) {
             // 正常关闭时 m_isRunning=0，不打印错误日志
-            if (m_isRunning)
-                cout << "UdpClient: recvfrom error:" << WSAGetLastError() << endl;
             break;
         }
         // 转发有效数据到中介者

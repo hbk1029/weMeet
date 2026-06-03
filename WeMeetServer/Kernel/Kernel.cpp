@@ -8,6 +8,7 @@
 #include<arpa/inet.h>
 #include"../Mediator/TCPServerMediator.h"
 #include "bcrypt/BCrypt.hpp"
+using namespace std;
 
 Kernel* Kernel::m_pKernel = nullptr;
 
@@ -215,7 +216,7 @@ void Kernel::dealLoginRq(char* data, int len, int sockfd) {
             bool needKickOld = false;
             int oldSockfd = -1;
             {
-                std::lock_guard<std::mutex> lock(m_mutex);
+                lock_guard<mutex> lock(m_mutex);
                 if (m_mapIdToSockfd.count(userId) > 0) {
                     oldSockfd = m_mapIdToSockfd[userId];
                     if (oldSockfd != sockfd) {
@@ -454,7 +455,7 @@ void Kernel::broadcastFriendStatus(int userId, int status) {
     _STRU_FRIEND_STATUS_NOTIFY notify;
     notify.userId = userId;
     notify.status = status;
-    std::lock_guard<std::mutex> lock(m_mutex);
+    lock_guard<mutex> lock(m_mutex);
     while (!lstStr.empty()) {
         int friendId = stoi(lstStr.front());
         lstStr.pop_front();
@@ -589,9 +590,9 @@ int Kernel::generateMeetingCode() {
 
 // 广播给会议全体在线成员
 void Kernel::broadcastToMeeting(int meetingCode, char* data, int len, int excludeSockfd) {
-    std::set<int> targetFds;
+    set<int> targetFds;
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         if (m_mapMeetingMembers.count(meetingCode) == 0) return;
         for (int userId : m_mapMeetingMembers[meetingCode]) {
             if (m_mapIdToSockfd.count(userId) > 0) {
@@ -636,9 +637,9 @@ void Kernel::dealMeetingCreateRq(char* data, int len, int sockfd) {
 
     // 将创建者加入内存，并给自己发成员信息
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         auto& v = m_mapMeetingMembers[meetingCode];
-        if (std::find(v.begin(), v.end(), rq->userId) == v.end())
+        if (find(v.begin(), v.end(), rq->userId) == v.end())
             v.push_back(rq->userId);
     }
     _STRU_MEETING_MEMBER_INFO memberInfo;
@@ -769,9 +770,9 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
     }
 
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         auto& v = m_mapMeetingMembers[rq->meetingId];
-        if (std::find(v.begin(), v.end(), rq->userId) == v.end())
+        if (find(v.begin(), v.end(), rq->userId) == v.end())
             v.push_back(rq->userId);
     }
     if (!isRejoin) {
@@ -836,10 +837,10 @@ void Kernel::dealMeetingExitRq(char* data, int len, int sockfd) {
             rq->meetingId, rq->userId);
     m_sql.UpdateMysql(sql);
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         if (m_mapMeetingMembers.count(rq->meetingId) > 0) {
             auto& vec = m_mapMeetingMembers[rq->meetingId];
-            vec.erase(std::remove(vec.begin(), vec.end(), rq->userId), vec.end());
+            vec.erase(remove(vec.begin(), vec.end(), rq->userId), vec.end());
         }
         // 清理禁言状态
         if (m_mapMutedUsers.count(rq->meetingId) > 0) {
@@ -901,7 +902,7 @@ void Kernel::dealMeetingEndRq(char* data, int len, int sockfd) {
 
     // 清理该会议的禁言状态
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         m_mapMutedUsers.erase(rq->meetingId);
         m_mapMemberUdp.erase(rq->meetingId);
     }
@@ -939,7 +940,7 @@ void Kernel::dealMeetingChatRq(char* data, int len, int sockfd) {
 
     // 禁言检查：被禁言者不能发聊天消息
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         if (m_mapMutedUsers.count(rq->meetingId) > 0) {
             auto& mutedSet = m_mapMutedUsers[rq->meetingId];
             if (mutedSet.count(rq->userId) > 0) {
@@ -968,7 +969,7 @@ void Kernel::dealMeetingAudioRq(char* data, int len, int sockfd) {
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     // 禁言检查：被禁言者的音频包丢弃不转发
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         if (m_mapMutedUsers.count(rq->meetingId) > 0) {
             auto& mutedSet = m_mapMutedUsers[rq->meetingId];
             if (mutedSet.count(rq->userId) > 0) {
@@ -988,9 +989,9 @@ void Kernel::dealMeetingVideoRq(char* data, int len, int sockfd) {
 void Kernel::handleDisconnect(int sockfd) {
     // 先在锁内找到 userId、收集受影响的会议并清理内存数据
     int userId = -1;
-    std::vector<int> affectedMeetings;
+    vector<int> affectedMeetings;
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         for (auto& pair : m_mapIdToSockfd) {
             if (pair.second == sockfd) {
                 userId = pair.first;
@@ -1004,8 +1005,8 @@ void Kernel::handleDisconnect(int sockfd) {
         for (auto& meetingPair : m_mapMeetingMembers) {
             int meetingId = meetingPair.first;
             auto& members = meetingPair.second;
-            if (std::find(members.begin(), members.end(), userId) != members.end()) {
-                members.erase(std::remove(members.begin(), members.end(), userId), members.end());
+            if (find(members.begin(), members.end(), userId) != members.end()) {
+                members.erase(remove(members.begin(), members.end(), userId), members.end());
                 affectedMeetings.push_back(meetingId);
             }
         }
@@ -1072,10 +1073,10 @@ void Kernel::dealMeetingKickRq(char* data, int len, int sockfd) {
 
     // 从内存移除 + 清理禁言状态
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         if (m_mapMeetingMembers.count(rq->meetingId) > 0) {
             auto& vec = m_mapMeetingMembers[rq->meetingId];
-            vec.erase(std::remove(vec.begin(), vec.end(), rq->targetUserId), vec.end());
+            vec.erase(remove(vec.begin(), vec.end(), rq->targetUserId), vec.end());
         }
         if (m_mapMutedUsers.count(rq->meetingId) > 0) {
             m_mapMutedUsers[rq->meetingId].erase(rq->targetUserId);
@@ -1131,7 +1132,7 @@ void Kernel::dealMeetingMuteRq(char* data, int len, int sockfd) {
 
     // 更新内存中的禁言状态
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        lock_guard<mutex> lock(m_mutex);
         if (rq->isMuted) {
             m_mapMutedUsers[rq->meetingId].insert(rq->targetUserId);
         } else {

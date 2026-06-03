@@ -10,12 +10,9 @@
 #include<QSettings>
 #include<QTimer>
 #include<QApplication>
-#include<QFileInfo>
 #include<QInputDialog>
-#include<QFile>
-#include<QTextStream>
-#include<QDateTime>
 #include<QTime>
+using namespace std;
 
 Kernel::Kernel(QObject *parent) :
     QObject(parent), m_pMediator(nullptr), m_pLoginDlg(nullptr),
@@ -199,9 +196,6 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_FRIEND_INFO - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendInfo;
     m_protocol[_DEF_ADD_FRIEND_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealAddFriendRs;
     m_protocol[_DEF_FRIEND_REQUEST_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestNotify;
-    m_protocol[_DEF_CHAT_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealChatRq;
-    m_protocol[_DEF_CHAT_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealChatRs;
-    m_protocol[_DEF_OFFLINE_RQ - _DEF_PROTOCOL_BASE - 1] = & Kernel::dealOfflineRq;
     //会议相关协议
     m_protocol[_DEF_MEETING_CREATE_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingCreateRs;
     m_protocol[_DEF_MEETING_JOIN_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingJoinRs;
@@ -317,7 +311,7 @@ void Kernel::dealFriendInfo(char* data, int len, long from) {
     qDebug()<<__func__;
     //拆包
     _STRU_FRIEND_INFO* info = (_STRU_FRIEND_INFO*)data;
-    qDebug() << "info->id:" << info->id << " m_myId:" << m_myId;  // 【添加调试
+
     //判断是自己的id还是朋友的id
     if(info->id == m_myId) {
         //设置自己信息
@@ -338,7 +332,7 @@ void Kernel::dealFriendInfo(char* data, int len, long from) {
             m_mapIdToFriendItem[info->id] = item;
             //添加到好友列表
             m_pFriendList->addFriendItem(item);
-            //TODO:创建一个好友, 就要创建聊天窗口
+
 
         }
     }
@@ -391,19 +385,6 @@ void Kernel::dealFriendRequestNotify(char *data, int len, long from) {
     // 通知UI更新角标
     Q_EMIT sig_friendRequestCountChanged(m_pendingRequests.size());
 }
-//处理聊天请求
-void Kernel::dealChatRq(char* data, int len, long from) {
-
-}
-//处理聊天回复
-void Kernel::dealChatRs(char* data, int len, long from) {
-
-}
-//处理下线请求
-void Kernel::dealOfflineRq(char* data, int len, long from) {
-
-}
-
 void Kernel::slot_closeProcess() {
     qDebug()<<__func__;
     //回收资源
@@ -711,14 +692,6 @@ void Kernel::dealMeetingChatNotify(char* data, int len, long from) {
     Q_UNUSED(len); Q_UNUSED(from);
     _STRU_MEETING_CHAT_NOTIFY* notify = (_STRU_MEETING_CHAT_NOTIFY*)data;
     TRACE("CHAT_NOTIFY userId=%d userName=%s content=%s dlg=%d", notify->userId, notify->userName, notify->content, (m_pMeetingDlg!=nullptr));
-    QFile f(QString("C:\\temp\\chat_debug_%1.log").arg(QCoreApplication::applicationPid()));
-    if (f.open(QIODevice::Append | QIODevice::Text)) {
-        QTextStream s(&f);
-        s << QDateTime::currentDateTime().toString("hh:mm:ss.zzz")
-          << " RECV_NOTIFY user=" << notify->userId
-          << " content=" << notify->content << "\n";
-        f.close();
-    }
     if (m_pMeetingDlg) {
         m_pMeetingDlg->appendChatMsg(notify->userId, notify->userName, notify->content);
     }
@@ -921,13 +894,6 @@ void Kernel::slot_meetingEnd() {
 //发送会议聊天
 void Kernel::slot_meetingChat(QString content) {
     qDebug()<<__func__;
-    QFile f(QString("C:\\temp\\chat_debug_%1.log").arg(QCoreApplication::applicationPid()));
-    if (f.open(QIODevice::Append | QIODevice::Text)) {
-        QTextStream s(&f);
-        s << QDateTime::currentDateTime().toString("hh:mm:ss.zzz")
-          << " SEND_CHAT content=" << content << "\n";
-        f.close();
-    }
     if (m_currentMeetingId == 0) return;
     _STRU_MEETING_CHAT_RQ rq;
     rq.userId = m_myId;
@@ -1030,7 +996,7 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
     int len = data.size();
     int headerSize = sizeof(_STRU_MEETING_VIDEO_RQ) - sizeof(_STRU_MEETING_VIDEO_RQ().data);
     int sendLen = headerSize + len;
-    std::vector<char> buf(sendLen);
+    vector<char> buf(sendLen);
     _STRU_MEETING_VIDEO_RQ* rq = reinterpret_cast<_STRU_MEETING_VIDEO_RQ*>(buf.data());
     rq->type = _DEF_MEETING_VIDEO_RQ;
     rq->userId = m_myId;

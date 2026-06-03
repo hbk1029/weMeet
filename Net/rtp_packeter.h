@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QList>
 #include <map>
+using namespace std;
 
 // Payload Type 定义
 enum RtpPT : unsigned char {
@@ -44,7 +45,7 @@ private:
         QList<QByteArray> fragments;
         unsigned short startSeq = 0;
     };
-    std::map<unsigned int, FuABuffer> m_fuABuffers;
+    map<unsigned int, FuABuffer> m_fuABuffers;
 
     static void writeRtpHeader(unsigned char* buf, unsigned char pt, bool marker,
                                unsigned short seq, unsigned int timestamp, unsigned int ssrc);

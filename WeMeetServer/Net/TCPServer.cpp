@@ -3,6 +3,7 @@
 #include"def.h"
 #include"../ThreadPool/ThreadPool.h"
 #include"../Kernel/Kernel.h"
+using namespace std;
 
 pthread_mutex_t TCPServer::m_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -10,7 +11,7 @@ INetMediator* TCPServer::m_pMediator = nullptr;
 unordered_map<int, vector<char>> TCPServer::m_sendBuf;
 unordered_map<int, vector<char>> TCPServer::m_recvBuf;
 unordered_map<int, int> TCPServer::m_recvLen;
-std::set<int> TCPServer::m_sendingFds;
+set<int> TCPServer::m_sendingFds;
 
 TCPServer::TCPServer(INetMediator* pThis) : m_listenfd(-1), m_epfd(-1), m_pThreadPool(nullptr)
 {

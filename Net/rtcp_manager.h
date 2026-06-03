@@ -4,6 +4,7 @@
 #include <map>
 #include <functional>
 #include <QByteArray>
+using namespace std;
 
 // RTCP Payload Type（与 RTP PT 96-98 区分，200-204 为 RTCP 固定范围）
 #define PT_RTCP_SR      (200)
@@ -64,7 +65,7 @@ struct RtcpRecvStats {
 };
 
 // RTCP 发送回调：传 raw 字节由 Kernel 通过 UdpClientMediator 发出
-typedef std::function<void(const unsigned char* data, int len)> RtcpSendFunc;
+typedef function<void(const unsigned char* data, int len)> RtcpSendFunc;
 
 class RtcpManager
 {
@@ -111,10 +112,10 @@ public:
 
 private:
     // 发送统计：本地 SSRC → stats
-    std::map<unsigned int, RtcpSendStats> m_sendStats;
+    map<unsigned int, RtcpSendStats> m_sendStats;
 
     // 接收统计：远端 SSRC → stats
-    std::map<unsigned int, RtcpRecvStats> m_recvStats;
+    map<unsigned int, RtcpRecvStats> m_recvStats;
 
     // NTP 时间戳（RTCP 协议用 64-bit NTP 格式）
     void getNtpTimestamp(unsigned int& msw, unsigned int& lsw);

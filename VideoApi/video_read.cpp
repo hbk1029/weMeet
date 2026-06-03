@@ -6,6 +6,8 @@
 #include <QBuffer>
 #include <QPainter>
 
+using namespace std;
+
 Video_Read::Video_Read(QObject *parent) : QObject(parent),
     m_isFaceDetect(false), m_funnyPic(fp_none), m_frameSkip(0),
     m_frameCount(0), m_pWorkerThread(nullptr)
@@ -68,7 +70,7 @@ void Video_Read::slot_getVideoFrame()
     }
 
     //人脸检测每5帧运行一次，减少 CPU 占用
-    std::vector<cv::Rect> faces;
+    vector<cv::Rect> faces;
     if (m_isFaceDetect && m_funnyPic != fp_none) {
         m_frameSkip++;
         if (m_frameSkip >= 5) {
@@ -80,7 +82,6 @@ void Video_Read::slot_getVideoFrame()
         }
     }
 
-#ifdef USE_H264
     // H.264 编码：缩放 BGR 帧 → 萌拍 → 编码器 → 发射
     cv::Mat frameScaled;
     cv::resize(frame, frameScaled, cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
@@ -115,7 +116,7 @@ void Video_Read::slot_getVideoFrame()
         TRACE("VIDEO_CAP frame=%d thread=%lu", m_frameCount, GetCurrentThreadId());
     // 音视频同步：记录摄像头采集时间戳
     if (m_pCaptureMs && m_pClock) {
-        m_pCaptureMs->store(m_pClock->elapsed(), std::memory_order_release);
+        m_pCaptureMs->store(m_pClock->elapsed(), memory_order_release);
     }
     Q_EMIT sig_localPreviewFrame(localImg);
 
@@ -131,43 +132,6 @@ void Video_Read::slot_getVideoFrame()
                           static_cast<int>(frameBGR.total() * frameBGR.elemSize()));
     m_pFrameBuffer->push(frameData, m_frameCount);
     m_frameCount++;
-
-#else
-    // BGR → RGB
-    cv::Mat frameRGB;
-    cv::cvtColor(frame, frameRGB, cv::COLOR_BGR2RGB);
-    QImage image(frameRGB.data, frameRGB.cols, frameRGB.rows,
-                 frameRGB.step, QImage::Format_RGB888);
-
-    //萌拍：在人脸位置画道具
-    if (m_isFaceDetect && m_funnyPic != fp_none && !m_vecLastFace.empty()) {
-        QImage* tmpImg = nullptr;
-        switch (m_funnyPic) {
-        case fp_tuer: tmpImg = &m_tuer; break;
-        case fp_hat:  tmpImg = &m_hat;  break;
-        }
-        if (tmpImg && !tmpImg->isNull()) {
-            QPainter paint(&image);
-            for (size_t i = 0; i < m_vecLastFace.size(); ++i) {
-                cv::Rect rct = m_vecLastFace[i];
-                int x = rct.x + rct.width * 0.5 - tmpImg->width() * 0.5 + 20;
-                int y = rct.y - tmpImg->height();
-                QPoint p(x, y);
-                paint.drawImage(p, *tmpImg);
-            }
-        }
-    }
-
-    // 缩放到 320×240
-    image = image.scaled(IMAGE_WIDTH, IMAGE_HEIGHT, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    // JPEG 编码
-    QByteArray ba;
-    QBuffer buf(&ba);
-    buf.open(QIODevice::WriteOnly);
-    image.save(&buf, "JPG", 40);
-    // 发射 JPEG 数据
-    Q_EMIT sig_videoFrame(ba);
-#endif
 }
 
 void Video_Read::slot_openVideo()
@@ -181,9 +145,7 @@ void Video_Read::slot_openVideo()
     //初始化人脸检测（加载级联文件）
     MyFaceDetect::FaceDetectInit();
     // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
-#ifdef USE_H264
     if (m_pH264Encoder) m_pH264Encoder->slot_requestKeyFrame();
-#endif
     if (m_pTimer) m_pTimer->start(1000 / FRAME_RATE);
     if (m_pConsumeTimer) m_pConsumeTimer->start(1000 / FRAME_RATE);
 }
@@ -201,20 +163,16 @@ void Video_Read::slot_closeVideo()
 
 void Video_Read::slot_requestCameraKeyFrame()
 {
-#ifdef USE_H264
     if (m_pH264Encoder) {
         m_pH264Encoder->slot_requestKeyFrame();
     }
-#endif
 }
 
 void Video_Read::setBitrate(int bitrate)
 {
-#ifdef USE_H264
     if (m_pH264Encoder) {
         m_pH264Encoder->setBitrate(bitrate);
     }
-#endif
 }
 
 void Video_Read::slot_setFaceDetect(bool on)

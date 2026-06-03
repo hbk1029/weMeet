@@ -85,7 +85,7 @@ void* UdpRelay::relayThread(void* arg)
         if (++relayPktCount <= 5 || relayPktCount % 200 == 0)
             printf("[UdpRelay] pkt#%d len=%d ssrc=%u\n", relayPktCount, len, ssrc);
 
-        std::lock_guard<std::mutex> lock(self->m_mutex);
+        lock_guard<mutex> lock(self->m_mutex);
 
         auto it = self->m_ssrcTable.find(ssrc);
         if (it == self->m_ssrcTable.end()) {
@@ -129,17 +129,17 @@ void* UdpRelay::relayThread(void* arg)
 }
 
 void UdpRelay::addSsrc(const SsrcEntry& entry) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    lock_guard<mutex> lock(m_mutex);
     m_ssrcTable[entry.ssrc] = entry;
 }
 
 void UdpRelay::removeSsrc(unsigned int ssrc) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    lock_guard<mutex> lock(m_mutex);
     m_ssrcTable.erase(ssrc);
 }
 
 void UdpRelay::removeUserFromMeeting(int userId, int meetingId) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    lock_guard<mutex> lock(m_mutex);
     // 移除该用户在该会议中的所有 SSRC 路由
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
         if (it->second.userId == userId && it->second.meetingId == meetingId)
@@ -151,13 +151,13 @@ void UdpRelay::removeUserFromMeeting(int userId, int meetingId) {
     auto addrIt = m_meetingAddrs.find(meetingId);
     if (addrIt != m_meetingAddrs.end()) {
         auto& v = addrIt->second;
-        v.erase(std::remove_if(v.begin(), v.end(),
-            [userId](const std::pair<int, sockaddr_in>& p) { return p.first == userId; }), v.end());
+        v.erase(remove_if(v.begin(), v.end(),
+            [userId](const pair<int, sockaddr_in>& p) { return p.first == userId; }), v.end());
     }
 }
 
 void UdpRelay::clearMeeting(int meetingId) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    lock_guard<mutex> lock(m_mutex);
     // 移除该会议的所有 SSRC 路由
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
         if (it->second.meetingId == meetingId)
@@ -169,7 +169,7 @@ void UdpRelay::clearMeeting(int meetingId) {
 }
 
 void UdpRelay::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    lock_guard<mutex> lock(m_mutex);
     auto& v = m_meetingAddrs[meetingId];
     // 如果用户已存在，更新地址；否则新增
     for (auto& m : v) {

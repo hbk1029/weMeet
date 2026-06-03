@@ -8,6 +8,7 @@
 #include<algorithm>
 #include <cstdlib>
 #include <mutex>
+using namespace std;
 
 // 成员 UDP/SSRC 信息（用于通知新加入者）
 struct MemberUdpInfo {
@@ -27,7 +28,7 @@ public:
     MySQL m_sql;
     PFUN m_protocol[_DEF_PROTOCOL_COUNT];
     map<int, int> m_mapIdToSockfd;
-    std::mutex m_mutex;
+    mutex m_mutex;
     map<int, vector<int>> m_mapMeetingMembers;
     map<int, set<int>> m_mapMutedUsers;  // meetingId → 被禁言 userId 集合
     // meetingId → (userId → UDP/SSRC 信息)

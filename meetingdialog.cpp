@@ -7,8 +7,6 @@
 #include <QApplication>
 #include <QScrollBar>
 #include <QHBoxLayout>
-#include <QFile>
-#include <QTextStream>
 #include <QDateTime>
 #include <QTextCursor>
 #include <QTextBlockFormat>
@@ -23,14 +21,12 @@
 #include "VideoApi/media_recorder.h"
 #include <QMouseEvent>
 
+using namespace std;
+
 MeetingDialog::MeetingDialog(QWidget *parent)
     : QWidget(parent), ui(new Ui::MeetingDialog),
       m_pTimer(nullptr), m_elapsedSec(0), m_meetingId(0), m_isCreator(false),
-#ifdef USE_SDL2
       m_pSDLAudioRead(nullptr), m_pSDLAudioWrite(nullptr), m_pOpusEncoder(nullptr),
-#else
-      m_pAudioRead(nullptr), m_pAudioWrite(nullptr),
-#endif
       m_pVideoRead(nullptr), m_pVideoWrite(nullptr), m_pVideoWriteLocal(nullptr),
       m_pVideoDecoder(nullptr), m_pVideoDecoderScreen(nullptr), m_pScreenShare(nullptr),
       m_isVideoOn(false), m_isScreenSharing(false), m_hasRemoteScreen(false),
@@ -144,7 +140,7 @@ void MeetingDialog::setScreenBitrate(int bitrate)
     }
 }
 
-void MeetingDialog::bindNetBackpressure(std::atomic<int>* pDepth)
+void MeetingDialog::bindNetBackpressure(atomic<int>* pDepth)
 {
     if (m_pScreenShare && pDepth) {
         m_pScreenShare->setNetBackpressure(pDepth);
@@ -201,7 +197,6 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_localAudioBuf.clear();
     m_remoteAudioBuf.clear();
     //音频采集播放初始化
-#ifdef USE_SDL2
     if (m_pSDLAudioRead) {
         m_pSDLAudioRead->slot_closeAudio();
         delete m_pSDLAudioRead;
@@ -261,23 +256,6 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
             // 不调 mixAudioFrames()——由本地音频 Path 统一触 发
         });
     }
-#else
-    if (m_pAudioRead) {
-        m_pAudioRead->slot_pauseRecord();
-        delete m_pAudioRead;
-        m_pAudioRead = nullptr;
-    }
-    if (m_pAudioWrite) {
-        delete m_pAudioWrite;
-        m_pAudioWrite = nullptr;
-    }
-    m_pAudioRead = new Audio_Read(this);
-    m_pAudioWrite = new Audio_Write(this);
-    connect(m_pAudioRead, &Audio_Read::sig_audioFrame, this,
-            [this](const char* data, int len) {
-        Q_EMIT sig_meetingAudio(data, len);
-    });
-#endif
 
     //视频采集播放初始化
     if (m_pVideoRead) {
@@ -318,13 +296,8 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_pVideoDecoder = new VideoDecoder(nullptr);  // 不传 parent，自有 Worker 线程
     m_pVideoDecoderScreen = new VideoDecoder(nullptr);  // 第二路解码器：远端屏幕共享
     m_hasRemoteScreen = false;
-#ifdef USE_OPENGL
     m_pVideoWrite = new OpenGLRender(ui->wdg_videoArea);
     m_pVideoWriteLocal = new OpenGLRender(ui->wdg_videoArea);
-#else
-    m_pVideoWrite = new Video_Write(ui->wdg_videoArea);
-    m_pVideoWriteLocal = new Video_Write(ui->wdg_videoArea);
-#endif
     // 远端摄像头解码 → 无屏幕时占主区域，有屏幕时缩为画中画
     // 音视频同步：根据 captureMs 与音频播放位置决定渲染/暂存/丢弃
     connect(m_pVideoDecoder, &VideoDecoder::sig_decodedImage, this,
@@ -418,21 +391,8 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     });
 
     // 本地预览: QImage 直通, 绕过 H.264 色度丢失
-#ifdef USE_OPENGL
     connect(m_pVideoRead, &Video_Read::sig_localPreviewFrame,
             m_pVideoWriteLocal, &OpenGLRender::slot_updateImage);
-#else
-    connect(m_pVideoRead, &Video_Read::sig_localPreviewFrame,
-            m_pVideoWriteLocal, [this](QImage img) {
-        m_pVideoWriteLocal->slot_recvVideoFrame(nullptr, 0, 0);  // 先触发 JPEG 路径
-        // Video_Write 无直接 setImage, 用 QImage 编码 JPEG 再走 JPEG 路径
-        QByteArray ba;
-        QBuffer buf(&ba);
-        buf.open(QIODevice::WriteOnly);
-        img.save(&buf, "JPG", 90);
-        m_pVideoWriteLocal->slot_recvVideoFrame(ba.data(), ba.size(), 0);
-    });
-#endif
 
     // 本地摄像头预览 → 录制（无屏幕共享时作为主画面）
     connect(m_pVideoRead, &Video_Read::sig_localPreviewFrame, this,
@@ -611,14 +571,6 @@ void MeetingDialog::appendSystemMsg(QString msg)
 void MeetingDialog::appendChatMsg(int userId, QString userName, QString content)
 {
     TRACE("MEETING_UI appendChatMsg userId=%d name=%s content=%s", userId, userName.toStdString().c_str(), content.toStdString().c_str());
-    QFile f(QString("C:\\temp\\chat_debug_%1.log").arg(QCoreApplication::applicationPid()));
-    if (f.open(QIODevice::Append | QIODevice::Text)) {
-        QTextStream s(&f);
-        s << QDateTime::currentDateTime().toString("hh:mm:ss.zzz")
-          << " APPEND_MSG user=" << userId << " content=" << content << "\n";
-        f.close();
-    }
-
     QTextCursor cursor = ui->tb_messages->textCursor();
     cursor.movePosition(QTextCursor::End);
 
@@ -695,7 +647,6 @@ void MeetingDialog::on_pb_microphone_clicked()
     if (m_isMutedByHost && m_isMicMuted) {
         return;
     }
-#ifdef USE_SDL2
     if (m_isMicMuted) {
         m_pSDLAudioRead->slot_openAudio();
         ui->pb_microphone->setText(QString::fromUtf8("关闭麦克风"));
@@ -705,17 +656,6 @@ void MeetingDialog::on_pb_microphone_clicked()
         ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
         m_isMicMuted = true;
     }
-#else
-    if (m_isMicMuted) {
-        m_pAudioRead->slot_startRecord();
-        ui->pb_microphone->setText(QString::fromUtf8("关闭麦克风"));
-        m_isMicMuted = false;
-    } else {
-        m_pAudioRead->slot_pauseRecord();
-        ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
-        m_isMicMuted = true;
-    }
-#endif
 }
 
 //摄像头
@@ -1029,17 +969,10 @@ void MeetingDialog::setMutedByHost(bool muted)
     m_isMutedByHost = muted;
     if (muted) {
         // 强制关闭麦克风
-#ifdef USE_SDL2
         if (m_pSDLAudioRead && !m_isMicMuted) {
             m_pSDLAudioRead->slot_closeAudio();
             m_isMicMuted = true;
         }
-#else
-        if (m_pAudioRead && !m_isMicMuted) {
-            m_pAudioRead->slot_pauseRecord();
-            m_isMicMuted = true;
-        }
-#endif
         ui->pb_microphone->setText(QString::fromUtf8("麦克风(已被禁言)"));
         ui->pb_microphone->setEnabled(false);
         // 禁用聊天输入

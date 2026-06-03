@@ -8,9 +8,11 @@
 #include <QElapsedTimer>
 #include <atomic>
 #include <vector>
-#include "common.h"
+#include <opencv2/highgui.hpp>
 #include "h264_encoder.h"
 #include "frame_buffer.h"
+
+using namespace std;
 
 //图片的宽高（提升到 640×480，改善远端画质）
 #define IMAGE_WIDTH (640)
@@ -39,7 +41,7 @@ public slots:
     // 动态调整码率（RTCP 自适应）
     void setBitrate(int bitrate);
     // 音视频同步：设置采集时间戳写入位置
-    void setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
+    void setCaptureClock(atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
         m_pCaptureMs = pCaptureMs; m_pClock = pClock;
     }
 
@@ -65,14 +67,14 @@ private:
     int m_frameCount;      // 已编码帧数
     QImage m_tuer;
     QImage m_hat;
-    std::vector<cv::Rect> m_vecLastFace;
+    vector<cv::Rect> m_vecLastFace;
 #ifdef USE_H264
     H264Encoder* m_pH264Encoder;
 #endif
     FrameBuffer* m_pFrameBuffer;   // 采集→编码之间的帧缓冲队列
     QTimer* m_pConsumeTimer;       // 消费定时器，定时从队列取帧编码
     // 音视频同步：采集时间戳
-    std::atomic<qint64>* m_pCaptureMs = nullptr;
+    atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;
 };
 

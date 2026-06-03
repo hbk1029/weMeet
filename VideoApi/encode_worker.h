@@ -5,9 +5,10 @@
 #include <QTimer>
 #include <QImage>
 #include <atomic>
-#include "common.h"
 #include "h264_encoder.h"
 #include "frame_buffer.h"
+
+using namespace std;
 
 // 编码 Worker：运行在独立 QThread，不依赖任何 GUI API
 // 主线程通过 Qt::QueuedConnection 投递 QImage，Worker 负责 BGR 转换 + H.264 编码
@@ -23,7 +24,7 @@ public:
     explicit EncodeWorker(int width, int height, int bitrate,
                           const char* profile, int fps,
                           const char* tune, const char* preset,
-                          std::atomic<int>* pendingFrames,
+                          atomic<int>* pendingFrames,
                           QObject *parent = nullptr);
     ~EncodeWorker();
 
@@ -45,8 +46,8 @@ private:
     H264Encoder* m_pEncoder;
     FrameBuffer* m_pFrameBuffer;
     QTimer* m_pConsumeTimer;
-    std::atomic<bool> m_isRunning{false};
-    std::atomic<int>* m_pPendingFrames;  // 指向 ScreenShare 的背压计数器（非所有者）
+    atomic<bool> m_isRunning{false};
+    atomic<int>* m_pPendingFrames;  // 指向 ScreenShare 的背压计数器（非所有者）
     int m_width;
     int m_height;
     int m_frameCount = 0;  // 接收帧计数器（可重置，避免 static 残留）

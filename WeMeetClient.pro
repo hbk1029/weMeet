@@ -45,16 +45,12 @@ LIBS += $$PWD/SDL2-2.0.10/lib/x86/SDL2.lib \
 
 SOURCES += \
     tracelog.cpp \
-    AudioApi/audio_read.cpp \
-    AudioApi/audio_write.cpp \
     AudioApi/sdl_audio_read.cpp \
     AudioApi/sdl_audio_write.cpp \
     AudioApi/opus_encoder.cpp \
     AudioApi/opus_decoder.cpp \
-    AudioApi/vad_wrapper.cpp \
     AudioApi/audio_dsp.cpp \
     VideoApi/video_read.cpp \
-    VideoApi/video_write.cpp \
     VideoApi/video_decoder.cpp \
     VideoApi/opengl_render.cpp \
     VideoApi/h264_encoder.cpp \
@@ -106,16 +102,12 @@ HEADERS += \
     kernel.h \
     logindialog.h \
     meetingdialog.h \
-    AudioApi/audio_read.h \
-    AudioApi/audio_write.h \
     AudioApi/sdl_audio_read.h \
     AudioApi/sdl_audio_write.h \
     AudioApi/opus_encoder.h \
     AudioApi/opus_decoder.h \
-    AudioApi/vad_wrapper.h \
     AudioApi/audio_dsp.h \
     VideoApi/video_read.h \
-    VideoApi/video_write.h \
     VideoApi/video_decoder.h \
     VideoApi/opengl_render.h \
     VideoApi/h264_encoder.h \

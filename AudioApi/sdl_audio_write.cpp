@@ -1,6 +1,7 @@
 #include "sdl_audio_write.h"
 #include "audio_dsp.h"
 #include "tracelog.h"
+using namespace std;
 
 #ifdef USE_SDL2
 
@@ -66,7 +67,7 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
     static int playCbCount = 0; playCbCount++;
     int qsz = 0;
     {
-        std::lock_guard<std::mutex> lck(audio->m_mutex);
+        lock_guard<mutex> lck(audio->m_mutex);
         qsz = (int)audio->m_audioQueue.size();
 
         // 预缓冲阶段：缓冲不足时不播放，用静音填充避免爆破音
@@ -89,7 +90,7 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
             audio->m_audioQueue.pop_front();
             // 音视频同步：更新当前播放帧的采集时间戳
             if (frame.captureMs > 0)
-                audio->m_currentPlaybackMs.store(frame.captureMs, std::memory_order_release);
+                audio->m_currentPlaybackMs.store(frame.captureMs, memory_order_release);
             int mixLen = frame.pcm.size();
             if (mixLen > len) mixLen = len;
             SDL_MixAudioFormat(stream, (Uint8*)frame.pcm.data(), AUDIO_S16LSB,
@@ -124,7 +125,7 @@ void SDLAudioWrite::slot_closeAudio()
     // 重置预缓冲状态，下次打开时重新缓冲
     m_isBuffered = false;
     m_preBufCount = 0;
-    { std::lock_guard<std::mutex> lck(m_mutex); m_audioQueue.clear(); }
+    { lock_guard<mutex> lck(m_mutex); m_audioQueue.clear(); }
 }
 
 void SDLAudioWrite::slot_net_rx(const char* data, int len)
@@ -139,7 +140,7 @@ void SDLAudioWrite::slot_net_rx_ts(const char* data, int len, qint64 captureMs)
     static int rxCount = 0; rxCount++;
     if (rxCount <= 3 || rxCount % 100 == 0) {
         int qsz;
-        { std::lock_guard<std::mutex> lck(m_mutex); qsz = (int)m_audioQueue.size(); }
+        { lock_guard<mutex> lck(m_mutex); qsz = (int)m_audioQueue.size(); }
         TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld thread=%lu", rxCount, len, qsz, captureMs, GetCurrentThreadId());
     }
     // 音视频同步：暂存采集时间戳，slot_playAudioFrame 入队时消费
@@ -156,7 +157,7 @@ void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer)
         TRACE("AUDIO_ENQ_ENTER #%d isOpen=%d size=%d capMs=%lld",
               dbgCount, (int)m_isOpen, recvBuffer.size(), m_pendingCaptureMs);
     if (!m_isOpen) return;
-    std::lock_guard<std::mutex> lck(m_mutex);
+    lock_guard<mutex> lck(m_mutex);
     // 队列无上限会导致延迟持续累积，超过阈值丢弃最旧帧
     while ((int)m_audioQueue.size() >= kMaxQueueSize) {
         m_audioQueue.pop_front();
