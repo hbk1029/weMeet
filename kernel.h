@@ -7,6 +7,7 @@
 #include"./Mediator/INetMediator.h"
 #include"./Mediator/UDPClientMediator.h"
 #include"./Net/rtcp_manager.h"
+#include<memory>
 #include<QObject>
 #include<QTimer>
 #include"common.h"
@@ -75,7 +76,7 @@ private:
     INetMediator* m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
 
     // RTCP 自适应码率
-    RtcpManager* m_pRtcpManager;
+    unique_ptr<RtcpManager> m_pRtcpManager;
     QTimer* m_pRtcpTimer;
 
     // 本地 SSRC（加入会议时随机生成）

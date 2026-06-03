@@ -19,7 +19,6 @@ Kernel::Kernel(QObject *parent) :
     m_pFriendList(nullptr), m_pMeetingDlg(nullptr), m_currentMeetingId(0),
     m_myId(0), m_name()
     , m_pUdpMediator(nullptr)
-    , m_pRtcpManager(nullptr)
     , m_pRtcpTimer(nullptr)
     , m_ssrcAudio(0), m_ssrcCamera(0), m_ssrcScreen(0)
     , m_udpLocalPort(0)
@@ -100,7 +99,7 @@ void Kernel::initRtcpManager()
     // 清理旧实例
     cleanupRtcp();
 
-    m_pRtcpManager = new RtcpManager();
+    m_pRtcpManager.reset(new RtcpManager());
 
     // 注册本地 SSRC（发送端统计 + 自适应参数）
     if (m_ssrcCamera > 0)
@@ -111,8 +110,8 @@ void Kernel::initRtcpManager()
         m_pRtcpManager->registerLocalStream(m_ssrcAudio, RTCP_STREAM_CAMERA, 0);  // 音频不调码率
 
     // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
-    auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
-    udp->setRtcpManager(m_pRtcpManager);
+    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
+    udp->setRtcpManager(m_pRtcpManager.get());
 
     // 启动 RTCP 定时器（3 秒间隔）
     m_pRtcpTimer = new QTimer(this);
@@ -132,12 +131,11 @@ void Kernel::cleanupRtcp()
     }
     // 从 UDPClientMediator 移除 RTCP 管理器
     if (m_pUdpMediator) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         udp->setRtcpManager(nullptr);
     }
     if (m_pRtcpManager) {
-        delete m_pRtcpManager;
-        m_pRtcpManager = nullptr;
+        m_pRtcpManager.reset();
     }
 }
 
@@ -148,11 +146,11 @@ void Kernel::slot_rtcpTick()
 
     if (!m_pRtcpManager || !m_pUdpMediator || m_udpLocalPort == 0) {
         TRACE("RTCP_TICK #%d skipped: mgr=%p udp=%p port=%d",
-              tickCount, m_pRtcpManager, m_pUdpMediator, m_udpLocalPort);
+              tickCount, m_pRtcpManager.get(), m_pUdpMediator, m_udpLocalPort);
         return;
     }
 
-    auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
 
     // RTCP 发送回调：直接通过 UDP 发出
     RtcpSendFunc sendFunc = [udp](const unsigned char* data, int len) {
@@ -605,7 +603,7 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
 
     // 注册远端 RTP 流回调
     if (m_pUdpMediator && m_pMeetingDlg && notify->ssrcAudio) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
 
         // 映射 SSRC → userId
         m_ssrcToUserId[notify->ssrcAudio]  = notify->userId;
@@ -672,7 +670,7 @@ void Kernel::dealMeetingExitNotify(char* data, int len, long from) {
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
         // 清理远端 RTP 流
         if (m_pUdpMediator && notify->userId > 0) {
-            auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+            auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
             for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
                 if (it->second == notify->userId) {
                     // 同时清理 RTCP 远端统计
@@ -708,7 +706,7 @@ void Kernel::dealMeetingMemberInfo(char* data, int len, long from) {
     }
     // 注册远端成员的 RTP SSRC 回调（新加入者通过 MEMBER_INFO 获知已有成员）
     if (m_pUdpMediator && info->ssrcAudio && info->userId != m_myId) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         m_ssrcToUserId[info->ssrcAudio]  = info->userId;
         m_ssrcToUserId[info->ssrcCamera] = info->userId;
         m_ssrcToUserId[info->ssrcScreen] = info->userId;
@@ -763,7 +761,7 @@ void Kernel::slot_meetingCreate() {
 
     // 启动 UDP RTP 传输
     if (m_pUdpMediator && !m_udpLocalPort) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         udp->setServerAddr(_DEF_SERVER_IP, 8081);
         if (udp->openNet()) {
             m_udpLocalPort = udp->localPort();
@@ -793,7 +791,7 @@ void Kernel::slot_meetingJoin() {
 
     // 启动 UDP RTP 传输
     if (m_pUdpMediator && !m_udpLocalPort) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         udp->setServerAddr(_DEF_SERVER_IP, 8081);
         if (udp->openNet()) {
             m_udpLocalPort = udp->localPort();
@@ -832,7 +830,7 @@ void Kernel::slot_meetingJoinHistory(QString meetingId) {
     }
     // 启动 UDP RTP 传输
     if (m_pUdpMediator && !m_udpLocalPort) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         udp->setServerAddr(_DEF_SERVER_IP, 8081);
         if (udp->openNet()) {
             m_udpLocalPort = udp->localPort();
@@ -908,7 +906,7 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
 
     // 优先走 UDP RTP
     if (m_pUdpMediator && m_udpLocalPort > 0) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         static unsigned short audioSeq = 0;
         // 音视频同步：从采集时间戳计算 RTP ts（48000Hz 时钟）
         qint64 captureMs = m_pMeetingDlg ? m_pMeetingDlg->audioCaptureMs() : 0;
@@ -971,7 +969,7 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 
     // 优先走 UDP RTP
     if (m_pUdpMediator && m_udpLocalPort > 0) {
-        auto* udp = static_cast<UDPClientMediator*>(m_pUdpMediator);
+        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         static unsigned short camSeq = 0, screenSeq = 0;
         unsigned short& seq = (videoSource == STREAM_SCREEN) ? screenSeq : camSeq;
         // 音视频同步：从采集时间戳计算 RTP ts（90000Hz 时钟）
