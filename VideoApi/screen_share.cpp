@@ -10,7 +10,7 @@ using namespace std;
 
 ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
     m_pCaptureTimer(nullptr), m_pWorkerThread(nullptr),
-    m_pVideoEncoder(nullptr), m_frameCount(0)
+    m_pVideoEncoder(nullptr)
 {
     m_pCaptureTimer = new QTimer(this);
     connect(m_pCaptureTimer, &QTimer::timeout, this, &ScreenShare::slot_getScreenFrame);
@@ -126,9 +126,9 @@ void ScreenShare::slot_getScreenFrame()
     QPixmap pixmap = screen->grabWindow(0);
     if (pixmap.isNull()) return;
 
+    pixmap = pixmap.scaled(SCREEN_WIDTH, SCREEN_HEIGHT,
+                           Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     QImage image = pixmap.toImage().convertToFormat(QImage::Format_RGB888);
-    image = image.scaled(SCREEN_WIDTH, SCREEN_HEIGHT,
-                         Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     if (image.isNull()) return;
     image.setDevicePixelRatio(1.0);
 

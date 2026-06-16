@@ -1,7 +1,6 @@
 #include "video_decoder.h"
 #include "tracelog.h"
 #include <QDebug>
-#include <QDateTime>
 
 VideoDecoder::VideoDecoder(QObject *parent)
     : QObject(parent)
@@ -19,6 +18,7 @@ VideoDecoder::VideoDecoder(QObject *parent)
     this->moveToThread(m_pWorkerThread);
     m_pWorkerThread->start();
 
+    m_frameTimer.start();
     qDebug() << "[VideoDecoder] Worker 线程已启动";
 }
 
@@ -39,13 +39,10 @@ void VideoDecoder::slot_decodePacketTs(QByteArray data, qint64 captureMs)
     // --- 环形缓冲入队（背压控制）---
     m_queueMutex.lock();
     if (m_packetQueue.size() >= MAX_QUEUE_SIZE) {
-        // 队列满：丢弃最旧帧
         m_packetQueue.removeFirst();
     }
-    m_packetQueue.append(data);
+    m_packetQueue.append({data, captureMs});
     m_queueMutex.unlock();
-    // 存储最新帧的采集时间戳（processQueue 消费队列后在 emit 时使用）
-    m_pendingCaptureMs = captureMs;
     processQueue();
 }
 
@@ -57,6 +54,7 @@ void VideoDecoder::slot_reset()
     m_packetQueue.clear();
     m_queueMutex.unlock();
     // 重置帧率控制和计数器（避免跨流残留）
+    m_frameTimer.start();
     m_lastFrameTime = 0;
     m_decodedCount = 0;
     m_errCount = 0;
@@ -82,18 +80,17 @@ void VideoDecoder::processQueue()
             m_queueMutex.unlock();
             return;
         }
-        QByteArray data = m_packetQueue.takeFirst();
+        QueuedPacket item = m_packetQueue.takeFirst();
         m_queueMutex.unlock();
 
-        if (data.size() <= 2) continue;
+        if (item.data.size() <= 2) continue;
 
-        // --- H.264 解码 ---
-        AVPacket* pkt = av_packet_alloc();
-        pkt->data = (uint8_t*)data.constData();
-        pkt->size = data.size();
+        // --- H.264 解码（栈上 AVPacket，零堆分配）---
+        AVPacket pkt = {};
+        pkt.data = (uint8_t*)item.data.constData();
+        pkt.size = item.data.size();
 
-        int ret = avcodec_send_packet(m_pDecCtx, pkt);
-        av_packet_free(&pkt);
+        int ret = avcodec_send_packet(m_pDecCtx, &pkt);
         if (ret < 0) {
             m_errCount++;
             if (m_errCount <= 3)
@@ -115,7 +112,7 @@ void VideoDecoder::processQueue()
             }
 
             // 非阻塞帧率控制：距上一帧不足 20ms 则跳过（每实例独立，不跨流干扰）
-            qint64 now = QDateTime::currentMSecsSinceEpoch();
+            qint64 now = m_frameTimer.elapsed();
             if (m_lastFrameTime != 0 && now - m_lastFrameTime < 20) continue;
             m_lastFrameTime = now;
 
@@ -142,8 +139,8 @@ void VideoDecoder::processQueue()
                       0, height,
                       dstData, dstLinesize);
 
-            // 发射解码图像到主线程（QImage 隐式共享，跨线程安全）
-            Q_EMIT sig_decodedFrame(rgbImage, m_pendingCaptureMs);
+            // 发射解码图像到主线程（逐帧携带正确的采集时间戳）
+            Q_EMIT sig_decodedFrame(rgbImage, item.captureMs);
         }
     }
 }

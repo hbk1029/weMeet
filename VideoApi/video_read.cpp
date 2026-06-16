@@ -7,7 +7,7 @@
 using namespace std;
 
 Video_Read::Video_Read(QObject *parent) : QObject(parent),
-    m_isFaceDetect(false), m_funnyPic(fp_none), m_frameSkip(0),
+    m_isFaceDetect(false), m_funnyPic(fp_none),
     m_frameCount(0), m_pWorkerThread(nullptr)
 {
     // 加载萌拍图片（主线程安全）
@@ -58,14 +58,10 @@ void Video_Read::slot_getVideoFrame()
 
     //人脸检测每5帧运行一次，减少 CPU 占用
     vector<cv::Rect> faces;
-    if (m_isFaceDetect && m_funnyPic != fp_none) {
-        m_frameSkip++;
-        if (m_frameSkip >= 5) {
-            m_frameSkip = 0;
-            MyFaceDetect::detectAndDisplay(frame, faces);
-            if (faces.size() > 0) {
-                m_vecLastFace = faces;
-            }
+    if (m_isFaceDetect && m_funnyPic != fp_none && m_frameCount % 5 == 0) {
+        MyFaceDetect::detectAndDisplay(frame, faces);
+        if (faces.size() > 0) {
+            m_vecLastFace = faces;
         }
     }
 

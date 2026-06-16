@@ -7,6 +7,7 @@
 #include <QList>
 #include <QMutex>
 #include <QByteArray>
+#include <QElapsedTimer>
 
 #define USE_H264
 #ifdef USE_H264
@@ -24,6 +25,12 @@ extern "C" {
 #pragma GCC diagnostic pop
 #endif
 #endif
+
+// 队列元素：编码数据 + 发送端采集时间戳
+struct QueuedPacket {
+    QByteArray data;
+    qint64 captureMs;
+};
 
 // H.264 解码器 — 独立 Worker 线程
 // 主线程投递编码数据 → 环形缓冲队列 → Worker 线程解码 → sig_decodedFrame 传回主线程
@@ -63,17 +70,17 @@ private:
     int m_lastWidth;   // 上一次 SwsContext 对应的宽度
     int m_lastHeight;  // 上一次 SwsContext 对应的高度
 
-    // 环形缓冲队列（背压控制）
+    // 环形缓冲队列（背压控制，逐帧携带采集时间戳）
     static const int MAX_QUEUE_SIZE = 4;
-    QList<QByteArray> m_packetQueue;
+    QList<QueuedPacket> m_packetQueue;
     QMutex m_queueMutex;
 
     // 可重置计数器（替代 static，避免多解码器实例间互相干扰）
     int m_errCount = 0;
     int m_errCount2 = 0;
     int m_decodedCount = 0;
-    qint64 m_lastFrameTime = 0;  // 每实例独立的帧率控制时间戳
-    qint64 m_pendingCaptureMs = 0;  // 当前正在解码帧的采集时间戳
+    QElapsedTimer m_frameTimer;      // 单调时钟，防 NTP 跳变
+    qint64 m_lastFrameTime = 0;      // 上一帧的 elapsed() 值
 };
 
 #endif // VIDEO_DECODER_H

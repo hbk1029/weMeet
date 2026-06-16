@@ -61,8 +61,7 @@ private:
     //人脸检测 & 萌拍
     bool m_isFaceDetect;
     int m_funnyPic;
-    int m_frameSkip; // 跳帧计数，每5帧检测一次
-    int m_frameCount;      // 已编码帧数
+    int m_frameCount;      // 已编码帧数（兼用于萌拍跳帧：每5帧检测一次）
     QImage m_tuer;
     QImage m_hat;
     vector<cv::Rect> m_vecLastFace;

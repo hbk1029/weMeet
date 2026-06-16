@@ -4,6 +4,7 @@
 #include "tracelog.h"
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QApplication>
 #include <QScrollBar>
 #include <QHBoxLayout>

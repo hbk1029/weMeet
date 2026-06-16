@@ -2,7 +2,7 @@
 
 #ifdef USE_H264
 
-#include <cstdio>
+#include <QDebug>
 
 extern "C" {
 #include "libavutil/dict.h"
@@ -21,19 +21,19 @@ H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile
 {
     AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_H264);
     if (!codec) {
-        fprintf(stderr, "[H264] encoder not found, trying MPEG4 fallback\n");
+        qWarning() << "[H264] encoder not found, trying MPEG4 fallback";
         codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
     }
     if (!codec) {
-        fprintf(stderr, "[H264] no encoder available\n");
+        qWarning() << "[H264] no encoder available";
         return;
     }
-    fprintf(stderr, "[H264] using encoder: %s %dx%d %dkbps %s/%s/%s\n",
-            codec->name, width, height, bitrate/1000, preset, tune, profile);
+    qDebug() << "[H264] using encoder:" << codec->name << width << "x" << height
+             << bitrate/1000 << "kbps" << preset << tune << profile;
 
     m_pCodecCtx = avcodec_alloc_context3(codec);
     if (!m_pCodecCtx) {
-        fprintf(stderr, "[H264] Failed to alloc codec context\n");
+        qWarning() << "[H264] Failed to alloc codec context";
         return;
     }
 
@@ -45,7 +45,6 @@ H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile
     m_pCodecCtx->gop_size = 12;
     m_pCodecCtx->max_b_frames = 0;
     m_pCodecCtx->thread_count = 0;
-    m_pCodecCtx->flags2 |= AV_CODEC_FLAG2_LOCAL_HEADER;
 
     AVDictionary* opts = nullptr;
     av_dict_set(&opts, "preset", preset, 0);
@@ -53,7 +52,7 @@ H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile
     av_dict_set(&opts, "profile", profile, 0);
 
     if (avcodec_open2(m_pCodecCtx, codec, &opts) < 0) {
-        fprintf(stderr, "[H264] Failed to open codec\n");
+        qWarning() << "[H264] Failed to open codec";
         av_dict_free(&opts);
         return;
     }
@@ -62,21 +61,21 @@ H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile
     // ---- 编码器输入帧（复用，不每帧 alloc/free）----
     m_pVideoFrame = av_frame_alloc();
     if (!m_pVideoFrame) {
-        fprintf(stderr, "[H264] Failed to alloc frame\n");
+        qWarning() << "[H264] Failed to alloc frame";
         return;
     }
     m_pVideoFrame->format = m_pCodecCtx->pix_fmt;
     m_pVideoFrame->width = m_pCodecCtx->width;
     m_pVideoFrame->height = m_pCodecCtx->height;
 
-    int frameSize = avpicture_get_size(AV_PIX_FMT_YUV420P, m_width, m_height);
+    int frameSize = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, m_width, m_height, 1);
     m_pFrameBuffer = (uint8_t*)av_malloc(frameSize);
     if (!m_pFrameBuffer) {
-        fprintf(stderr, "[H264] Failed to alloc frame buffer\n");
+        qWarning() << "[H264] Failed to alloc frame buffer";
         return;
     }
-    avpicture_fill((AVPicture*)m_pVideoFrame, m_pFrameBuffer,
-                   AV_PIX_FMT_YUV420P, m_width, m_height);
+    av_image_fill_arrays(m_pVideoFrame->data, m_pVideoFrame->linesize,
+                         m_pFrameBuffer, AV_PIX_FMT_YUV420P, m_width, m_height, 1);
 
     // sws 上下文：RGB24 → YUV420P（SWS_BICUBIC 保证色度转换精度）
     m_pSwsCtx = sws_getContext(
@@ -84,7 +83,7 @@ H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile
         m_width, m_height, AV_PIX_FMT_YUV420P,
         SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!m_pSwsCtx) {
-        fprintf(stderr, "[H264] Failed to create sws context\n");
+        qWarning() << "[H264] Failed to create sws context";
     }
 }
 
@@ -115,8 +114,7 @@ void H264Encoder::setBitrate(int bitrate)
     m_pCodecCtx->bit_rate = bitrate;
     m_pCodecCtx->rc_max_rate = bitrate;
     m_pCodecCtx->rc_buffer_size = bitrate;
-    fprintf(stderr, "[H264] bitrate changed: %d → %d kbps\n",
-            oldRate / 1000, bitrate / 1000);
+    qDebug() << "[H264] bitrate changed:" << oldRate/1000 << "→" << bitrate/1000 << "kbps";
     // 强制 IDR 确保新参数以关键帧开始生效
     slot_requestKeyFrame();
 }
@@ -140,16 +138,12 @@ void H264Encoder::slot_flush()
     // 送入 nullptr 帧触发 FFmpeg 内部排空
     int ret = avcodec_send_frame(m_pCodecCtx, nullptr);
     if (ret < 0 && ret != AVERROR_EOF) {
-        fprintf(stderr, "[H264] flush send_frame error: %d\n", ret);
+        qWarning() << "[H264] flush send_frame error:" << ret;
         return;
     }
 
     // 收取所有残留编码包
-    AVPacket pkt;
-    av_init_packet(&pkt);
-    pkt.data = nullptr;
-    pkt.size = 0;
-
+    AVPacket pkt = {};
     while (avcodec_receive_packet(m_pCodecCtx, &pkt) == 0) {
         Q_EMIT sig_videoFrame(QByteArray(reinterpret_cast<const char*>(pkt.data), pkt.size));
         av_packet_unref(&pkt);
@@ -165,18 +159,18 @@ void H264Encoder::slot_encode(QImage img)
     FrameDoneGuard guard{this};  // 退出时自动发射 sig_frameDone
 
     if (!m_pCodecCtx || !m_pVideoFrame || !m_pFrameBuffer || !m_pSwsCtx) {
-        fprintf(stderr, "[H264] encoder not ready, dropping frame\n");
+        qDebug() << "[H264] encoder not ready, dropping frame";
         return;
     }
 
     // ---- 防御：输入帧有效性校验 ----
     if (img.isNull()) {
-        fprintf(stderr, "[H264] received null image\n");
+        qDebug() << "[H264] received null image";
         return;
     }
     if (img.width() != m_width || img.height() != m_height) {
-        fprintf(stderr, "[H264] frame size mismatch: got %dx%d expected %dx%d\n",
-                img.width(), img.height(), m_width, m_height);
+        qDebug() << "[H264] frame size mismatch: got" << img.width() << "x" << img.height()
+                 << "expected" << m_width << "x" << m_height;
         return;
     }
 
@@ -206,10 +200,7 @@ void H264Encoder::slot_encode(QImage img)
         if (ret == 0) break;  // 成功
         if (ret == AVERROR(EAGAIN)) {
             // 编码器满：先收取已编码包腾出空间，然后重试
-            AVPacket drainPkt;
-            av_init_packet(&drainPkt);
-            drainPkt.data = nullptr;
-            drainPkt.size = 0;
+            AVPacket drainPkt = {};
             while (avcodec_receive_packet(m_pCodecCtx, &drainPkt) == 0) {
                 Q_EMIT sig_videoFrame(QByteArray(reinterpret_cast<const char*>(drainPkt.data), drainPkt.size));
                 av_packet_unref(&drainPkt);
@@ -220,7 +211,7 @@ void H264Encoder::slot_encode(QImage img)
         // 致命错误：记录并丢弃本帧
         m_sendErrCount++;
         if (m_sendErrCount <= 3)
-            fprintf(stderr, "[H264] send_frame error: %d (attempt %d)\n", ret, attempt + 1);
+            qWarning() << "[H264] send_frame error:" << ret << "(attempt" << attempt + 1 << ")";
         return;
     }
     if (ret != 0) return;  // 所有重试均失败
@@ -228,11 +219,7 @@ void H264Encoder::slot_encode(QImage img)
     m_sendErrCount = 0;
 
     // 收取编码包（一个输入帧可能产生多个输出包）
-    AVPacket pkt;
-    av_init_packet(&pkt);
-    pkt.data = nullptr;
-    pkt.size = 0;
-
+    AVPacket pkt = {};
     while (true) {
         ret = avcodec_receive_packet(m_pCodecCtx, &pkt);
         if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
@@ -241,7 +228,7 @@ void H264Encoder::slot_encode(QImage img)
         if (ret < 0) {
             m_recvErrCount++;
             if (m_recvErrCount <= 3)
-                fprintf(stderr, "[H264] receive_packet error: %d\n", ret);
+                qWarning() << "[H264] receive_packet error:" << ret;
             break;
         }
         // 成功收到包后归零接收错误计数器
@@ -249,7 +236,7 @@ void H264Encoder::slot_encode(QImage img)
 
         m_encodedFrameCount++;
         if (m_encodedFrameCount <= 3 || m_encodedFrameCount % 30 == 0)
-            fprintf(stderr, "[H264] encoded frame #%d size=%d\n", m_encodedFrameCount, pkt.size);
+            qDebug() << "[H264] encoded frame #" << m_encodedFrameCount << "size=" << pkt.size;
 
         Q_EMIT sig_videoFrame(QByteArray(reinterpret_cast<const char*>(pkt.data), pkt.size));
         av_packet_unref(&pkt);
