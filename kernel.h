@@ -75,19 +75,17 @@ private:
     INetMediator* m_pTcpMediator;
     INetMediator* m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
 
-    // RTCP 自适应码率
+    //RTCP自适应码率
     unique_ptr<RtcpManager> m_pRtcpManager;
     QTimer* m_pRtcpTimer;
-
-    // 本地 SSRC（加入会议时随机生成）
+    //本地SSRC（加入会议时随机生成）
     unsigned int m_ssrcAudio;
     unsigned int m_ssrcCamera;
     unsigned int m_ssrcScreen;
-
-    // 本地 UDP 端口（bind 后由 OS 分配）
+    //本地UDP端口（bind后由OS分配）
     unsigned short m_udpLocalPort;
 
-    // 音视频同步：会话级统一时钟（入会时启动，elapsed() 为采集时间基准 ms）
+    //音视频同步：会话级统一时钟（入会时启动，elapsed() 为采集时间基准 ms）
     QElapsedTimer m_sessionClock;
     bool m_sessionClockStarted = false;
     void startSessionClock();
@@ -132,7 +130,7 @@ public slots:
     void slot_meetingExit();
     void slot_meetingEnd();
     void slot_meetingChat(QString content);
-    void slot_meetingAudio(const char* data, int len);
+    void slot_meetingAudio(QByteArray data);
     void slot_meetingVideo(QByteArray data, int videoSource = 0);
     void slot_deleteFriend(int friendId);
     void slot_showFriendRequests();

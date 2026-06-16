@@ -18,7 +18,7 @@ public:
     ~OpenGLRender();
 
 public slots:
-    void slot_updateImage(QImage img);  // 接收解码后的图像（来自 VideoDecoder）
+    void slot_updateFrame(QImage img);  // 接收解码后的图像（来自 VideoDecoder）
     void slot_clearFrame();             // 清空画面
 
 protected:

@@ -1,6 +1,4 @@
-#ifndef RTP_PACKETER_H
-#define RTP_PACKETER_H
-
+#pragma once
 #include <QByteArray>
 #include <QList>
 #include <map>
@@ -54,5 +52,3 @@ private:
 
     static constexpr int RTP_HEADER_SIZE = 12;
 };
-
-#endif // RTP_PACKETER_H

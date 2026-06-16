@@ -55,7 +55,6 @@ SOURCES += \
     VideoApi/opengl_render.cpp \
     VideoApi/h264_encoder.cpp \
     VideoApi/screen_share.cpp \
-    VideoApi/encode_worker.cpp \
     VideoApi/media_recorder.cpp \
     Mediator/INetMediator.cpp \
     Mediator/TCPClientMediator.cpp \
@@ -112,9 +111,7 @@ HEADERS += \
     VideoApi/opengl_render.h \
     VideoApi/h264_encoder.h \
     VideoApi/screen_share.h \
-    VideoApi/encode_worker.h \
-    VideoApi/media_recorder.h \
-    VideoApi/frame_buffer.h
+    VideoApi/media_recorder.h
 
 FORMS += \
     addfrienddialog.ui \

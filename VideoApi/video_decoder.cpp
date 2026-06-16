@@ -57,7 +57,7 @@ void VideoDecoder::slot_decodePacketTs(QByteArray data, qint64 captureMs)
     processQueue();
 }
 
-void VideoDecoder::slot_flushDecoder()
+void VideoDecoder::slot_flush()
 {
     qDebug() << "[VideoDecoder] 完全重初始化解码器（切换视频源）";
     // 清空待解码队列
@@ -151,7 +151,7 @@ void VideoDecoder::processQueue()
                       dstData, dstLinesize);
 
             // 发射解码图像到主线程（QImage 隐式共享，跨线程安全）
-            Q_EMIT sig_decodedImage(rgbImage, m_pendingCaptureMs);
+            Q_EMIT sig_decodedFrame(rgbImage, m_pendingCaptureMs);
         }
     }
 }

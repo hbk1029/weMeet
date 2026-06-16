@@ -14,8 +14,8 @@
 #ifdef USE_H264
 
 #include <QObject>
-#include <opencv2/core.hpp>
-#include <opencv2/imgproc.hpp>
+#include <QImage>
+#include <QByteArray>
 
 // 抑制 GCC 8.x + FFmpeg + OpenCV 的 SSE 内联函数 constexpr 声明冲突
 #ifdef __GNUC__
@@ -48,27 +48,26 @@ public:
     ~H264Encoder();
 
 signals:
-    void sig_encodedPacket(const char* data, int len);
+    void sig_videoFrame(QByteArray data);
+    void sig_frameDone();  // 一帧编码完成（无论成功失败），用于背压/统计
 
 public:
-    void setPts(int64_t pts);
-    void setBitrate(int bitrate);  // 运行时动态调整码率（RTCP 自适应）
     int  bitrate() const { return m_pCodecCtx ? m_pCodecCtx->bit_rate : 0; }
-    void resetCounters();  // 重置错误/帧计数器（启停时调用）
 
 public slots:
-    void slot_encode(const cv::Mat& bgrFrame);
-    void slot_requestKeyFrame();  // 请求下一帧编码为 IDR（切换视频源时调用）
-    void slot_flush();            // 排空编码器内部缓冲（停止时调用，发送残留包）
+    void setBitrate(int bitrate);  // 运行时动态调整码率（RTCP 自适应，可跨线程调用）
+    void resetCounters();          // 重置错误/帧计数器（启停时调用，可跨线程调用）
+    void slot_encode(QImage img);  // 接收 RGB888 QImage，sws_scale 直接转 YUV 后送编码器
+    void slot_requestKeyFrame();   // 请求下一帧编码为 IDR（切换视频源时调用）
+    void slot_flush();             // 排空编码器内部缓冲（停止时调用，发送残留包）
 
 private:
     AVCodecContext* m_pCodecCtx;
-    AVFrame* m_pFrame;
+    AVFrame* m_pVideoFrame;
     uint8_t* m_pFrameBuffer;
     SwsContext* m_pSwsCtx;
     int m_width;
     int m_height;
-    int64_t m_pts;
     bool m_requestKeyFrame;  // 下一帧强制 IDR
 
     // 可重置计数器（避免 static 导致启停后状态残留）

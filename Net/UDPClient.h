@@ -1,6 +1,4 @@
-#ifndef UDP_CLIENT_H
-#define UDP_CLIENT_H
-
+#pragma once
 #include "INet.h"
 #include <QString>
 
@@ -30,4 +28,3 @@ private:
     unsigned short m_serverPort;  // 服务端端口
 };
 
-#endif

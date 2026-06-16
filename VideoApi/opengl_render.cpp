@@ -26,7 +26,7 @@ void OpenGLRender::paintGL()
 {
     glClear(GL_COLOR_BUFFER_BIT);
 
-    // 取帧副本（最小锁范围），所有缩放已在 slot_updateImage 中完成
+    // 取帧副本（最小锁范围），所有缩放已在 slot_updateFrame 中完成
     m_mutex.lock();
     bool hasFrame = m_hasFrame && !m_image.isNull();
     QImage frameCopy;
@@ -49,7 +49,7 @@ void OpenGLRender::resizeGL(int w, int h)
     glViewport(0, 0, w, h);
 }
 
-void OpenGLRender::slot_updateImage(QImage img)
+void OpenGLRender::slot_updateFrame(QImage img)
 {
     if (img.isNull()) return;
 

@@ -3,12 +3,10 @@
 
 #include <QWidget>
 #include <QListWidget>
-#include <QTextBrowser>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QLabel>
 #include <QTimer>
-#include <QMenu>
 #include <QElapsedTimer>
 #include <atomic>
 #include <map>
@@ -58,8 +56,6 @@ public:
     // 动态调整码率（RTCP 自适应）
     void setCameraBitrate(int bitrate);
     void setScreenBitrate(int bitrate);
-    // 绑定网络层背压指针 → 传递给 ScreenShare
-    void bindNetBackpressure(atomic<int>* pDepth);
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(memory_order_acquire); }
@@ -71,7 +67,6 @@ public:
     // 音视频同步：获取音频播放位置（供视频帧调度）
     qint64 audioPlaybackTimeMs() const;
     // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
-    bool isSendQueueBackpressured() const;
     //移除成员
     void removeMember(int userId);
     //设置成员禁言标识（UI 更新）
@@ -94,7 +89,7 @@ signals:
     //发送聊天消息信号
     void sig_meetingChat(QString content);
     //发送音频帧信号
-    void sig_meetingAudio(const char* data, int len);
+    void sig_meetingAudio(QByteArray data);
     //发送视频帧信号（videoSource: 0=摄像头, 1=屏幕共享）
     void sig_videoFrame(QByteArray data, int videoSource = 0);
     //踢人请求信号（主持人 → Kernel）

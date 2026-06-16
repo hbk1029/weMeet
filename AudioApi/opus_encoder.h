@@ -18,7 +18,7 @@ signals:
     void sig_encodedData(const QByteArray& data);  // QByteArray 跨线程安全深拷贝
 
 public slots:
-    void slot_encode(const char* pcmData, int len);
+    void slot_encode(QByteArray pcmData);
 
 private:
     ::OpusEncoder* m_pEncoder;

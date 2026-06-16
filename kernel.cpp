@@ -9,7 +9,6 @@
 #include"VideoApi/video_decoder.h"
 #include<QSettings>
 #include<QTimer>
-#include<QApplication>
 #include<QInputDialog>
 #include<QTime>
 using namespace std;
@@ -129,7 +128,7 @@ void Kernel::cleanupRtcp()
         delete m_pRtcpTimer;
         m_pRtcpTimer = nullptr;
     }
-    // 从 UDPClientMediator 移除 RTCP 管理器
+    //从UDPClientMediator移除RTCP管理器
     if (m_pUdpMediator) {
         auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         udp->setRtcpManager(nullptr);
@@ -759,7 +758,7 @@ void Kernel::slot_meetingCreate() {
     }
     m_currentMeetingId = 0;
 
-    // 启动 UDP RTP 传输
+    //启动UDP/RTP传输
     if (m_pUdpMediator && !m_udpLocalPort) {
         auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
         udp->setServerAddr(_DEF_SERVER_IP, 8081);
@@ -901,8 +900,9 @@ void Kernel::slot_meetingChat(QString content) {
 }
 
 //发送会议音频
-void Kernel::slot_meetingAudio(const char* data, int len) {
-    if (m_currentMeetingId == 0 || !data || len <= 0) return;
+void Kernel::slot_meetingAudio(QByteArray data) {
+    int len = data.size();
+    if (m_currentMeetingId == 0 || len <= 0) return;
 
     // 优先走 UDP RTP
     if (m_pUdpMediator && m_udpLocalPort > 0) {
@@ -913,7 +913,7 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
         unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
 
         QList<QByteArray> pkts = RtpPacketer::pack(
-            reinterpret_cast<const unsigned char*>(data), len,
+            reinterpret_cast<const unsigned char*>(data.constData()), len,
             m_ssrcAudio, PT_OPUS,
             audioSeq, audioTs);
 
@@ -929,7 +929,7 @@ void Kernel::slot_meetingAudio(const char* data, int len) {
     rq.meetingId = m_currentMeetingId;
     rq.dataLen = len;
     if (len > (int)sizeof(rq.data)) return;
-    memcpy(rq.data, data, len);
+    memcpy(rq.data, data.constData(), len);
     int sendLen = (int)(sizeof(rq) - sizeof(rq.data) + len);
     m_pTcpMediator->sendData((char*)&rq, sendLen, 0);
 }

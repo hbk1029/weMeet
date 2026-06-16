@@ -335,8 +335,7 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation(unsigned int remoteSsrc)
             s.consecutiveLoLoss = 0;
             if (s.consecutiveHiLoss >= RTCP_ADAPT_HI_CONSECUTIVE) {
                 // 乘性减少
-                int maxRate = (s.streamType == RTCP_STREAM_SCREEN)
-                    ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
+                int maxRate = (s.streamType == RTCP_STREAM_SCREEN) ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
                 int newRate = static_cast<int>(s.currentBitrate * RTCP_ADAPT_DECREASE_FACTOR);
                 if (newRate < RTCP_ADAPT_MIN_BITRATE) newRate = RTCP_ADAPT_MIN_BITRATE;
                 if (newRate > maxRate) newRate = maxRate;

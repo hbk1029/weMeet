@@ -9,8 +9,8 @@
 #include <atomic>
 #include <vector>
 #include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
 #include "h264_encoder.h"
-#include "frame_buffer.h"
 
 using namespace std;
 
@@ -37,7 +37,7 @@ public slots:
     void slot_openVideo();       // 打开摄像头
     void slot_closeVideo();      // 关闭摄像头
     // 网络层丢帧后触发：强制下一帧为 IDR，修复接收端参考链断裂
-    void slot_requestCameraKeyFrame();
+    void slot_requestKeyFrame();
     // 动态调整码率（RTCP 自适应）
     void setBitrate(int bitrate);
     // 音视频同步：设置采集时间戳写入位置
@@ -49,13 +49,12 @@ public slots:
     void slot_setFaceDetect(bool on);
     //萌拍类型 0=无 1=兔耳朵 2=帽子
     void slot_setFunnyPic(int type);
-    void slot_consumeFrame();  // 从 FrameBuffer 取最新帧送入编码器
 
 private slots:
     void slot_startTimerInThread();  // 在 Worker 线程中启动定时器
 
 private:
-    QTimer *m_pTimer;
+    QTimer *m_pCaptureTimer;
     QThread* m_pWorkerThread;
     cv::VideoCapture m_cap;
 
@@ -63,16 +62,13 @@ private:
     bool m_isFaceDetect;
     int m_funnyPic;
     int m_frameSkip; // 跳帧计数，每5帧检测一次
-    QElapsedTimer m_elapsed; // 高精度计时器
     int m_frameCount;      // 已编码帧数
     QImage m_tuer;
     QImage m_hat;
     vector<cv::Rect> m_vecLastFace;
 #ifdef USE_H264
-    H264Encoder* m_pH264Encoder;
+    H264Encoder* m_pVideoEncoder;
 #endif
-    FrameBuffer* m_pFrameBuffer;   // 采集→编码之间的帧缓冲队列
-    QTimer* m_pConsumeTimer;       // 消费定时器，定时从队列取帧编码
     // 音视频同步：采集时间戳
     atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;

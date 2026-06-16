@@ -25,18 +25,19 @@ OpusEncoder::~OpusEncoder()
     }
 }
 
-void OpusEncoder::slot_encode(const char* pcmData, int len)
+void OpusEncoder::slot_encode(QByteArray pcmData)
 {
-    if (!m_pEncoder || !pcmData || len < 1920) {
+    int len = pcmData.size();
+    if (!m_pEncoder || len < 1920) {
         static int skipCount = 0;
         if (++skipCount <= 3)
-            qDebug() << "[OPUS_ENC] skip: enc=" << (m_pEncoder!=nullptr) << " data=" << (pcmData!=nullptr) << " len=" << len;
+            qDebug() << "[OPUS_ENC] skip: enc=" << (m_pEncoder!=nullptr) << " len=" << len;
         return;
     }
 
     m_encodedBuffer.resize(4096);
     int nbBytes = opus_encode(m_pEncoder,
-                               (const opus_int16*)pcmData,
+                               (const opus_int16*)pcmData.constData(),
                                960,
                                (unsigned char*)m_encodedBuffer.data(),
                                m_encodedBuffer.size());
