@@ -138,6 +138,64 @@ void Kernel::cleanupRtcp()
     }
 }
 
+void Kernel::ensureUdpReady()
+{
+    if (!m_pUdpMediator || m_udpLocalPort) return;
+    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
+    udp->setServerAddr(_DEF_SERVER_IP, 8081);
+    if (udp->openNet()) {
+        m_udpLocalPort = udp->localPort();
+    } else {
+        qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
+    }
+}
+
+void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
+                                 unsigned int ssrcScreen, unsigned int userId)
+{
+    if (!m_pUdpMediator || !m_pMeetingDlg || !ssrcAudio) return;
+    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
+
+    m_ssrcToUserId[ssrcAudio]  = userId;
+    m_ssrcToUserId[ssrcCamera] = userId;
+    m_ssrcToUserId[ssrcScreen] = userId;
+
+    auto audioCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
+        if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
+            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(
+                payload.constData(), payload.size(), captureMs);
+        }
+    };
+    udp->registerSsrc(ssrcAudio, audioCb, nullptr);
+
+    if (ssrcCamera) {
+        auto camCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
+            if (m_pMeetingDlg) {
+                VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
+                if (dec) {
+                    QByteArray pkt(payload);
+                    QMetaObject::invokeMethod(dec, "slot_decodePacketTs",
+                        Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
+                }
+            }
+        };
+        udp->registerSsrc(ssrcCamera, nullptr, camCb);
+    }
+    if (ssrcScreen) {
+        auto screenCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
+            if (m_pMeetingDlg) {
+                VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
+                if (dec) {
+                    QByteArray pkt(payload);
+                    QMetaObject::invokeMethod(dec, "slot_decodePacketTs",
+                        Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
+                }
+            }
+        };
+        udp->registerSsrc(ssrcScreen, nullptr, screenCb);
+    }
+}
+
 void Kernel::slot_rtcpTick()
 {
     static int tickCount = 0;
@@ -600,54 +658,7 @@ void Kernel::dealMeetingJoinNotify(char* data, int len, long from) {
         m_pMeetingDlg->requestScreenKeyFrame();
     }
 
-    // 注册远端 RTP 流回调
-    if (m_pUdpMediator && m_pMeetingDlg && notify->ssrcAudio) {
-        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
-
-        // 映射 SSRC → userId
-        m_ssrcToUserId[notify->ssrcAudio]  = notify->userId;
-        m_ssrcToUserId[notify->ssrcCamera] = notify->userId;
-        m_ssrcToUserId[notify->ssrcScreen] = notify->userId;
-
-        // 音频回调：PCM→AudioWrite（带采集时间戳）
-        auto audioCb = [this](unsigned int /*ssrc*/, const QByteArray& payload, qint64 captureMs) {
-            if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
-                m_pMeetingDlg->getAudioWrite()->slot_net_rx_ts(
-                    payload.constData(), payload.size(), captureMs);
-            }
-        };
-        udp->registerSsrc(notify->ssrcAudio, audioCb, nullptr);
-
-        // 摄像头视频回调：H.264→VideoDecoder（带采集时间戳）
-        if (notify->ssrcCamera) {
-            auto camCb = [this](unsigned int /*ssrc*/, const QByteArray& payload, qint64 captureMs) {
-                if (m_pMeetingDlg) {
-                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
-                    if (dec) {
-                        QByteArray pkt(payload);
-                        QMetaObject::invokeMethod(dec, "slot_decodePacketTs",
-                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
-                    }
-                }
-            };
-            udp->registerSsrc(notify->ssrcCamera, nullptr, camCb);
-        }
-
-        // 屏幕共享视频回调
-        if (notify->ssrcScreen) {
-            auto screenCb = [this](unsigned int /*ssrc*/, const QByteArray& payload, qint64 captureMs) {
-                if (m_pMeetingDlg) {
-                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
-                    if (dec) {
-                        QByteArray pkt(payload);
-                        QMetaObject::invokeMethod(dec, "slot_decodePacketTs",
-                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
-                    }
-                }
-            };
-            udp->registerSsrc(notify->ssrcScreen, nullptr, screenCb);
-        }
-    }
+    registerRemoteSsrc(notify->ssrcAudio, notify->ssrcCamera, notify->ssrcScreen, notify->userId);
 }
 
 //处理成员退出通知
@@ -703,47 +714,9 @@ void Kernel::dealMeetingMemberInfo(char* data, int len, long from) {
     if (m_pMeetingDlg) {
         m_pMeetingDlg->addMember(info->userId, info->userName, info->isCreator != 0);
     }
-    // 注册远端成员的 RTP SSRC 回调（新加入者通过 MEMBER_INFO 获知已有成员）
-    if (m_pUdpMediator && info->ssrcAudio && info->userId != m_myId) {
-        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
-        m_ssrcToUserId[info->ssrcAudio]  = info->userId;
-        m_ssrcToUserId[info->ssrcCamera] = info->userId;
-        m_ssrcToUserId[info->ssrcScreen] = info->userId;
-
-        auto audioCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
-            if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
-                m_pMeetingDlg->getAudioWrite()->slot_net_rx_ts(
-                    payload.constData(), payload.size(), captureMs);
-            }
-        };
-        udp->registerSsrc(info->ssrcAudio, audioCb, nullptr);
-
-        if (info->ssrcCamera) {
-            auto camCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
-                if (m_pMeetingDlg) {
-                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
-                    if (dec) {
-                        QByteArray pkt(payload);
-                        QMetaObject::invokeMethod(dec, "slot_decodePacketTs",
-                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
-                    }
-                }
-            };
-            udp->registerSsrc(info->ssrcCamera, nullptr, camCb);
-        }
-        if (info->ssrcScreen) {
-            auto screenCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
-                if (m_pMeetingDlg) {
-                    VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
-                    if (dec) {
-                        QByteArray pkt(payload);
-                        QMetaObject::invokeMethod(dec, "slot_decodePacketTs",
-                            Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
-                    }
-                }
-            };
-            udp->registerSsrc(info->ssrcScreen, nullptr, screenCb);
-        }
+    // 注册远端成员的 RTP SSRC 回调（新加入者通过 MEMBER_INFO 获知已有成员，排除自己）
+    if (info->userId != m_myId) {
+        registerRemoteSsrc(info->ssrcAudio, info->ssrcCamera, info->ssrcScreen, info->userId);
         TRACE("MEMBER_INFO SSRC registered: audio=%u cam=%u screen=%u userId=%d",
               info->ssrcAudio, info->ssrcCamera, info->ssrcScreen, info->userId);
     }
@@ -758,16 +731,7 @@ void Kernel::slot_meetingCreate() {
     }
     m_currentMeetingId = 0;
 
-    //启动UDP/RTP传输
-    if (m_pUdpMediator && !m_udpLocalPort) {
-        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
-        udp->setServerAddr(_DEF_SERVER_IP, 8081);
-        if (udp->openNet()) {
-            m_udpLocalPort = udp->localPort();
-        } else {
-            qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
-        }
-    }
+    ensureUdpReady();
 
     _STRU_MEETING_CREATE_RQ rq;
     rq.userId = m_myId;
@@ -788,16 +752,7 @@ void Kernel::slot_meetingJoin() {
     }
     m_currentMeetingId = 0;
 
-    // 启动 UDP RTP 传输
-    if (m_pUdpMediator && !m_udpLocalPort) {
-        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
-        udp->setServerAddr(_DEF_SERVER_IP, 8081);
-        if (udp->openNet()) {
-            m_udpLocalPort = udp->localPort();
-        } else {
-            qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
-        }
-    }
+    ensureUdpReady();
 
     bool ok;
     int meetingCode = QInputDialog::getInt(m_pFriendList,
@@ -827,16 +782,7 @@ void Kernel::slot_meetingJoinHistory(QString meetingId) {
         QMessageBox::about(m_pFriendList, "提示", "已在会议中，请先退出当前会议");
         return;
     }
-    // 启动 UDP RTP 传输
-    if (m_pUdpMediator && !m_udpLocalPort) {
-        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
-        udp->setServerAddr(_DEF_SERVER_IP, 8081);
-        if (udp->openNet()) {
-            m_udpLocalPort = udp->localPort();
-        } else {
-            qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
-        }
-    }
+    ensureUdpReady();
 
     bool ok;
     int meetingCode = meetingId.toInt(&ok);
@@ -940,7 +886,7 @@ void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     m_audioRecvCount++;
     if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite() && rq->dataLen > 0) {
-        m_pMeetingDlg->getAudioWrite()->slot_net_rx(rq->data, rq->dataLen);
+        m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(rq->data, rq->dataLen);
     }
 }
 
@@ -1033,8 +979,8 @@ void Kernel::dealMeetingVideoNotify(char* data, int len, long from)
         : m_pMeetingDlg->getVideoDecoder();
     if (decoder) {
         QByteArray packetData(rq->data, rq->dataLen);
-        QMetaObject::invokeMethod(decoder, "slot_decodePacket", Qt::QueuedConnection,
-                                  Q_ARG(QByteArray, packetData));
+        QMetaObject::invokeMethod(decoder, "slot_decodePacketTs", Qt::QueuedConnection,
+                                  Q_ARG(QByteArray, packetData), Q_ARG(qint64, 0));
     }
 }
 

@@ -29,13 +29,13 @@ public:
         m_pCaptureMs = pCaptureMs;
         m_pClock = pClock;
     }
+    void startAudio();
+    void stopAudio();
 
 signals:
-    void SIG_sendAudioFrame(QByteArray data);
+    void sig_sendAudioFrame(QByteArray data);
 
 public slots:
-    void slot_openAudio();
-    void slot_closeAudio();
 
 private:
     static void audioCallback(void *userdata, Uint8 *stream, int len);
@@ -43,6 +43,7 @@ private:
     SDL_AudioDeviceID m_dev;
     AudioDSP* m_pDSP = nullptr;
     bool m_isOpen;
+    int m_cbCount = 0;
     //音视频同步：采集时间戳（由 MeetingDialog 注入）
     atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;

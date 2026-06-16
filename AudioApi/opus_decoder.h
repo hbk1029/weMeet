@@ -22,6 +22,9 @@ public slots:
 
 private:
     ::OpusDecoder* m_decoder;
+    int m_decCallCount = 0;
+    int m_decErrCount = 0;
+    int m_decCount = 0;
 };
 
 #endif // OPUS_DECODER_H

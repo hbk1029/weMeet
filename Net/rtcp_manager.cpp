@@ -1,5 +1,6 @@
 #include "rtcp_manager.h"
-#include "rtp_packeter.h"  // PT_OPUS 定义
+#include "rtp_packeter.h"
+#include "byte_order.h"
 #include "def.h"
 #include <cstring>
 #include <cstdio>
@@ -35,24 +36,6 @@ static unsigned int nowMs()
 
 RtcpManager::RtcpManager()  {}
 RtcpManager::~RtcpManager() {}
-
-// ---- 写入大端序辅助函数 ----
-static void writeBE16(unsigned char* buf, unsigned short val) {
-    buf[0] = (val >> 8) & 0xFF;
-    buf[1] = val & 0xFF;
-}
-static void writeBE32(unsigned char* buf, unsigned int val) {
-    buf[0] = (val >> 24) & 0xFF;
-    buf[1] = (val >> 16) & 0xFF;
-    buf[2] = (val >> 8) & 0xFF;
-    buf[3] = val & 0xFF;
-}
-static unsigned int readBE32(const unsigned char* buf) {
-    return (static_cast<unsigned int>(buf[0]) << 24)
-         | (static_cast<unsigned int>(buf[1]) << 16)
-         | (static_cast<unsigned int>(buf[2]) << 8)
-         | buf[3];
-}
 
 // ---- 构建 SR 包（28 字节）----
 QByteArray RtcpManager::buildSR(unsigned int ssrc, unsigned int pktCount,

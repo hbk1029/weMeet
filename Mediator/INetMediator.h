@@ -1,5 +1,6 @@
 ﻿#pragma once
-#include<QObject>
+#include <QObject>
+#include <memory>
 
 class INet;
 
@@ -7,7 +8,7 @@ class INetMediator : public QObject {
     Q_OBJECT
 public:
     INetMediator();
-    ~INetMediator();
+    ~INetMediator() override;
 	//打开网络
 	virtual bool openNet() = 0;
 	//关闭网络
@@ -18,7 +19,7 @@ public:
     virtual void transmitData(char* data, int len, long from) = 0;
 
 protected:
-    INet* m_INet;
+    std::unique_ptr<INet> m_INet;
 
 signals:
     //发送数据的信号

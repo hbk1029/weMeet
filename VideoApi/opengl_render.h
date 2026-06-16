@@ -8,7 +8,6 @@
 #include <QOpenGLWidget>
 #include <QOpenGLFunctions>
 #include <QImage>
-#include <QMutex>
 
 class OpenGLRender : public QOpenGLWidget, protected QOpenGLFunctions
 {
@@ -28,7 +27,6 @@ protected:
 
 private:
     QImage m_image;
-    QMutex m_mutex;
     bool m_hasFrame;
 };
 

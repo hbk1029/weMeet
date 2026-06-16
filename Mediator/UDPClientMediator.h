@@ -3,6 +3,7 @@
 
 #include "INetMediator.h"
 #include "../Net/rtp_packeter.h"
+#include "../Net/byte_order.h"
 #include <map>
 #include <functional>
 
@@ -53,12 +54,23 @@ private:
     };
     map<unsigned int, SsrcHandlers> m_ssrcMap;
 
-    // 从 RTP 原始包中提取 SSRC 和 RTP 时间戳（大端序，偏移 8/4）
-    static unsigned int readRtpSsrc(const unsigned char* data, int len);
-    static unsigned int readRtpTs(const unsigned char* data, int len);
-    static unsigned short readRtpSeq(const unsigned char* data, int len);
-    static unsigned char readRtpPt(const unsigned char* data, int len);
-    static bool isRtcpPacket(const unsigned char* data, int len);
+    // RTP 头字段提取（大端序偏移，使用 byte_utils.h）
+    static unsigned int readRtpSsrc(const unsigned char* data, int len) {
+        return len >= 12 ? readBE32(data + 8) : 0;
+    }
+    static unsigned int readRtpTs(const unsigned char* data, int len) {
+        return len >= 8 ? readBE32(data + 4) : 0;
+    }
+    static unsigned short readRtpSeq(const unsigned char* data, int len) {
+        return len >= 4 ? readBE16(data + 2) : 0;
+    }
+    static unsigned char readRtpPt(const unsigned char* data, int len) {
+        return len >= 2 ? (data[1] & 0x7F) : 0;
+    }
+    static bool isRtcpPacket(const unsigned char* data, int len) {
+        unsigned char pt = readRtpPt(data, len);
+        return pt >= 200 && pt <= 204;
+    }
 };
 
 #endif

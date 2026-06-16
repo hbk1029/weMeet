@@ -182,15 +182,15 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_hasRemoteAudio = false;
     m_localAudioBuf.clear();
     m_remoteAudioBuf.clear();
-    //音频采集播放初始化
-    if (m_pSDLAudioRead) {
-        m_pSDLAudioRead->slot_closeAudio();
-        delete m_pSDLAudioRead;
-        m_pSDLAudioRead = nullptr;
-    }
+    //音频采集播放初始化：先拆除 Write 再 Read，确保 SDL 设备逆序关闭
     if (m_pSDLAudioWrite) {
         delete m_pSDLAudioWrite;
         m_pSDLAudioWrite = nullptr;
+    }
+    if (m_pSDLAudioRead) {
+        m_pSDLAudioRead->stopAudio();
+        delete m_pSDLAudioRead;
+        m_pSDLAudioRead = nullptr;
     }
     if (m_pOpusEncoder) {
         delete m_pOpusEncoder;
@@ -198,7 +198,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     }
     m_pSDLAudioRead = new SDLAudioRead(this);
     m_pSDLAudioWrite = new SDLAudioWrite(this);
-    m_pSDLAudioWrite->slot_openAudio();  // 播放设备始终打开，随时准备接收远端音频
+    m_pSDLAudioWrite->startAudio();  // 播放设备始终打开，随时准备接收远端音频
     m_pOpusEncoder = new OpusEncoder(this);
 
     // 创建音频 DSP（AEC 回声消除 + 降噪 + AGC）
@@ -214,13 +214,13 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         m_pAudioDSP = nullptr;
     }
     // 原始 PCM → Opus 编码 → 网络发送
-    connect(m_pSDLAudioRead, &SDLAudioRead::SIG_sendAudioFrame,
+    connect(m_pSDLAudioRead, &SDLAudioRead::sig_sendAudioFrame,
             m_pOpusEncoder, &OpusEncoder::slot_encode);
     connect(m_pOpusEncoder, &OpusEncoder::sig_encodedData,
             this, &MeetingDialog::sig_meetingAudio);
 
     // 音频混合：本地麦克风 → 混音缓冲 → MediaRecorder（唯一触发源，保证 20ms 均匀间隔）
-    connect(m_pSDLAudioRead, &SDLAudioRead::SIG_sendAudioFrame, this,
+    connect(m_pSDLAudioRead, &SDLAudioRead::sig_sendAudioFrame, this,
             [this](QByteArray data) {
         m_localAudioBuf = data;
         m_hasLocalAudio = true;
@@ -473,7 +473,7 @@ void MeetingDialog::removeMember(int userId)
     if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
     m_hasRemoteScreen = false;
     if (m_pVideoDecoderScreen)
-        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_flush", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_reset", Qt::QueuedConnection);
 }
 
 //清空远端摄像头视频
@@ -486,7 +486,7 @@ void MeetingDialog::clearRemoteVideo()
     }
     // 同步清空解码器缓冲区，避免新旧分辨率帧混叠导致雪花
     if (m_pVideoDecoder) {
-        QMetaObject::invokeMethod(m_pVideoDecoder, "slot_flush", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoDecoder, "slot_reset", Qt::QueuedConnection);
     }
 }
 
@@ -627,11 +627,11 @@ void MeetingDialog::on_pb_microphone_clicked()
         return;
     }
     if (m_isMicMuted) {
-        m_pSDLAudioRead->slot_openAudio();
+        m_pSDLAudioRead->startAudio();
         ui->pb_microphone->setText(QString::fromUtf8("关闭麦克风"));
         m_isMicMuted = false;
     } else {
-        m_pSDLAudioRead->slot_closeAudio();
+        m_pSDLAudioRead->stopAudio();
         ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
         m_isMicMuted = true;
     }
@@ -949,7 +949,7 @@ void MeetingDialog::setMutedByHost(bool muted)
     if (muted) {
         // 强制关闭麦克风
         if (m_pSDLAudioRead && !m_isMicMuted) {
-            m_pSDLAudioRead->slot_closeAudio();
+            m_pSDLAudioRead->stopAudio();
             m_isMicMuted = true;
         }
         ui->pb_microphone->setText(QString::fromUtf8("麦克风(已被禁言)"));

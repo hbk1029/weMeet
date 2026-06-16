@@ -1,50 +1,49 @@
-#include"TCPClient.h"
-#include"../Mediator/TCPClientMediator.h"
-#include"def.h"
+#include "TCPClient.h"
+#include "../Mediator/TCPClientMediator.h"
+#include "def.h"
 
 bool TCPClient::initNet() {
 	//加载库
-    WORD version = MAKEWORD(_DEF_VERSION_LOW, _DEF_VERSION_HIGH);
+	WORD version = MAKEWORD(_DEF_VERSION_LOW, _DEF_VERSION_HIGH);
 	WSADATA data = {};
 	int err = WSAStartup(version, &data);
 	if (0 != err) {
 		return false;
 	}
-    if (LOBYTE(data.wVersion) == _DEF_VERSION_LOW && HIBYTE(data.wVersion) == _DEF_VERSION_HIGH) {
-	}
-	else {
+	if (LOBYTE(data.wVersion) != _DEF_VERSION_LOW || HIBYTE(data.wVersion) != _DEF_VERSION_HIGH) {
+		WSACleanup();
 		return false;
 	}
 	//创建套接字
 	m_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if (INVALID_SOCKET == m_sock) {
+		WSACleanup();
 		return false;
-	}
-	else {
 	}
 	//请求建立连接
-    sockaddr_in serverAddr;
-    serverAddr.sin_family = AF_INET;
-    serverAddr.sin_port = htons(_DEF_SERVER_PORT);
-    serverAddr.sin_addr.S_un.S_addr = inet_addr(_DEF_SERVER_IP);
-    err = connect(m_sock, (sockaddr*)&serverAddr, sizeof(serverAddr));
+	sockaddr_in serverAddr;
+	serverAddr.sin_family = AF_INET;
+	serverAddr.sin_port = htons(_DEF_SERVER_PORT);
+	serverAddr.sin_addr.S_un.S_addr = inet_addr(_DEF_SERVER_IP);
+	err = connect(m_sock, (sockaddr*)&serverAddr, sizeof(serverAddr));
 	if (SOCKET_ERROR == err) {
+		closesocket(m_sock);
+		m_sock = INVALID_SOCKET;
+		WSACleanup();
 		return false;
 	}
-	else {
-	}
-	//此时已经可以开始接受数据了
-	//创建一个新的线程, 用来接收数据
-		m_isRunning = 1;  // 重新连接时必须重置（uninitNet 会清零）
+	//创建接收线程
+	m_isRunning = 1;
 	m_hand = (HANDLE)_beginthreadex(nullptr, 0, &RecvThread, this, 0, nullptr);
 	return true;
 }
+
 bool TCPClient::sendData(char* data, int len, long to) {
 	if (!data || len < 0) {
 		return false;
 	}
-    int nSendNum = send(m_sock, (const char*)&len, sizeof(int), 0);
-    if (SOCKET_ERROR == nSendNum) {
+	int nSendNum = send(m_sock, (const char*)&len, sizeof(int), 0);
+	if (SOCKET_ERROR == nSendNum) {
 		return false;
 	}
 	nSendNum = send(m_sock, data, len, 0);
@@ -53,23 +52,24 @@ bool TCPClient::sendData(char* data, int len, long to) {
 	}
 	return true;
 }
+
 void TCPClient::recvData() {
 	while (m_isRunning) {
 		//先接包大小
-        int packLen = 0;
-        int nRecvNum = recv(m_sock, (char*)&packLen, sizeof(int), 0);
-        if (nRecvNum <= 0) {
+		int packLen = 0;
+		int nRecvNum = recv(m_sock, (char*)&packLen, sizeof(int), 0);
+		if (nRecvNum <= 0) {
 			// 0=服务端正常关闭连接, SOCKET_ERROR=异常断开
 			break;
 		}
-        char* recvBuf = new char[packLen];
+		char* recvBuf = new char[packLen];
 		//再接包内容
 		int offset = 0;
-        while (packLen > 0) {
-            nRecvNum = recv(m_sock, recvBuf + offset, packLen, 0);
+		while (packLen > 0) {
+			nRecvNum = recv(m_sock, recvBuf + offset, packLen, 0);
 			if (nRecvNum > 0) {
 				offset += nRecvNum;
-                packLen -= nRecvNum;
+				packLen -= nRecvNum;
 			}
 			else {
 				delete[] recvBuf;
@@ -78,33 +78,39 @@ void TCPClient::recvData() {
 			}
 		}
 		//成功接收, 把数据转发到中介者类
-        m_INetMedia->transmitData(recvBuf, offset, (long)m_sock);
-        delete[] recvBuf; //立即释放
+		m_INetMedia->transmitData(recvBuf, offset, (long)m_sock);
+		delete[] recvBuf; //立即释放
 	}
 	m_isRunning = 0; //确保退出循环后标记为停止
 }
+
 void TCPClient::uninitNet() {
 	m_isRunning = 0;
-	if (m_hand) {
-		if (WAIT_TIMEOUT == WaitForSingleObject(m_hand, 500)) {
-			TerminateThread(m_hand, -1);
-		}
-		CloseHandle(m_hand);
+	// 先 shutdown 让阻塞的 recv() 立即返回，线程自然退出
+	if (m_sock != INVALID_SOCKET) {
+		shutdown(m_sock, SD_BOTH);
 	}
-    if (m_sock && m_sock != INVALID_SOCKET) {
+	if (m_hand) {
+		WaitForSingleObject(m_hand, 3000);
+		CloseHandle(m_hand);
+		m_hand = nullptr;
+	}
+	if (m_sock != INVALID_SOCKET) {
 		closesocket(m_sock);
+		m_sock = INVALID_SOCKET;
 	}
 	WSACleanup();
 }
 
 unsigned __stdcall TCPClient::RecvThread(void* arg) {
 	((TCPClient*)arg)->recvData();
-	return -1;
+	return 0;
 }
 
 TCPClient::TCPClient(INetMediator* pThis) {
 	m_INetMedia = pThis;
 }
+
 TCPClient::~TCPClient() {
 	uninitNet();
 }

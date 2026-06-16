@@ -7,7 +7,6 @@ class TCPClientMediator : public INetMediator {
     Q_OBJECT
 public:
     TCPClientMediator();
-    ~TCPClientMediator();
     //打开网络
     bool openNet() override;
     //关闭网络

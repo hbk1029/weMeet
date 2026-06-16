@@ -11,10 +11,10 @@ OpusEncoder::OpusEncoder(QObject *parent) : QObject(parent),
         qDebug() << "Opus encoder create error:" << opus_strerror(err);
         return;
     }
-    // 启用带内 FEC，配合解码端 fec=1 实现丢包隐藏
     opus_encoder_ctl(m_pEncoder, OPUS_SET_INBAND_FEC(1));
-    // 告知编码器预期 10% 丢包率，优化码率分配和 FEC 数据量
     opus_encoder_ctl(m_pEncoder, OPUS_SET_PACKET_LOSS_PERC(10));
+    // 预分配编码缓冲区，避免每帧 resize
+    m_encodedBuffer.resize(4096);
 }
 
 OpusEncoder::~OpusEncoder()
@@ -29,13 +29,11 @@ void OpusEncoder::slot_encode(QByteArray pcmData)
 {
     int len = pcmData.size();
     if (!m_pEncoder || len < 1920) {
-        static int skipCount = 0;
-        if (++skipCount <= 3)
+        if (++m_encSkipCount <= 3)
             qDebug() << "[OPUS_ENC] skip: enc=" << (m_pEncoder!=nullptr) << " len=" << len;
         return;
     }
 
-    m_encodedBuffer.resize(4096);
     int nbBytes = opus_encode(m_pEncoder,
                                (const opus_int16*)pcmData.constData(),
                                960,
@@ -46,9 +44,9 @@ void OpusEncoder::slot_encode(QByteArray pcmData)
         return;
     }
 
-    static int encCount = 0; encCount++;
-    if (encCount <= 3 || encCount % 100 == 0)
-        TRACE("OPUS_ENC #%d pcm=%dB -> opus=%dB thread=%lu", encCount, len, nbBytes, GetCurrentThreadId());
+    m_encCount++;
+    if (m_encCount <= 3 || m_encCount % 100 == 0)
+        TRACE("OPUS_ENC #%d pcm=%dB -> opus=%dB thread=%lu", m_encCount, len, nbBytes, GetCurrentThreadId());
 
     Q_EMIT sig_encodedData(m_encodedBuffer.left(nbBytes));  // left() 创建子集副本，防止悬空
 }

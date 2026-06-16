@@ -21,13 +21,13 @@ OpusDecoder::~OpusDecoder()
 
 void OpusDecoder::slot_decode(const unsigned char* data, int len)
 {
-    static int callCount = 0; callCount++;
+    m_decCallCount++;
     if (!m_decoder) {
-        if (callCount <= 3) TRACE("OPUS_DEC_ERR no decoder");
+        if (m_decCallCount <= 3) TRACE("OPUS_DEC_ERR no decoder");
         return;
     }
     if (!data || len <= 0) {
-        if (callCount <= 3) TRACE("OPUS_DEC_ERR bad data=%p len=%d", data, len);
+        if (m_decCallCount <= 3) TRACE("OPUS_DEC_ERR bad data=%p len=%d", data, len);
         return;
     }
 
@@ -41,19 +41,19 @@ void OpusDecoder::slot_decode(const unsigned char* data, int len)
                                        sizeof(decodedData) / sizeof(decodedData[0]),
                                        0);
     if (frameSizeDecoded < 0) {
-        static int decErrCount = 0; decErrCount++;
-        if (decErrCount <= 3)
-            TRACE("OPUS_DEC_ERR #%d err=%d len=%d", decErrCount, frameSizeDecoded, len);
+        m_decErrCount++;
+        if (m_decErrCount <= 3)
+            TRACE("OPUS_DEC_ERR #%d err=%d len=%d", m_decErrCount, frameSizeDecoded, len);
         return;
     }
 
     int pcmLen = frameSizeDecoded * sizeof(opus_int16);
-    static int decCount = 0; decCount++;
-    if (decCount <= 5 || decCount % 100 == 0)
-        TRACE("OPUS_DEC #%d opus=%dB -> pcm=%dB thread=%lu", decCount, len, pcmLen, GetCurrentThreadId());
+    m_decCount++;
+    if (m_decCount <= 5 || m_decCount % 100 == 0)
+        TRACE("OPUS_DEC #%d opus=%dB -> pcm=%dB thread=%lu", m_decCount, len, pcmLen, GetCurrentThreadId());
     // 拷贝到 QByteArray 确保跨线程信号安全（深拷贝）
     QByteArray pcm(reinterpret_cast<const char*>(decodedData), pcmLen);
-    if (decCount <= 5)
-        TRACE("OPUS_DEC_EMIT #%d pcmSize=%d", decCount, pcm.size());
+    if (m_decCount <= 5)
+        TRACE("OPUS_DEC_EMIT #%d pcmSize=%d", m_decCount, pcm.size());
     Q_EMIT sig_decodedData(pcm);
 }

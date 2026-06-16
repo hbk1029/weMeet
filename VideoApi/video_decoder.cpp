@@ -34,14 +34,6 @@ VideoDecoder::~VideoDecoder()
     qDebug() << "[VideoDecoder] 已销毁";
 }
 
-// 主线程通过 QMetaObject::invokeMethod 跨线程调用此槽
-void VideoDecoder::slot_decodePacket(QByteArray data)
-{
-    // TCP 降级路径，无采集时间戳
-    slot_decodePacketTs(data, 0);
-}
-
-// 音视频同步：带采集时间戳的解码
 void VideoDecoder::slot_decodePacketTs(QByteArray data, qint64 captureMs)
 {
     // --- 环形缓冲入队（背压控制）---
@@ -57,7 +49,7 @@ void VideoDecoder::slot_decodePacketTs(QByteArray data, qint64 captureMs)
     processQueue();
 }
 
-void VideoDecoder::slot_flush()
+void VideoDecoder::slot_reset()
 {
     qDebug() << "[VideoDecoder] 完全重初始化解码器（切换视频源）";
     // 清空待解码队列

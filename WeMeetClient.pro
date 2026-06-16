@@ -12,8 +12,8 @@ QT += multimedia opengl
 
 LIBS += -lWs2_32 \
     -lopengl32 \
-    $$PWD/AudioApi/opus/libopus.a \
-    $$PWD/AudioApi/speex/lib/libspeexdsp.dll.a -lssp
+    $$PWD/AudioApi/opus/libopus.a -lssp \
+    $$PWD/AudioApi/speex/lib/libspeexdsp.dll.a
 
 INCLUDEPATH += $$PWD/AudioApi \
     $$PWD/AudioApi/opus \

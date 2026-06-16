@@ -71,7 +71,7 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
     // 预分配静音帧
     m_silence = QByteArray(frameSamples * 2, 0);
 
-    // 初始化播放环形缓冲：容量 10 帧 = 200ms
+    // 初始化播放环形缓冲：30 帧（600ms），覆盖 AEC filter 500ms + 缓冲余量
     m_playbackBuf.resize(kPlaybackBufCap * frameSamples);
     m_playbackBuf.fill(0);
     m_pbWriteIdx = 0;
@@ -115,13 +115,6 @@ void AudioDSP::feedPlaybackToAec()
         // 缓冲为空（远端无音频），喂静音帧避免 AEC 内部缓冲区耗尽
         speex_echo_playback(m_pEchoState, reinterpret_cast<const spx_int16_t*>(m_silence.constData()));
     }
-}
-
-void AudioDSP::feedPlaybackSilence(int samples)
-{
-    if (!m_isInit || samples <= 0) return;
-    QByteArray silence(samples * 2, 0);
-    speex_echo_playback(m_pEchoState, reinterpret_cast<const spx_int16_t*>(silence.constData()));
 }
 
 void AudioDSP::processCapture(spx_int16_t* pcm)
@@ -205,7 +198,7 @@ void AudioDSP::applyAGC(spx_int16_t* pcm)
     }
 }
 
-void AudioDSP::processPlaybackSilence(int samples)
+void AudioDSP::enqueuePlaybackSilence(int samples)
 {
     if (!m_isInit || samples <= 0) return;
     QMutexLocker lock(&m_pbMutex);

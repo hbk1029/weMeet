@@ -26,16 +26,12 @@ void OpenGLRender::paintGL()
 {
     glClear(GL_COLOR_BUFFER_BIT);
 
-    // 取帧副本（最小锁范围），所有缩放已在 slot_updateFrame 中完成
-    m_mutex.lock();
     bool hasFrame = m_hasFrame && !m_image.isNull();
     QImage frameCopy;
     if (hasFrame) frameCopy = m_image;
-    m_mutex.unlock();
 
     QPainter painter(this);
     if (hasFrame) {
-        // 图像已预缩放至 widget 尺寸，直接绘制（无 CPU 缩放开销）
         painter.drawImage(rect(), frameCopy);
     } else {
         painter.fillRect(rect(), QColor(0x1A, 0x1A, 0x2E));
@@ -53,27 +49,21 @@ void OpenGLRender::slot_updateFrame(QImage img)
 {
     if (img.isNull()) return;
 
-    // 预缩放：SmoothTransformation 质量高但在主线程 slot 中执行不阻塞 GL 渲染
-    // paintGL 只负责绘制已缩放的图像，保持 60fps 流畅
     QSize sz = size();
     if (sz.width() > 0 && sz.height() > 0
         && (img.width() != sz.width() || img.height() != sz.height())) {
         img = img.scaled(sz, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
 
-    m_mutex.lock();
     m_image = img;
     m_hasFrame = true;
-    m_mutex.unlock();
     update();
 }
 
 void OpenGLRender::slot_clearFrame()
 {
-    m_mutex.lock();
     m_image = QImage();
     m_hasFrame = false;
-    m_mutex.unlock();
     update();
 }
 

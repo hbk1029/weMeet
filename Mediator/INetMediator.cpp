@@ -1,8 +1,6 @@
-﻿#include"INetMediator.h"
+#include "INetMediator.h"
+#include "../Net/INet.h"
 
-INetMediator::INetMediator(): m_INet(nullptr) {
+INetMediator::INetMediator() {}
 
-}
-INetMediator::~INetMediator() {
-
-}
+INetMediator::~INetMediator() = default;

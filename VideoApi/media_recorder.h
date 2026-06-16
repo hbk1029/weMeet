@@ -5,6 +5,7 @@
 #include <QThread>
 #include <QImage>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <atomic>
 
 // 抑制 GCC 8.x + FFmpeg 的 SSE 内联函数声明冲突
@@ -61,7 +62,7 @@ private:
     bool initMuxer(const QString &filePath);
     bool initAudioEncoder();
     bool initVideoEncoder();
-    void drainEncoders();
+    void flushEncoders();  // 停止录制时收走编码器残留帧
     void closeAll();
     void writeEncodedPacket(AVPacket *pkt, AVStream *stream);
 
@@ -81,12 +82,20 @@ private:
     uint8_t         *m_pVideoFrameBuf = nullptr;
     AVPacket         m_pkt;                    // 复用，每帧 pack/unref
 
-    // PTS: 音频帧计数器（20ms 均匀, AAC 编码器不抱怨）+ 视频墙钟（A/V 同步）
-    int64_t  m_audioPts = 0;
-    qint64   m_startTimeMs = 0;  // 录制起始墙钟，视频 PTS 基准
+    // PTS: 音频帧计数器 + 视频用 QElapsedTimer 单调时钟（不受 NTP 校时影响）
+    int64_t m_audioPts = 0;
+    QElapsedTimer m_elapsedTimer;
+    bool m_headerWritten = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer
 
     QString  m_filePath;
     QByteArray m_audioBuffer;  // PCM 累积缓冲：每次 960 samples 输入攒够 1024 再送 AAC 编码器
+
+    // 日志计数器（成员变量替代 static，多次录制可重置）
+    int m_vidFrameCount = 0, m_vidSendErrCount = 0, m_vidRecvErrCount = 0;
+    int m_audioFrameCount = 0, m_aacPktCount = 0, m_audioSkipCount = 0;
+    int m_audioSzErrCount = 0, m_swrErrCount = 0, m_audioSendErrCount = 0, m_audioRecvErrCount = 0;
+    int m_writeErrCount = 0;
+
     static constexpr int AUDIO_SAMPLE_RATE = 48000;
     static constexpr int AUDIO_CHANNELS = 1;
     static constexpr int AUDIO_FRAME_SAMPLES = 960;   // 输入帧大小 20ms@48kHz（外部接口）

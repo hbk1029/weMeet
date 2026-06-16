@@ -38,14 +38,12 @@ public:
      * 也可在远端静音时外部显式调用补充静音帧 */
     void feedPlaybackToAec();
 
-    /* 喂入静音帧作为回声参考（环形缓冲为空时自动补充） */
-    void feedPlaybackSilence(int samples);
+    /* 往环形缓冲写入静音帧（远端无音频时自动补充，作为 AEC 回声参考） */
+    void enqueuePlaybackSilence(int samples);
 
     void reset();
     void destroy();
     bool isInit() const { return m_isInit; }
-
-    void processPlaybackSilence(int samples);
 
 private:
     SpeexEchoState*       m_pEchoState = nullptr;
@@ -59,7 +57,7 @@ private:
     float m_agcGain = 1.0f;
     void applyAGC(spx_int16_t* pcm);
 
-    // 播放环形缓冲：容量 30 帧（600ms），覆盖 AEC filter 500ms + 缓冲余量
+    // 播放环形缓冲：30 帧（600ms），覆盖 AEC filter 500ms + 缓冲余量
     static constexpr int kPlaybackBufCap = 30;
     QVector<spx_int16_t> m_playbackBuf;
     int m_pbWriteIdx = 0;

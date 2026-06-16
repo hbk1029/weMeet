@@ -1,6 +1,7 @@
 #include "sdl_audio_read.h"
 #include "audio_dsp.h"
 #include "tracelog.h"
+#include <QDebug>
 using namespace std;
 
 #ifdef USE_SDL2
@@ -10,8 +11,9 @@ SDLAudioRead::SDLAudioRead(QObject *parent)
     , m_dev(0)
     , m_isOpen(false)
 {
-    if (SDL_Init(SDL_INIT_AUDIO) < 0) {
-        qDebug() << "SDLAudioRead: Failed to initialize SDL:" << SDL_GetError();
+    // SDL_InitSubSystem 引用计数，多个音频对象可独立管理生命周期
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
+        qDebug() << "SDLAudioRead: Failed to initialize SDL audio:" << SDL_GetError();
         return;
     }
 
@@ -28,7 +30,7 @@ SDLAudioRead::SDLAudioRead(QObject *parent)
     m_dev = SDL_OpenAudioDevice(NULL, 1, &desiredSpec, &obtainedSpec, 0);
     if (m_dev == 0) {
         qDebug() << "SDLAudioRead: Failed to open audio device:" << SDL_GetError();
-        SDL_Quit();
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return;
     }
 }
@@ -41,7 +43,7 @@ SDLAudioRead::~SDLAudioRead()
     if (m_dev != 0) {
         SDL_CloseAudioDevice(m_dev);
     }
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
@@ -49,9 +51,8 @@ void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
     SDLAudioRead *audio = (SDLAudioRead *)userdata;
     if (len < 1920) return;
 
-    static int cbCount = 0;
-    cbCount++;
-    if (cbCount <= 3) TRACE("AUDIO_CAP cb #%d len=%d thread=%lu", cbCount, len, GetCurrentThreadId());
+    audio->m_cbCount++;
+    if (audio->m_cbCount <= 3) TRACE("AUDIO_CAP cb #%d len=%d thread=%lu", audio->m_cbCount, len, GetCurrentThreadId());
 
     // DSP 处理：AEC 回声消除 + 降噪（原地修改 PCM）
     // feedPlaybackToAec 在 processCapture 内部自动调用，确保播放参考先于采集消费
@@ -59,25 +60,25 @@ void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
         audio->m_pDSP->processCapture(reinterpret_cast<spx_int16_t*>(stream));
     }
 
-    if (cbCount % 100 == 0)
-        qDebug() << "[AUDIO_CAP] cb=" << cbCount << " len=" << len << " STATUS=SEND";
+    if (audio->m_cbCount % 100 == 0)
+        qDebug() << "[AUDIO_CAP] cb=" << audio->m_cbCount << " len=" << len << " STATUS=SEND";
 
     QByteArray sendBuffer((char*)stream, len);
     // 音视频同步：记录采集时间戳
     if (audio->m_pCaptureMs && audio->m_pClock) {
         audio->m_pCaptureMs->store(audio->m_pClock->elapsed(), memory_order_release);
     }
-    Q_EMIT audio->SIG_sendAudioFrame(sendBuffer);
+    Q_EMIT audio->sig_sendAudioFrame(sendBuffer);
 }
 
-void SDLAudioRead::slot_openAudio()
+void SDLAudioRead::startAudio()
 {
     if (m_isOpen) return;
     SDL_PauseAudioDevice(m_dev, 0);
     m_isOpen = true;
 }
 
-void SDLAudioRead::slot_closeAudio()
+void SDLAudioRead::stopAudio()
 {
     if (!m_isOpen) return;
     SDL_PauseAudioDevice(m_dev, 1);

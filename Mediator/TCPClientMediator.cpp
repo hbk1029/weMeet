@@ -1,6 +1,6 @@
-#include"TCPClientMediator.h"
-#include"../Net/TCPClient.h"
-#include"../Net/def.h"
+#include "TCPClientMediator.h"
+#include "../Net/TCPClient.h"
+#include "../Net/def.h"
 #include <QDebug>
 
 //打开网络
@@ -24,7 +24,5 @@ void TCPClientMediator::transmitData(char* data, int len, long from) {
 }
 
 TCPClientMediator::TCPClientMediator() {
-    m_INet = new TCPClient(this);
-}
-TCPClientMediator::~TCPClientMediator() {
+    m_INet = std::unique_ptr<TCPClient>(new TCPClient(this));
 }

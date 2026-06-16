@@ -97,13 +97,16 @@ void UDPClient::recvData()
 // 反初始化：停止接收线程，关闭 socket
 void UDPClient::uninitNet()
 {
-    m_isRunning = 0; // 通知 recvData 循环退出
+    m_isRunning = 0;
 
-    // 等待接收线程结束，超时则强制终止
+    // 先 shutdown 接收端，让阻塞的 recvfrom() 立即返回，线程自然退出
+    if (m_sock != INVALID_SOCKET) {
+        shutdown(m_sock, SD_RECEIVE);
+    }
+
+    // 等待接收线程结束
     if (m_hand) {
-        if (WAIT_TIMEOUT == WaitForSingleObject(m_hand, 500)) {
-            TerminateThread(m_hand, -1);
-        }
+        WaitForSingleObject(m_hand, 3000);
         CloseHandle(m_hand);
         m_hand = nullptr;
     }

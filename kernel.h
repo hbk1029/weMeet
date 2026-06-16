@@ -116,6 +116,8 @@ private:
     unsigned int generateSsrc();  // 生成 30 位随机 SSRC
     void initRtcpManager();       // 入会后启动 RTCP
     void cleanupRtcp();           // 退出/结束会议时清理 RTCP
+    void ensureUdpReady();        // 按需启动 UDP（3 个会议入口复用）
+    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);  // 注册远端 RTP 流回调
 
 
 public slots:

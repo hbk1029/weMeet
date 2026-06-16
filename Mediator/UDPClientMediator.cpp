@@ -7,8 +7,8 @@
 
 UDPClientMediator::UDPClientMediator()
 {
-    m_INet = new UDPClient(this);
-    m_pUDPClient = static_cast<UDPClient*>(m_INet);
+    m_INet = std::unique_ptr<UDPClient>(new UDPClient(this));
+    m_pUDPClient = static_cast<UDPClient*>(m_INet.get());
 }
 
 UDPClientMediator::~UDPClientMediator() { closeNet(); }
@@ -27,36 +27,6 @@ bool UDPClientMediator::openNet() {
 
 void UDPClientMediator::closeNet() {
     m_INet->uninitNet();
-}
-
-// ---- RTP 头字段提取（大端序）----
-unsigned int UDPClientMediator::readRtpSsrc(const unsigned char* data, int len) {
-    if (len < 12) return 0;
-    return (static_cast<unsigned int>(data[8]) << 24)
-         | (static_cast<unsigned int>(data[9]) << 16)
-         | (static_cast<unsigned int>(data[10]) << 8)
-         | data[11];
-}
-unsigned int UDPClientMediator::readRtpTs(const unsigned char* data, int len) {
-    if (len < 8) return 0;
-    return (static_cast<unsigned int>(data[4]) << 24)
-         | (static_cast<unsigned int>(data[5]) << 16)
-         | (static_cast<unsigned int>(data[6]) << 8)
-         | data[7];
-}
-unsigned short UDPClientMediator::readRtpSeq(const unsigned char* data, int len) {
-    if (len < 4) return 0;
-    return (static_cast<unsigned short>(data[2]) << 8) | data[3];
-}
-unsigned char UDPClientMediator::readRtpPt(const unsigned char* data, int len) {
-    if (len < 2) return 0;
-    return data[1] & 0x7F;
-}
-bool UDPClientMediator::isRtcpPacket(const unsigned char* data, int len) {
-    if (len < 2) return false;
-    unsigned char pt = data[1] & 0x7F;
-    // RTCP PT range: 200-204
-    return (pt >= 200 && pt <= 204);
 }
 
 // 发送 RTP 包（UDP sendto，非阻塞，直接发送）

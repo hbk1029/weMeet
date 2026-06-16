@@ -36,11 +36,10 @@ public:
 
 public slots:
     // 主线程投递编码数据（通过 QMetaObject::invokeMethod 跨线程调用）
-    void slot_decodePacket(QByteArray data);
-    // 音视频同步：带采集时间戳的解码（TCP 降级路径用 slot_decodePacket, captureMs=0）
-    void slot_decodePacketTs(QByteArray data, qint64 captureMs);
-    // 清空解码器内部缓冲区（切换视频源时调用，避免新旧分辨率帧混叠）
-    void slot_flush();
+    // captureMs: 发送端采集时间戳（TCP 降级路径传 0）
+    void slot_decodePacketTs(QByteArray data, qint64 captureMs = 0);
+    // 释放解码器回到未初始化状态（切换视频源时调用，避免新旧分辨率帧混叠）
+    void slot_reset();
 
 signals:
     // Worker 线程解码完成后发射，QImage 跨线程安全深拷贝

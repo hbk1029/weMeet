@@ -2,10 +2,10 @@
 
 #define _WINSOCK_DEPRECATED_NO_WARNINGS
 
-#include<WinSock2.h>
-#include<iostream>
-#include<process.h>
-using namespace std;
+#include <WinSock2.h>
+#include <iostream>
+#include <process.h>
+#include <atomic>
 
 class INetMediator;
 
@@ -16,15 +16,12 @@ public:
 	virtual void recvData() = 0;
 	virtual void uninitNet() = 0;
 
-	INet() : m_sock(INVALID_SOCKET), m_isRunning(1), m_hand(nullptr), m_INetMedia(nullptr) {
+	INet() : m_sock(INVALID_SOCKET), m_isRunning(1), m_hand(nullptr), m_INetMedia(nullptr) {}
+	virtual ~INet() = default;
 
-	}
-	virtual ~INet() {
-		
-	}
 public:
 	SOCKET m_sock;
-	int m_isRunning;
+	std::atomic<int> m_isRunning;
 	HANDLE m_hand;
 	INetMediator* m_INetMedia;
 };
