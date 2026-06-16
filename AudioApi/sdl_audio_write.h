@@ -38,7 +38,7 @@ public:
     void startAudio();
     void stopAudio();
     // 音视频同步：接收远端音频（TCP 降级路径传 captureMs=0）
-    void recvRemoteAudio(const char* data, int len, qint64 captureMs = 0);
+    void recvRemoteAudio(QByteArray data, qint64 captureMs = 0);
 
 public slots:
     void slot_playAudioFrame(QByteArray recvBuffer);
@@ -57,7 +57,6 @@ private:
     atomic<qint64> m_currentPlaybackMs{0};
     qint64 m_pendingCaptureMs = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费
     int m_rxCount = 0;
-    int m_enqDbgCount = 0;
     int m_enqCount = 0;
     int m_playCbCount = 0;
     static constexpr int kMaxQueueSize = 15;  // 最大缓冲 15 帧 = 300ms，吸收 TCP 视频帧引发的音频抖动

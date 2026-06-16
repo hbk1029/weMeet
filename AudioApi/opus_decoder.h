@@ -18,7 +18,7 @@ signals:
     void sig_decodedData(QByteArray pcm);
 
 public slots:
-    void slot_decode(const unsigned char* data, int len);
+    void slot_decode(QByteArray data);
 
 private:
     ::OpusDecoder* m_decoder;

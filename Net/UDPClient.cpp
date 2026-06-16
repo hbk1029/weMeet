@@ -1,6 +1,7 @@
 #include "UDPClient.h"
 #include "../Mediator/INetMediator.h"
 #include <cstring>
+#include <process.h>
 using namespace std;
 
 // 构造函数：保存中介者指针，初始化成员

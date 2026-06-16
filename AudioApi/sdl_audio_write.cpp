@@ -125,28 +125,24 @@ void SDLAudioWrite::stopAudio()
     { lock_guard<mutex> lck(m_mutex); m_audioQueue.clear(); }
 }
 
-void SDLAudioWrite::recvRemoteAudio(const char* data, int len, qint64 captureMs)
+void SDLAudioWrite::recvRemoteAudio(QByteArray data, qint64 captureMs)
 {
-    if (!data || len <= 0) return;
+    if (data.isEmpty()) return;
     m_rxCount++;
     if (m_rxCount <= 3 || m_rxCount % 100 == 0) {
         int qsz;
         { lock_guard<mutex> lck(m_mutex); qsz = (int)m_audioQueue.size(); }
-        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld thread=%lu", m_rxCount, len, qsz, captureMs, GetCurrentThreadId());
+        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld thread=%lu", m_rxCount, data.size(), qsz, captureMs, GetCurrentThreadId());
     }
     // 音视频同步：暂存采集时间戳，slot_playAudioFrame 入队时消费
     m_pendingCaptureMs = captureMs;
     if (m_pOpusDecoder) {
-        m_pOpusDecoder->slot_decode((const unsigned char*)data, len);
+        m_pOpusDecoder->slot_decode(data);
     }
 }
 
 void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer)
 {
-    m_enqDbgCount++;
-    if (m_enqDbgCount <= 5)
-        TRACE("AUDIO_ENQ_ENTER #%d isOpen=%d size=%d capMs=%lld",
-              m_enqDbgCount, (int)m_isOpen, recvBuffer.size(), m_pendingCaptureMs);
     if (!m_isOpen) return;
     lock_guard<mutex> lck(m_mutex);
     // 队列无上限会导致延迟持续累积，超过阈值丢弃最旧帧
@@ -158,9 +154,9 @@ void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer)
     frame.captureMs = m_pendingCaptureMs;
     m_audioQueue.push_back(frame);
     m_enqCount++;
-    if (m_enqCount <= 3 || m_enqCount % 100 == 0)
-        TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld",
-              m_enqCount, (int)m_audioQueue.size(), m_pendingCaptureMs);
+    if (m_enqCount <= 5 || m_enqCount % 100 == 0)
+        TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld isOpen=%d",
+              m_enqCount, (int)m_audioQueue.size(), m_pendingCaptureMs, (int)m_isOpen);
 }
 
 #endif // USE_SDL2

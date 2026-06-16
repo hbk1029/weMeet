@@ -19,7 +19,7 @@ SDLAudioRead::SDLAudioRead(QObject *parent)
 
     SDL_AudioSpec desiredSpec;
     SDL_AudioSpec obtainedSpec;
-    SDL_memset(&desiredSpec, 0, sizeof(desiredSpec));
+    SDL_zero(desiredSpec);
     desiredSpec.freq = 48000;
     desiredSpec.format = AUDIO_S16LSB;
     desiredSpec.channels = 1;
@@ -61,7 +61,7 @@ void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
     }
 
     if (audio->m_cbCount % 100 == 0)
-        qDebug() << "[AUDIO_CAP] cb=" << audio->m_cbCount << " len=" << len << " STATUS=SEND";
+        TRACE("AUDIO_CAP cb #%d len=%d STATUS=SEND", audio->m_cbCount, len);
 
     QByteArray sendBuffer((char*)stream, len);
     // 音视频同步：记录采集时间戳

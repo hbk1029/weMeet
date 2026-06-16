@@ -1,6 +1,7 @@
 #include "TCPClient.h"
 #include "../Mediator/TCPClientMediator.h"
 #include "def.h"
+#include <process.h>
 
 bool TCPClient::initNet() {
 	//加载库

@@ -162,8 +162,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
 
     auto audioCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
-            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(
-                payload.constData(), payload.size(), captureMs);
+            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(payload, captureMs);
         }
     };
     udp->registerSsrc(ssrcAudio, audioCb, nullptr);
@@ -886,7 +885,7 @@ void Kernel::dealMeetingAudioNotify(char* data, int len, long from) {
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     m_audioRecvCount++;
     if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite() && rq->dataLen > 0) {
-        m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(rq->data, rq->dataLen);
+        m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(QByteArray(rq->data, rq->dataLen));
     }
 }
 

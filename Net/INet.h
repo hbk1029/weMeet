@@ -3,8 +3,6 @@
 #define _WINSOCK_DEPRECATED_NO_WARNINGS
 
 #include <WinSock2.h>
-#include <iostream>
-#include <process.h>
 #include <atomic>
 
 class INetMediator;

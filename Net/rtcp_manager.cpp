@@ -3,7 +3,7 @@
 #include "byte_order.h"
 #include "def.h"
 #include <cstring>
-#include <cstdio>
+#include <QDebug>
 #include <chrono>
 using namespace std;
 
@@ -326,8 +326,9 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation(unsigned int remoteSsrc)
                     dec.ssrc = ssrc;
                     dec.recommendedBitrate = newRate;
                     s.consecutiveHiLoss = 0;
-                    fprintf(stderr, "[RTCP_ADAPT] ssrc=%u loss=%.2f%% bitrate %d→%d (decrease)\n",
-                            ssrc, lossRate * 100.0f, s.currentBitrate, newRate);
+                    qDebug() << "[RTCP_ADAPT] ssrc=" << ssrc
+                             << "loss=" << lossRate * 100.0f << "% bitrate"
+                             << s.currentBitrate << "→" << newRate << "(decrease)";
                     return dec;  // 一次只调整一个流
                 }
                 s.consecutiveHiLoss = 0;
@@ -347,8 +348,9 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation(unsigned int remoteSsrc)
                     dec.ssrc = ssrc;
                     dec.recommendedBitrate = newRate;
                     s.consecutiveLoLoss = 0;
-                    fprintf(stderr, "[RTCP_ADAPT] ssrc=%u loss=%.2f%% bitrate %d→%d (increase)\n",
-                            ssrc, lossRate * 100.0f, s.currentBitrate, newRate);
+                    qDebug() << "[RTCP_ADAPT] ssrc=" << ssrc
+                             << "loss=" << lossRate * 100.0f << "% bitrate"
+                             << s.currentBitrate << "→" << newRate << "(increase)";
                     return dec;
                 }
                 s.consecutiveLoLoss = 0;
