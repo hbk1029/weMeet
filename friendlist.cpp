@@ -9,8 +9,8 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QCoreApplication>
 #include <QDir>
+#include <QStandardPaths>
 
 FriendList::FriendList(QWidget *parent)
     : QWidget(parent), ui(new Ui::FriendList), m_iconId(8)
@@ -298,7 +298,7 @@ void FriendList::updateMeetingStatus(QString meetingId, bool isActive)
 
 void FriendList::loadMeetingHistory()
 {
-    QString filePath = QCoreApplication::applicationDirPath() + "/records/meeting_history.json";
+    QString filePath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/records/meeting_history.json";
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
         return;  // 首次启动无历史文件，正常情况
@@ -326,7 +326,7 @@ void FriendList::loadMeetingHistory()
 
 void FriendList::saveMeetingHistory()
 {
-    QString dirPath = QCoreApplication::applicationDirPath() + "/records/";
+    QString dirPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/records/";
     QDir().mkpath(dirPath);  // 确保目录存在
 
     QJsonArray arr;

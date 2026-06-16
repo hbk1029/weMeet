@@ -1,8 +1,9 @@
 #pragma once
 #include"INet.h"
 #include"../ThreadPool/ThreadPool.h"
-#include"common.h"
 #include <set>
+#include <unordered_map>
+#include <vector>
 using namespace std;
 
 class TCPServer : public INet {

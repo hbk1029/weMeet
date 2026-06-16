@@ -37,8 +37,12 @@ public:
     qint64 currentPlaybackTimeMs() const { return m_currentPlaybackMs.load(memory_order_acquire); }
     void startAudio();
     void stopAudio();
-    // 音视频同步：接收远端音频（TCP 降级路径传 captureMs=0）
-    void recvRemoteAudio(QByteArray data, qint64 captureMs = 0);
+    // 音视频同步：接收远端音频（TCP 降级路径传 ssrc=0）
+    void recvRemoteAudio(QByteArray data, qint64 captureMs = 0, unsigned int ssrc = 0);
+
+signals:
+    // 远端解码 PCM → MeetingDialog 录制混音（携带 SSRC 区分多路说话者）
+    void sig_remotePcmForMix(QByteArray pcm, unsigned int ssrc);
 
 public slots:
     void slot_playAudioFrame(QByteArray recvBuffer);
@@ -56,6 +60,7 @@ private:
     // 音视频同步：当前播放帧的采集时间戳 ms（由音频回调更新，主线程读取）
     atomic<qint64> m_currentPlaybackMs{0};
     qint64 m_pendingCaptureMs = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费
+    unsigned int m_pendingSsrc = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费
     int m_rxCount = 0;
     int m_enqCount = 0;
     int m_playCbCount = 0;

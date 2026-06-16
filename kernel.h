@@ -10,7 +10,6 @@
 #include<memory>
 #include<QObject>
 #include<QTimer>
-#include"common.h"
 #include"meetingdialog.h"
 #include"addfrienddialog.h"
 #include"friendrequestdialog.h"

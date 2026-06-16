@@ -1,5 +1,9 @@
 #include"ThreadPool.h"
-#include"../common.h"
+#include <iostream>
+#include <cstring>
+#include <signal.h>
+#include <unistd.h>
+using namespace std;
 
 ThreadPool::ThreadPool(int thread_max, int thread_min, int queue_max) {
     //线程管理

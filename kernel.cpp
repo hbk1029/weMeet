@@ -11,6 +11,8 @@
 #include<QTimer>
 #include<QInputDialog>
 #include<QTime>
+#include<QMessageBox>
+#include<QDebug>
 using namespace std;
 
 Kernel::Kernel(QObject *parent) :
@@ -160,9 +162,9 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     m_ssrcToUserId[ssrcCamera] = userId;
     m_ssrcToUserId[ssrcScreen] = userId;
 
-    auto audioCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
+    auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
-            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(payload, captureMs);
+            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(payload, captureMs, ssrc);
         }
     };
     udp->registerSsrc(ssrcAudio, audioCb, nullptr);

@@ -60,10 +60,11 @@ private slots:
 
 private:
     bool initMuxer(const QString &filePath);
-    bool initAudioEncoder();
-    bool initVideoEncoder();
-    void flushEncoders();  // 停止录制时收走编码器残留帧
-    void closeAll();
+    bool ensureAudioEncoder();   // 首次创建，后续复用（避免重复 avcodec_open2）
+    bool ensureVideoEncoder();
+    void flushEncoders();
+    void closeMuxer();           // 停止录制时关文件+写trailer，保留编码器
+    void destroyAll();           // 析构时彻底释放所有 FFmpeg 资源
     void writeEncodedPacket(AVPacket *pkt, AVStream *stream);
 
     QThread *m_pWorkerThread;
@@ -88,7 +89,8 @@ private:
     bool m_headerWritten = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer
 
     QString  m_filePath;
-    QByteArray m_audioBuffer;  // PCM 累积缓冲：每次 960 samples 输入攒够 1024 再送 AAC 编码器
+    QByteArray m_audioBuffer;  // PCM 累积缓冲：960→1024 samples
+    int m_audioBufOffset = 0;   // 读游标，避免频繁 remove(0,n) 搬运数据
 
     // 日志计数器（成员变量替代 static，多次录制可重置）
     int m_vidFrameCount = 0, m_vidSendErrCount = 0, m_vidRecvErrCount = 0;

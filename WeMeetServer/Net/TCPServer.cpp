@@ -1,6 +1,11 @@
  #include"TCPServer.h"
-#include"common.h"
 #include"def.h"
+#include<iostream>
+#include<cstring>
+#include<fcntl.h>
+#include<unistd.h>
+#include<sys/epoll.h>
+#include<arpa/inet.h>
 #include"../ThreadPool/ThreadPool.h"
 #include"../Kernel/Kernel.h"
 using namespace std;

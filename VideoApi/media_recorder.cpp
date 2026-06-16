@@ -37,6 +37,7 @@ MediaRecorder::~MediaRecorder()
     delete m_pWorkerThread;
     m_pWorkerThread = nullptr;
 
+    destroyAll();
     av_packet_unref(&m_pkt);
 }
 
@@ -83,6 +84,7 @@ void MediaRecorder::slot_startRecording(const QString &filePath)
     // 重置状态和计数器
     m_filePath = filePath;
     m_audioBuffer.clear();
+    m_audioBufOffset = 0;
     m_audioPts = 0;
     m_elapsedTimer.start();
     m_vidFrameCount = m_vidSendErrCount = m_vidRecvErrCount = 0;
@@ -92,19 +94,19 @@ void MediaRecorder::slot_startRecording(const QString &filePath)
 
     if (!initMuxer(filePath)) {
         qDebug() << "[MediaRecorder] initMuxer 失败";
-        closeAll();
+        closeMuxer();
         Q_EMIT sig_recordingError("无法创建录制文件: " + filePath);
         return;
     }
-    if (!initAudioEncoder()) {
-        qDebug() << "[MediaRecorder] initAudioEncoder 失败";
-        closeAll();
+    if (!ensureAudioEncoder()) {
+        qDebug() << "[MediaRecorder] ensureAudioEncoder 失败";
+        closeMuxer();
         Q_EMIT sig_recordingError("无法初始化 AAC 音频编码器");
         return;
     }
-    if (!initVideoEncoder()) {
-        qDebug() << "[MediaRecorder] initVideoEncoder 失败";
-        closeAll();
+    if (!ensureVideoEncoder()) {
+        qDebug() << "[MediaRecorder] ensureVideoEncoder 失败";
+        closeMuxer();
         Q_EMIT sig_recordingError("无法初始化 H.264 视频编码器");
         return;
     }
@@ -113,7 +115,7 @@ void MediaRecorder::slot_startRecording(const QString &filePath)
     int ret = avformat_write_header(m_pFmtCtx, nullptr);
     if (ret < 0) {
         qDebug() << "[MediaRecorder] avformat_write_header 错误:" << ret;
-        closeAll();
+        closeMuxer();
         Q_EMIT sig_recordingError("写入录制文件头失败");
         return;
     }
@@ -130,7 +132,7 @@ void MediaRecorder::slot_stopRecording()
 
     m_isRecording.store(false);
     flushEncoders();
-    closeAll();
+    closeMuxer();
 
     qDebug() << "[MediaRecorder] 录制已停止:" << m_filePath;
     Q_EMIT sig_recordingStopped(m_filePath);
@@ -153,12 +155,19 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
         return;
     }
 
+    // 紧凑：如果游标已推进过半且无剩余数据，复位到缓冲区开头
+    if (m_audioBufOffset > 0 && m_audioBuffer.size() == m_audioBufOffset) {
+        m_audioBuffer.clear();
+        m_audioBufOffset = 0;
+    }
+
     m_audioBuffer.append(pcmData.constData(), expectedSize);
 
     const int aacFrameBytes = AAC_FRAME_SAMPLES * 2;
 
-    while (m_audioBuffer.size() >= aacFrameBytes) {
-        const int16_t *s16Buf = reinterpret_cast<const int16_t*>(m_audioBuffer.constData());
+    while (m_audioBuffer.size() - m_audioBufOffset >= aacFrameBytes) {
+        const int16_t *s16Buf = reinterpret_cast<const int16_t*>(
+            m_audioBuffer.constData() + m_audioBufOffset);
 
         av_frame_make_writable(m_pAudioFrame);
         m_pAudioFrame->nb_samples = AAC_FRAME_SAMPLES;
@@ -170,7 +179,7 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
             if (converted < 0) {
                 if (++m_swrErrCount <= 3)
                     TRACE("MEDIA_REC swr_convert 错误: %d", converted);
-                m_audioBuffer.remove(0, aacFrameBytes);
+                m_audioBufOffset += aacFrameBytes;
                 continue;
             }
         }
@@ -180,14 +189,15 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
 
         m_audioFrameCount++;
         if (m_audioFrameCount <= 5 || m_audioFrameCount % 50 == 0)
-            TRACE("MEDIA_REC 音频帧 #%d pts=%lld acc=%lld buf=%d",
-                  m_audioFrameCount, m_pAudioFrame->pts, m_audioPts, m_audioBuffer.size());
+            TRACE("MEDIA_REC 音频帧 #%d pts=%lld acc=%lld buf=%d off=%d",
+                  m_audioFrameCount, m_pAudioFrame->pts, m_audioPts,
+                  (int)m_audioBuffer.size(), m_audioBufOffset);
 
         int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
         if (ret < 0) {
             if (++m_audioSendErrCount <= 3)
                 TRACE("MEDIA_REC 音频 send_frame 错误: %d", ret);
-            m_audioBuffer.remove(0, aacFrameBytes);
+            m_audioBufOffset += aacFrameBytes;
             break;
         }
 
@@ -208,7 +218,7 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
             writeEncodedPacket(&m_pkt, m_pAudioStream);
         }
 
-        m_audioBuffer.remove(0, aacFrameBytes);
+        m_audioBufOffset += aacFrameBytes;
     }
 }
 
@@ -219,9 +229,12 @@ void MediaRecorder::slot_writeVideoFrame(QImage image)
 
     if (image.isNull()) return;
 
-    // BGRA → YUV420P，统一缩放到录制分辨率
-    QImage src = image.convertToFormat(QImage::Format_RGB32);
-    src = src.scaled(VIDEO_WIDTH, VIDEO_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    // BGRA → YUV420P，仅必要时才做格式转换和缩放（QImage 隐式共享，赋值零拷贝）
+    QImage src = image;
+    if (src.format() != QImage::Format_RGB32)
+        src = src.convertToFormat(QImage::Format_RGB32);
+    if (src.width() != VIDEO_WIDTH || src.height() != VIDEO_HEIGHT)
+        src = src.scaled(VIDEO_WIDTH, VIDEO_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
     const uint8_t *srcData[1] = { src.constBits() };
     int srcStride[1] = { (int)src.bytesPerLine() };
@@ -303,8 +316,13 @@ bool MediaRecorder::initMuxer(const QString &filePath)
     return true;
 }
 
-bool MediaRecorder::initAudioEncoder()
+bool MediaRecorder::ensureAudioEncoder()
 {
+    if (m_pAudioEncCtx) {  // 已有编码器，直接复用
+        avcodec_flush_buffers(m_pAudioEncCtx);
+        avcodec_parameters_from_context(m_pAudioStream->codecpar, m_pAudioEncCtx);
+        return true;
+    }
     if (!m_pAudioStream) return false;
 
     AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
@@ -374,8 +392,13 @@ bool MediaRecorder::initAudioEncoder()
     return true;
 }
 
-bool MediaRecorder::initVideoEncoder()
+bool MediaRecorder::ensureVideoEncoder()
 {
+    if (m_pVideoEncCtx) {  // 已有编码器，直接复用
+        avcodec_flush_buffers(m_pVideoEncCtx);
+        avcodec_parameters_from_context(m_pVideoStream->codecpar, m_pVideoEncCtx);
+        return true;
+    }
     if (!m_pVideoStream) return false;
 
     AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_H264);
@@ -484,14 +507,34 @@ void MediaRecorder::writeEncodedPacket(AVPacket *pkt, AVStream *stream)
     }
 }
 
-void MediaRecorder::closeAll()
+void MediaRecorder::closeMuxer()
 {
-    // 仅在 header 写入成功后才写 trailer（否则会崩溃）
     if (m_pFmtCtx && m_headerWritten) {
         av_write_trailer(m_pFmtCtx);
     }
     if (m_pFmtCtx && m_pFmtCtx->pb) {
         avio_closep(&m_pFmtCtx->pb);
+    }
+    if (m_pFmtCtx) {
+        avformat_free_context(m_pFmtCtx);
+        m_pFmtCtx = nullptr;
+    }
+
+    m_audioBuffer.clear();
+    m_audioBufOffset = 0;
+    m_headerWritten = false;
+    m_pAudioStream = nullptr;
+    m_pVideoStream = nullptr;
+}
+
+void MediaRecorder::destroyAll()
+{
+    // 先确保 muxer 已关闭
+    if (m_pFmtCtx) {
+        if (m_headerWritten) av_write_trailer(m_pFmtCtx);
+        if (m_pFmtCtx->pb) avio_closep(&m_pFmtCtx->pb);
+        avformat_free_context(m_pFmtCtx);
+        m_pFmtCtx = nullptr;
     }
 
     if (m_pSwsCtx)      { sws_freeContext(m_pSwsCtx); m_pSwsCtx = nullptr; }
@@ -503,11 +546,9 @@ void MediaRecorder::closeAll()
     if (m_pSwrCtx)      { swr_free(&m_pSwrCtx); m_pSwrCtx = nullptr; }
     if (m_pAudioEncCtx) { avcodec_free_context(&m_pAudioEncCtx); }
 
-    if (m_pFmtCtx)      { avformat_free_context(m_pFmtCtx); m_pFmtCtx = nullptr; }
-
     m_audioBuffer.clear();
+    m_audioBufOffset = 0;
     m_headerWritten = false;
-
     m_pAudioStream = nullptr;
     m_pVideoStream = nullptr;
 }

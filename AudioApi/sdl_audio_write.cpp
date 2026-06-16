@@ -125,17 +125,17 @@ void SDLAudioWrite::stopAudio()
     { lock_guard<mutex> lck(m_mutex); m_audioQueue.clear(); }
 }
 
-void SDLAudioWrite::recvRemoteAudio(QByteArray data, qint64 captureMs)
+void SDLAudioWrite::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned int ssrc)
 {
     if (data.isEmpty()) return;
     m_rxCount++;
     if (m_rxCount <= 3 || m_rxCount % 100 == 0) {
         int qsz;
         { lock_guard<mutex> lck(m_mutex); qsz = (int)m_audioQueue.size(); }
-        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld thread=%lu", m_rxCount, data.size(), qsz, captureMs, GetCurrentThreadId());
+        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld ssrc=%u thread=%lu", m_rxCount, data.size(), qsz, captureMs, ssrc, GetCurrentThreadId());
     }
-    // 音视频同步：暂存采集时间戳，slot_playAudioFrame 入队时消费
     m_pendingCaptureMs = captureMs;
+    m_pendingSsrc = ssrc;
     if (m_pOpusDecoder) {
         m_pOpusDecoder->slot_decode(data);
     }
@@ -155,8 +155,10 @@ void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer)
     m_audioQueue.push_back(frame);
     m_enqCount++;
     if (m_enqCount <= 5 || m_enqCount % 100 == 0)
-        TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld isOpen=%d",
-              m_enqCount, (int)m_audioQueue.size(), m_pendingCaptureMs, (int)m_isOpen);
+        TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld ssrc=%u isOpen=%d",
+              m_enqCount, (int)m_audioQueue.size(), m_pendingCaptureMs, m_pendingSsrc, (int)m_isOpen);
+    // 通知 MeetingDialog：远端解码 PCM + SSRC → 录制多路混音
+    Q_EMIT sig_remotePcmForMix(recvBuffer, m_pendingSsrc);
 }
 
 #endif // USE_SDL2

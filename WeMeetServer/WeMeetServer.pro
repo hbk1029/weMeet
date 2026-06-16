@@ -23,8 +23,7 @@ HEADERS += \
     MySQL/MySQL.h \
     Kernel/Kernel.h \
     Task/Task.h \
-    ThreadPool/ThreadPool.h \
-    common.h
+    ThreadPool/ThreadPool.h
 
 INCLUDEPATH += \
     /usr/local/include

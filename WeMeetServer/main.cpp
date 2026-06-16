@@ -1,6 +1,9 @@
-#include"common.h"
 #include"./Kernel/Kernel.h"
 #include <signal.h>
+#include <iostream>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 using namespace std;
 

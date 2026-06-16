@@ -111,8 +111,10 @@ private slots:
     void on_pb_playRecording_clicked();
     //录制计时器
     void slot_recordTimerTick();
-    //音频混合：本地 + 远端 PCM → MediaRecorder
-    void mixAudioFrames();
+    //音频混合：本地 + 所有远端 PCM → MediaRecorder（信号直连）
+    void mixAudioFrames(QByteArray localPcm);
+    //视频录制入口：仅当录制中且仅一路源通过互斥条件（消除多源帧交错）
+    void recordVideoFrame(QImage img);
     //成员列表右键菜单
     void slot_memberListContextMenu(const QPoint& pos);
     void slot_kickAction();
@@ -154,11 +156,13 @@ private:
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器
     int m_recordSec;                   // 录制已持续秒数
-    // 音频混合缓冲
-    QByteArray m_localAudioBuf;       // 最新本地 PCM（1920 bytes）
-    QByteArray m_remoteAudioBuf;      // 最新远端 PCM（1920 bytes）
-    bool m_hasLocalAudio;             // 本地音频是否就绪
-    bool m_hasRemoteAudio;            // 远端音频是否就绪
+    // 远端音频缓冲（按 SSRC 独立存储，录制时遍历混合）
+    struct RemoteAudioBuf {
+        QByteArray pcm;
+        qint64 lastUpdateMs = 0;
+    };
+    map<unsigned int, RemoteAudioBuf> m_remoteAudioBufs;
+    static constexpr int kRemoteAudioTimeoutMs = 500;
     // 音频 DSP（AEC + 降噪 + AGC）
     AudioDSP* m_pAudioDSP;
     // 侧边栏展开/收起
