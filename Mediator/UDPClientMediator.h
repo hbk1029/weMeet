@@ -11,7 +11,9 @@ using namespace std;
 
 // 远端RTP流回调：收到完整帧时调用
 // captureMs: 发送端采集时间戳（ms），从 RTP ts + PT 时钟率反算，用于音视频同步
-typedef function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs)> RtpCallback;
+// seq: RTP 序列号，音频用于丢包检测+FEC恢复，视频暂不使用
+typedef function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
+                      unsigned short seq)> RtpCallback;
 
 class UDPClient;
 class RtcpManager;

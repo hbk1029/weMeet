@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QByteArray>
 #include <list>
+#include <map>
 #include <mutex>
 #include <atomic>
 #include "audio_common.h"
@@ -37,15 +38,18 @@ public:
     qint64 currentPlaybackTimeMs() const { return m_currentPlaybackMs.load(memory_order_acquire); }
     void startAudio();
     void stopAudio();
-    // 音视频同步：接收远端音频（TCP 降级路径传 ssrc=0）
-    void recvRemoteAudio(QByteArray data, qint64 captureMs = 0, unsigned int ssrc = 0);
+    // 音视频同步：接收远端音频
+    // seq: RTP 序列号，用于丢包检测和 FEC 恢复（TCP 降级路径缺省 0 跳过检测）
+    void recvRemoteAudio(QByteArray data, qint64 captureMs = 0, unsigned int ssrc = 0,
+                         unsigned short seq = 0);
 
 signals:
     // 远端解码 PCM → MeetingDialog 录制混音（携带 SSRC 区分多路说话者）
     void sig_remotePcmForMix(QByteArray pcm, unsigned int ssrc);
 
 public slots:
-    void slot_playAudioFrame(QByteArray recvBuffer);
+    // captureMs 由信号携带（消除 m_pendingCaptureMs 竞态），音视频同步+录制混音
+    void slot_playAudioFrame(QByteArray recvBuffer, qint64 captureMs);
 
 private:
     static void audioCallback(void *userdata, Uint8 *stream, int len);
@@ -59,11 +63,15 @@ private:
     OpusDecoder* m_pOpusDecoder;
     // 音视频同步：当前播放帧的采集时间戳 ms（由音频回调更新，主线程读取）
     atomic<qint64> m_currentPlaybackMs{0};
-    qint64 m_pendingCaptureMs = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费
-    unsigned int m_pendingSsrc = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费
+    unsigned int m_pendingSsrc = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费 → sig_remotePcmForMix
     int m_rxCount = 0;
     int m_enqCount = 0;
     int m_playCbCount = 0;
+    // FEC 丢包恢复：每个 SSRC 的上次 RTP 序列号，用于检测 seq 跳变
+    map<unsigned int, unsigned short> m_lastSeq;
+    // FEC 统计计数器
+    int m_fecRecovered = 0;   // 成功恢复的丢包帧数
+    int m_silenceInserted = 0; // 无法恢复时插入的静音帧数
     static constexpr int kMaxQueueSize = 15;  // 最大缓冲 15 帧 = 300ms，吸收 TCP 视频帧引发的音频抖动
     static constexpr int kPreBufTarget = 5;   // 预缓冲 5 帧 = 100ms 后才开始播放，避免初始抖动
 };

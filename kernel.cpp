@@ -162,15 +162,16 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     m_ssrcToUserId[ssrcCamera] = userId;
     m_ssrcToUserId[ssrcScreen] = userId;
 
-    auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs) {
+    auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
+                           unsigned short seq) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioWrite()) {
-            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(payload, captureMs, ssrc);
+            m_pMeetingDlg->getAudioWrite()->recvRemoteAudio(payload, captureMs, ssrc, seq);
         }
     };
     udp->registerSsrc(ssrcAudio, audioCb, nullptr);
 
     if (ssrcCamera) {
-        auto camCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
+        auto camCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
             if (m_pMeetingDlg) {
                 VideoDecoder* dec = m_pMeetingDlg->getVideoDecoder();
                 if (dec) {
@@ -183,7 +184,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
         udp->registerSsrc(ssrcCamera, nullptr, camCb);
     }
     if (ssrcScreen) {
-        auto screenCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs) {
+        auto screenCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
             if (m_pMeetingDlg) {
                 VideoDecoder* dec = m_pMeetingDlg->getVideoDecoderScreen();
                 if (dec) {

@@ -33,6 +33,12 @@ SDLAudioRead::SDLAudioRead(QObject *parent)
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return;
     }
+    if (obtainedSpec.samples != 960 || obtainedSpec.freq != 48000
+        || obtainedSpec.channels != 1 || obtainedSpec.format != AUDIO_S16LSB) {
+        qWarning() << "[AUDIO_IN] SDL 协商参数与预期不符: expected 48000/S16/1/960"
+                   << "got" << obtainedSpec.freq << "/" << obtainedSpec.format
+                   << "/" << (int)obtainedSpec.channels << "/" << obtainedSpec.samples;
+    }
 }
 
 SDLAudioRead::~SDLAudioRead()

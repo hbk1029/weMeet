@@ -1,4 +1,5 @@
 #include "audio_dsp.h"
+#include "tracelog.h"
 #include <QDebug>
 #include <cmath>
 #include <cstring>
@@ -95,6 +96,8 @@ void AudioDSP::queuePlayback(const spx_int16_t* pcm)
     m_pbWriteIdx = (m_pbWriteIdx + 1) % kPlaybackBufCap;
     if (m_pbFrameCount < kPlaybackBufCap)
         m_pbFrameCount++;
+    else
+        TRACE("AUDIO_DSP_BUF_OVF ring buffer full (cap=%d), oldest frame overwritten", kPlaybackBufCap);
 }
 
 // --- 采集线程调用的接口（在 processCapture 前自动调用）---
@@ -198,14 +201,16 @@ void AudioDSP::applyAGC(spx_int16_t* pcm)
     }
 }
 
-void AudioDSP::enqueuePlaybackSilence(int samples)
+void AudioDSP::enqueuePlaybackSilence()
 {
-    if (!m_isInit || samples <= 0) return;
+    if (!m_isInit) return;
     QMutexLocker lock(&m_pbMutex);
     // 推进写指针但不写入数据（缓冲初始化为零=静音）
     m_pbWriteIdx = (m_pbWriteIdx + 1) % kPlaybackBufCap;
     if (m_pbFrameCount < kPlaybackBufCap)
         m_pbFrameCount++;
+    else
+        TRACE("AUDIO_DSP_BUF_OVF_SIL ring buffer full (cap=%d), silence overwritten", kPlaybackBufCap);
 }
 
 void AudioDSP::reset()

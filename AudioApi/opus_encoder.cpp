@@ -11,8 +11,9 @@ OpusEncoder::OpusEncoder(QObject *parent) : QObject(parent),
         qDebug() << "Opus encoder create error:" << opus_strerror(err);
         return;
     }
-    opus_encoder_ctl(m_pEncoder, OPUS_SET_INBAND_FEC(1));
-    opus_encoder_ctl(m_pEncoder, OPUS_SET_PACKET_LOSS_PERC(10));
+    opus_encoder_ctl(m_pEncoder, OPUS_SET_BITRATE(32000));  // 显式 32kbps VoIP 语音码率
+    opus_encoder_ctl(m_pEncoder, OPUS_SET_INBAND_FEC(1));   // 带内 FEC：解码端已实现丢包检测+双解码恢复
+    opus_encoder_ctl(m_pEncoder, OPUS_SET_PACKET_LOSS_PERC(10));     // 告知编码器预期丢包率，影响码率分配策略
     // 预分配编码缓冲区，避免每帧 resize
     m_encodedBuffer.resize(4096);
 }

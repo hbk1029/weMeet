@@ -38,11 +38,17 @@ SDLAudioWrite::SDLAudioWrite(QObject *parent)
              << "channels=" << (int)obtainedSpec.channels
              << "samples=" << obtainedSpec.samples
              << "format=" << obtainedSpec.format;
+    if (obtainedSpec.samples != 960 || obtainedSpec.freq != 48000
+        || obtainedSpec.channels != 1 || obtainedSpec.format != AUDIO_S16LSB) {
+        qWarning() << "[AUDIO_OUT] SDL 协商参数与预期不符: expected 48000/S16/1/960"
+                   << "got" << obtainedSpec.freq << "/" << obtainedSpec.format
+                   << "/" << (int)obtainedSpec.channels << "/" << obtainedSpec.samples;
+    }
 
     // 创建 Opus 解码器，解码后 PCM 直接入队播放
     m_pOpusDecoder = new OpusDecoder(this);
     connect(m_pOpusDecoder, &OpusDecoder::sig_decodedData, this,
-            &SDLAudioWrite::slot_playAudioFrame);
+            &SDLAudioWrite::slot_playAudioFrame);  // sig_decodedData(QByteArray, qint64) → slot_playAudioFrame(QByteArray, qint64)
 }
 
 SDLAudioWrite::~SDLAudioWrite()
@@ -77,7 +83,7 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
                     TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", audio->m_playCbCount, qsz, kPreBufTarget);
                 // 预缓冲期也喂静音给 AEC 环形缓冲，避免单麦场景下采集端 AEC 缺参考帧
                 if (audio->m_pDSP && audio->m_pDSP->isInit()) {
-                    audio->m_pDSP->enqueuePlaybackSilence(len / 2);
+                    audio->m_pDSP->enqueuePlaybackSilence();
                 }
                 return;  // 静音，等待缓冲
             }
@@ -100,7 +106,7 @@ void SDLAudioWrite::audioCallback(void *userdata, Uint8 *stream, int len)
         } else {
             // 队列为空时喂静音帧给 AEC，避免单麦场景下 AEC 缺参考帧
             if (audio->m_pDSP && audio->m_pDSP->isInit()) {
-                audio->m_pDSP->enqueuePlaybackSilence(len / 2);
+                audio->m_pDSP->enqueuePlaybackSilence();
             }
         }
     }
@@ -125,23 +131,69 @@ void SDLAudioWrite::stopAudio()
     { lock_guard<mutex> lck(m_mutex); m_audioQueue.clear(); }
 }
 
-void SDLAudioWrite::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned int ssrc)
+void SDLAudioWrite::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned int ssrc, unsigned short seq)
 {
     if (data.isEmpty()) return;
+
+    // ── 丢包检测：RTP 序列号跳变 ──────────────────────────
+    // seq 为 0 表示 TCP 降级路径或发送端未传 seq，跳过检测直接解码
+    int gap = 0;
+    if (seq > 0) {
+        auto it = m_lastSeq.find(ssrc);
+        if (it != m_lastSeq.end()) {
+            // 16 位序列号自动处理回绕：(seq - expected) & 0xFFFF
+            unsigned short expected = it->second + 1;
+            gap = (seq - expected) & 0xFFFF;
+            // 首次收到（gap 可能极大但非丢包）：gap > 32768 视为回绕/重连
+            if (gap > 32768) gap = 0;
+        }
+        m_lastSeq[ssrc] = seq;
+    }
+
+    // ── 多包连续丢失：FEC 只能恢复紧邻上一帧，更早的丢包填静音 ──
+    if (gap > 1) {
+        int lostBeforeFec = gap - 1;  // FEC 恢复最后一帧，其余填静音
+        for (int i = 0; i < lostBeforeFec; i++) {
+            QByteArray silence(1920, 0);
+            // 估算丢失帧的采集时间戳：当前 captureMs 倒推 (gap - i) * 20ms
+            qint64 lostMs = captureMs - (gap - i) * 20;
+            if (lostMs < 0) lostMs = 0;
+            m_pendingSsrc = ssrc;
+            slot_playAudioFrame(silence, lostMs);
+            m_silenceInserted++;
+        }
+        TRACE("AUDIO_FEC gap=%d lost=%d silence=%d ssrc=%u",
+              gap, lostBeforeFec, m_silenceInserted, ssrc);
+    }
+
+    // ── 单包丢失：FEC 从当前包恢复丢失帧 ──
+    if (gap == 1) {
+        qint64 lostMs = captureMs - 20;
+        if (lostMs < 0) lostMs = 0;
+        m_pendingSsrc = ssrc;
+        if (m_pOpusDecoder) {
+            m_pOpusDecoder->slot_decodeFec(data, lostMs);
+        }
+        m_fecRecovered++;
+        if (m_fecRecovered <= 5 || m_fecRecovered % 50 == 0)
+            TRACE("AUDIO_FEC recovered #%d ssrc=%u capMs=%lld", m_fecRecovered, ssrc, lostMs);
+    }
+
+    // ── 正常解码当前帧 ──
     m_rxCount++;
     if (m_rxCount <= 3 || m_rxCount % 100 == 0) {
         int qsz;
         { lock_guard<mutex> lck(m_mutex); qsz = (int)m_audioQueue.size(); }
-        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld ssrc=%u thread=%lu", m_rxCount, data.size(), qsz, captureMs, ssrc, GetCurrentThreadId());
+        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld ssrc=%u seq=%u gap=%d thread=%lu",
+              m_rxCount, data.size(), qsz, captureMs, ssrc, seq, gap, GetCurrentThreadId());
     }
-    m_pendingCaptureMs = captureMs;
     m_pendingSsrc = ssrc;
     if (m_pOpusDecoder) {
-        m_pOpusDecoder->slot_decode(data);
+        m_pOpusDecoder->slot_decode(data, captureMs);
     }
 }
 
-void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer)
+void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer, qint64 captureMs)
 {
     if (!m_isOpen) return;
     lock_guard<mutex> lck(m_mutex);
@@ -151,12 +203,12 @@ void SDLAudioWrite::slot_playAudioFrame(QByteArray recvBuffer)
     }
     AudioFrame frame;
     frame.pcm = recvBuffer;
-    frame.captureMs = m_pendingCaptureMs;
+    frame.captureMs = captureMs;
     m_audioQueue.push_back(frame);
     m_enqCount++;
     if (m_enqCount <= 5 || m_enqCount % 100 == 0)
         TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld ssrc=%u isOpen=%d",
-              m_enqCount, (int)m_audioQueue.size(), m_pendingCaptureMs, m_pendingSsrc, (int)m_isOpen);
+              m_enqCount, (int)m_audioQueue.size(), captureMs, m_pendingSsrc, (int)m_isOpen);
     // 通知 MeetingDialog：远端解码 PCM + SSRC → 录制多路混音
     Q_EMIT sig_remotePcmForMix(recvBuffer, m_pendingSsrc);
 }

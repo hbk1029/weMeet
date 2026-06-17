@@ -3,7 +3,7 @@
 #include "../Net/rtcp_manager.h"
 #include "../tracelog.h"
 #include <QDebug>
-#include <QDateTime>
+#include <chrono>
 
 UDPClientMediator::UDPClientMediator()
 {
@@ -44,11 +44,13 @@ bool UDPClientMediator::sendData(char* data, int len, long to) {
     return ok;
 }
 
-// 获取当前毫秒时间戳（CLOCK_MONOTONIC，跨平台近似）
+// 获取当前毫秒时间戳（单调时钟，与 RtcpManager::nowMs 同源，确保跨函数时间差计算一致）
 static unsigned int recvTimeMs()
 {
-    // Windows 兼容：使用 QDateTime（ms 精度足矣）
-    return static_cast<unsigned int>(QDateTime::currentMSecsSinceEpoch() & 0xFFFFFFFF);
+    using namespace std::chrono;
+    auto now = steady_clock::now();
+    auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count();
+    return static_cast<unsigned int>(ms);
 }
 
 // 收到原始 UDP 数据：RTP 解包 → 按 PT 路由到回调
@@ -104,9 +106,9 @@ void UDPClientMediator::transmitData(char* data, int len, long from) {
         captureMs = rtpTs / 90;        // 90000Hz 时钟
 
     if (pkt.pt == PT_OPUS && it->second.onAudio) {
-        it->second.onAudio(pkt.ssrc, pkt.payload, captureMs);
+        it->second.onAudio(pkt.ssrc, pkt.payload, captureMs, pkt.seq);
     } else if ((pkt.pt == PT_H264 || pkt.pt == PT_SCREEN) && it->second.onVideo) {
-        it->second.onVideo(pkt.ssrc, pkt.payload, captureMs);
+        it->second.onVideo(pkt.ssrc, pkt.payload, captureMs, pkt.seq);
     }
 }
 

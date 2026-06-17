@@ -39,7 +39,7 @@ public:
     void feedPlaybackToAec();
 
     /* 往环形缓冲写入静音帧（远端无音频时自动补充，作为 AEC 回声参考） */
-    void enqueuePlaybackSilence(int samples);
+    void enqueuePlaybackSilence();
 
     void reset();
     void destroy();
