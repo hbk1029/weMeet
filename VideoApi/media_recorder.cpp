@@ -14,7 +14,6 @@ MediaRecorder::MediaRecorder(QObject *parent)
 
     qDebug() << "[MediaRecorder] 已创建, worker 线程已启动";
 
-    av_init_packet(&m_pkt);
     m_pkt.data = nullptr;
     m_pkt.size = 0;
 }
@@ -148,14 +147,13 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
         return;
     }
 
-    const int expectedSize = AUDIO_FRAME_SAMPLES * 2;
+    const int expectedSize = AUDIO_FRAME_SAMPLES * kBytesPerSample;
     if (pcmData.size() < expectedSize) {
         if (++m_audioSzErrCount <= 3)
             TRACE("MEDIA_REC 音频帧太小: %d < %d", pcmData.size(), expectedSize);
         return;
     }
 
-    // 紧凑：如果游标已推进过半且无剩余数据，复位到缓冲区开头
     if (m_audioBufOffset > 0 && m_audioBuffer.size() == m_audioBufOffset) {
         m_audioBuffer.clear();
         m_audioBufOffset = 0;
@@ -163,63 +161,59 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
 
     m_audioBuffer.append(pcmData.constData(), expectedSize);
 
-    const int aacFrameBytes = AAC_FRAME_SAMPLES * 2;
+    const int aacFrameBytes = AAC_FRAME_SAMPLES * kBytesPerSample;
 
     while (m_audioBuffer.size() - m_audioBufOffset >= aacFrameBytes) {
         const int16_t *s16Buf = reinterpret_cast<const int16_t*>(
             m_audioBuffer.constData() + m_audioBufOffset);
 
-        av_frame_make_writable(m_pAudioFrame);
-        m_pAudioFrame->nb_samples = AAC_FRAME_SAMPLES;
-        {
-            const uint8_t *srcPlanes[1] = { reinterpret_cast<const uint8_t*>(s16Buf) };
-            int converted = swr_convert(m_pSwrCtx,
-                                        m_pAudioFrame->data, AAC_FRAME_SAMPLES,
-                                        srcPlanes, AAC_FRAME_SAMPLES);
-            if (converted < 0) {
-                if (++m_swrErrCount <= 3)
-                    TRACE("MEDIA_REC swr_convert 错误: %d", converted);
-                m_audioBufOffset += aacFrameBytes;
-                continue;
-            }
-        }
-
-        m_pAudioFrame->pts = m_audioPts;
-        m_audioPts += AAC_FRAME_SAMPLES;
-
-        m_audioFrameCount++;
-        if (m_audioFrameCount <= 5 || m_audioFrameCount % 50 == 0)
-            TRACE("MEDIA_REC 音频帧 #%d pts=%lld acc=%lld buf=%d off=%d",
-                  m_audioFrameCount, m_pAudioFrame->pts, m_audioPts,
-                  (int)m_audioBuffer.size(), m_audioBufOffset);
-
-        int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
-        if (ret < 0) {
-            if (++m_audioSendErrCount <= 3)
-                TRACE("MEDIA_REC 音频 send_frame 错误: %d", ret);
-            m_audioBufOffset += aacFrameBytes;
-            break;
-        }
-
-        while (true) {
-            av_packet_unref(&m_pkt);
-            ret = avcodec_receive_packet(m_pAudioEncCtx, &m_pkt);
-            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
-            if (ret < 0) {
-                if (++m_audioRecvErrCount <= 3)
-                    TRACE("MEDIA_REC 音频 receive_packet 错误: %d", ret);
-                break;
-            }
-            m_aacPktCount++;
-            if (m_aacPktCount <= 5 || m_aacPktCount % 30 == 0)
-                TRACE("MEDIA_REC AAC 包 #%d size=%d pts=%lld",
-                      m_aacPktCount, m_pkt.size, m_pkt.pts);
-
-            writeEncodedPacket(&m_pkt, m_pAudioStream);
-        }
-
+        if (!encodeAudioFrame(s16Buf)) break;
         m_audioBufOffset += aacFrameBytes;
     }
+}
+
+bool MediaRecorder::encodeAudioFrame(const int16_t* s16Buf)
+{
+    av_frame_make_writable(m_pAudioFrame);
+    m_pAudioFrame->nb_samples = AAC_FRAME_SAMPLES;
+
+    const uint8_t *srcPlanes[1] = { reinterpret_cast<const uint8_t*>(s16Buf) };
+    int converted = swr_convert(m_pSwrCtx, m_pAudioFrame->data, AAC_FRAME_SAMPLES,
+                                srcPlanes, AAC_FRAME_SAMPLES);
+    if (converted < 0) {
+        if (++m_swrErrCount <= 3)
+            TRACE("MEDIA_REC swr_convert 错误: %d", converted);
+        return true;  // 跳过该帧继续
+    }
+
+    m_pAudioFrame->pts = m_audioPts;
+    m_audioPts += AAC_FRAME_SAMPLES;
+
+    m_audioFrameCount++;
+    if (m_audioFrameCount <= 5 || m_audioFrameCount % 50 == 0)
+        TRACE("MEDIA_REC 音频帧 #%d pts=%lld acc=%lld buf=%d off=%d",
+              m_audioFrameCount, m_pAudioFrame->pts, m_audioPts,
+              (int)m_audioBuffer.size(), m_audioBufOffset);
+
+    int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
+    if (ret < 0) {
+        if (++m_audioSendErrCount <= 3)
+            TRACE("MEDIA_REC 音频 send_frame 错误: %d", ret);
+        return false;  // 编码器异常，停止
+    }
+
+    while (true) {
+        av_packet_unref(&m_pkt);
+        ret = avcodec_receive_packet(m_pAudioEncCtx, &m_pkt);
+        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
+        if (ret < 0) {
+            if (++m_audioRecvErrCount <= 3)
+                TRACE("MEDIA_REC 音频 receive_packet 错误: %d", ret);
+            break;
+        }
+        writeEncodedPacket(&m_pkt, m_pAudioStream);
+    }
+    return true;
 }
 
 void MediaRecorder::slot_writeVideoFrame(QImage image)

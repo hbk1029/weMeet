@@ -140,65 +140,65 @@ void AudioDSP::processCapture(spx_int16_t* pcm)
 // --- 自研 AGC：RMS-based 自动增益控制 ---
 // 替代 Speex 内置 AGC，避免与 AEC 组合使用时静音
 // 管线位置：AEC → 降噪 → AGC → 编码
-void AudioDSP::applyAGC(spx_int16_t* pcm)
-{
-    // ── 可调参数 ──────────────────────────────────────
-    constexpr float kTargetRMS   = 3277.0f;  // 目标电平 ~-20dBFS
-    constexpr float kNoiseFloor  = 500.0f;   // 低于此视为噪音/静音，不放大
-    constexpr float kMaxGain     = 3.0f;     // 最多放大 3 倍（避免底噪飙升）
-    constexpr float kMinGain     = 0.15f;    // 最多衰减 ~6.7 倍
-    constexpr float kAttackCoef  = 0.015f;   // 增益上升（慢，~1.3s 到目标，防抖动）
-    constexpr float kReleaseCoef = 0.01f;    // 增益下降（更慢，~2s 释放）
-    constexpr float kDeadZoneDB  = 4.0f;     // ±4dB 死区，不做调整
-    // ──────────────────────────────────────────────────
 
-    // 计算当前帧 RMS
+float AudioDSP::computeRms(const spx_int16_t* pcm) const
+{
     float sumSq = 0.0f;
     for (int i = 0; i < m_frameSamples; i++) {
-        sumSq += static_cast<float>(pcm[i]) * static_cast<float>(pcm[i]);
+        float s = static_cast<float>(pcm[i]);
+        sumSq += s * s;
     }
-    float rms = sqrt(sumSq / m_frameSamples);
+    return sqrt(sumSq / m_frameSamples);
+}
 
-    // 噪音/静音帧：缓慢释放增益回 1.0，不放大底噪
-    if (rms < kNoiseFloor) {
-        m_agcGain += (1.0f - m_agcGain) * 0.005f;  // 极慢回落
-        if (m_agcGain < 0.999f || m_agcGain > 1.001f) {
-            for (int i = 0; i < m_frameSamples; i++) {
-                float s = static_cast<float>(pcm[i]) * m_agcGain;
-                if (s > 32767.0f)  s = 32767.0f;
-                if (s < -32768.0f) s = -32768.0f;
-                pcm[i] = static_cast<spx_int16_t>(s);
-            }
-        }
-        return;
-    }
-
-    // 计算目标增益
-    float desired = kTargetRMS / rms;
-    if (desired < kMinGain) desired = kMinGain;
-    if (desired > kMaxGain) desired = kMaxGain;
-
-    // 死区检测：当前电平在目标 ±4dB 内则跳过
-    float currentDB = 20.0f * log10(rms / 32767.0f);
-    float targetDB  = 20.0f * log10(kTargetRMS / 32767.0f);
-    if (fabs(currentDB - targetDB) <= kDeadZoneDB) {
-        // 死区内不调整增益，但仍用当前增益处理
-    } else {
-        // 死区外：方向性平滑
-        float coef = (desired > m_agcGain) ? kAttackCoef : kReleaseCoef;
-        m_agcGain = (1.0f - coef) * m_agcGain + coef * desired;
-    }
-
-    // 增益接近 1.0 且波动小则跳过乘法（减少不必要的处理）
-    if (m_agcGain > 0.998f && m_agcGain < 1.002f) return;
-
-    // 逐采样点应用增益
+void AudioDSP::applyGain(spx_int16_t* pcm, float gain) const
+{
     for (int i = 0; i < m_frameSamples; i++) {
-        float s = static_cast<float>(pcm[i]) * m_agcGain;
+        float s = static_cast<float>(pcm[i]) * gain;
         if (s > 32767.0f)  s = 32767.0f;
         if (s < -32768.0f) s = -32768.0f;
         pcm[i] = static_cast<spx_int16_t>(s);
     }
+}
+
+void AudioDSP::updateAgcGain(float desired)
+{
+    constexpr float kDeadZoneDB  = 4.0f;
+    constexpr float kAttackCoef  = 0.015f;
+    constexpr float kReleaseCoef = 0.01f;
+
+    float currentDB = 20.0f * log10(m_agcGain);  // 用当前增益的 dB 与目标比较
+    float targetDB  = 20.0f * log10(desired);
+    if (fabs(currentDB - targetDB) <= kDeadZoneDB) return;
+
+    float coef = (desired > m_agcGain) ? kAttackCoef : kReleaseCoef;
+    m_agcGain = (1.0f - coef) * m_agcGain + coef * desired;
+}
+
+void AudioDSP::applyAGC(spx_int16_t* pcm)
+{
+    constexpr float kTargetRMS   = 3277.0f;
+    constexpr float kNoiseFloor  = 500.0f;
+    constexpr float kMaxGain     = 3.0f;
+    constexpr float kMinGain     = 0.15f;
+
+    float rms = computeRms(pcm);
+
+    if (rms < kNoiseFloor) {
+        m_agcGain += (1.0f - m_agcGain) * 0.005f;
+        if (m_agcGain < 0.999f || m_agcGain > 1.001f)
+            applyGain(pcm, m_agcGain);
+        return;
+    }
+
+    float desired = kTargetRMS / rms;
+    if (desired < kMinGain) desired = kMinGain;
+    if (desired > kMaxGain) desired = kMaxGain;
+
+    updateAgcGain(desired);
+
+    if (m_agcGain > 0.998f && m_agcGain < 1.002f) return;
+    applyGain(pcm, m_agcGain);
 }
 
 void AudioDSP::enqueuePlaybackSilence()

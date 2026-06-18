@@ -24,5 +24,5 @@ void TCPClientMediator::transmitData(char* data, int len, long from) {
 }
 
 TCPClientMediator::TCPClientMediator() {
-    m_INet = std::unique_ptr<TCPClient>(new TCPClient(this));
+    m_INet = unique_ptr<TCPClient>(new TCPClient(this));
 }

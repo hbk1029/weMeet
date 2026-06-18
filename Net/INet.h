@@ -5,6 +5,8 @@
 #include <WinSock2.h>
 #include <atomic>
 
+using namespace std;
+
 class INetMediator;
 
 class INet {
@@ -17,9 +19,9 @@ public:
 	INet() : m_sock(INVALID_SOCKET), m_isRunning(1), m_hand(nullptr), m_INetMedia(nullptr) {}
 	virtual ~INet() = default;
 
-public:
+protected:
 	SOCKET m_sock;
-	std::atomic<int> m_isRunning;
+	atomic<int> m_isRunning;
 	HANDLE m_hand;
 	INetMediator* m_INetMedia;
 };

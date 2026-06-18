@@ -110,10 +110,10 @@ void Kernel::dealData(char* data, int len, int sockfd) {
     //根据协议头判断是哪一个结构体
     int index = type - _DEF_PROTOCOL_BASE - 1;
     if (index >= 0 && index < _DEF_PROTOCOL_COUNT) {
-        PFUN pf = m_protocol[index];
+        ProtocolHandler handler = m_protocol[index];
         //调用不同的处理函数
         if (pf) {
-            (m_pKernel->*pf)(data, len, sockfd);
+            (m_pKernel->*handler)(data, len, sockfd);
         }
         else {
             cerr << "[DISPATCH] no handler for type=" << type << endl;

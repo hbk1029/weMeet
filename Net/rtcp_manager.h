@@ -74,10 +74,10 @@ public:
     ~RtcpManager();
 
     // ---- 发送端统计（发送 RTP 包后调用，rtpTs 用于 SR 报告）----
-    void onRtpSent(unsigned int ssrc, int pktSize, unsigned int rtpTs);
+    void recordSent(unsigned int ssrc, int pktSize, unsigned int rtpTs);
 
     // ---- 接收端统计（收到 RTP 包后调用，pt 用于区分时钟频率）----
-    void onRtpReceived(unsigned int ssrc, unsigned short seq, int pktSize,
+    void recordReceived(unsigned int ssrc, unsigned short seq, int pktSize,
                        unsigned int rtpTs, unsigned int recvTimeMs, unsigned char pt);
 
     // ---- 注册本地流（发送 SR 前必须调用）----
@@ -97,7 +97,7 @@ public:
 
     // ---- 处理收到的 RTCP 包 ----
     // 返回 true 表示该包是 RTCP 且已处理
-    bool processRTCP(const unsigned char* data, int len, unsigned int recvTimeMs);
+    bool handleRtcp(const unsigned char* data, int len, unsigned int recvTimeMs);
 
     // ---- AIMD 自适应决策 ----
     // 返回 (ssrc, recommendedBitrate) 对；仅在有变更时返回非零码率
@@ -136,6 +136,9 @@ private:
 
     // 计算丢包率
     float calcLossRate(const RtcpRecvStats& stats);
+    // AIMD 流类型 → 参数映射
+    static int getMaxBitrate(int streamType);
+    static int getIncreaseStep(int streamType);
 
     // 计算 fraction lost（8-bit 定点，对应 RR 的 fraction lost 字段）
     unsigned char calcFractionLost(const RtcpRecvStats& stats);

@@ -66,6 +66,8 @@ private:
     void closeMuxer();           // 停止录制时关文件+写trailer，保留编码器
     void destroyAll();           // 析构时彻底释放所有 FFmpeg 资源
     void writeEncodedPacket(AVPacket *pkt, AVStream *stream);
+    bool encodeAudioFrame(const int16_t* s16Buf);  // S16→FLTP→AAC编码→MP4混流，返回false需中断外层循环
+    static constexpr int kBytesPerSample = 2;       // S16 = 2字节/采样
 
     QThread *m_pWorkerThread;
     atomic<bool> m_isRecording{false};

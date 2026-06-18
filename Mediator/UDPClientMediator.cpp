@@ -7,7 +7,7 @@
 
 UDPClientMediator::UDPClientMediator()
 {
-    m_INet = std::unique_ptr<UDPClient>(new UDPClient(this));
+    m_INet = unique_ptr<UDPClient>(new UDPClient(this));
     m_pUDPClient = static_cast<UDPClient*>(m_INet.get());
 }
 
@@ -38,7 +38,7 @@ bool UDPClientMediator::sendData(char* data, int len, long to) {
         unsigned int ssrc = readRtpSsrc(reinterpret_cast<const unsigned char*>(data), len);
         unsigned int ts   = readRtpTs(reinterpret_cast<const unsigned char*>(data), len);
         if (ssrc > 0) {
-            m_pRtcpManager->onRtpSent(ssrc, len, ts);
+            m_pRtcpManager->recordSent(ssrc, len, ts);
         }
     }
     return ok;
@@ -65,7 +65,7 @@ void UDPClientMediator::transmitData(char* data, int len, long from) {
     // RTCP 包 → 交给 RtcpManager 处理
     if (isRtcpPacket(raw, len)) {
         if (m_pRtcpManager) {
-            m_pRtcpManager->processRTCP(raw, len, nowMs);
+            m_pRtcpManager->handleRtcp(raw, len, nowMs);
         }
         return;
     }
@@ -80,19 +80,18 @@ void UDPClientMediator::transmitData(char* data, int len, long from) {
         unsigned int ts = readRtpTs(raw, len);
         unsigned char pt = readRtpPt(raw, len);
         if (ssrc > 0) {
-            m_pRtcpManager->onRtpReceived(ssrc, seq, len, ts, nowMs, pt);
+            m_pRtcpManager->recordReceived(ssrc, seq, len, ts, nowMs, pt);
         }
     }
 
     if (pkt.payload.isEmpty()) return;  // FU-A 分片尚未收齐
 
-    static int recvCount = 0;
-    if (++recvCount <= 5 || recvCount % 100 == 0)
-        TRACE("UDP_RECV #%d ssrc=%u pt=%d payload=%d", recvCount, pkt.ssrc, pkt.pt, pkt.payload.size());
+    if (++m_recvCount <= 5 || m_recvCount % 100 == 0)
+        TRACE("UDP_RECV #%d ssrc=%u pt=%d payload=%d", m_recvCount, pkt.ssrc, pkt.pt, pkt.payload.size());
 
     auto it = m_ssrcMap.find(pkt.ssrc);
     if (it == m_ssrcMap.end()) {
-        if (recvCount <= 5)
+        if (m_recvCount <= 5)
             TRACE("UDP_RECV ssrc=%u NOT FOUND in ssrcMap (size=%d)", pkt.ssrc, (int)m_ssrcMap.size());
         return;  // 未注册的 SSRC，丢弃
     }

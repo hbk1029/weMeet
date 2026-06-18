@@ -1,8 +1,8 @@
-#include "video_decoder.h"
+#include "video_dec.h"
 #include "tracelog.h"
 #include <QDebug>
 
-VideoDecoder::VideoDecoder(QObject *parent)
+VideoDec::VideoDec(QObject *parent)
     : QObject(parent)
     , m_pWorkerThread(nullptr)
     , m_pDecCtx(nullptr)
@@ -19,10 +19,10 @@ VideoDecoder::VideoDecoder(QObject *parent)
     m_pWorkerThread->start();
 
     m_frameTimer.start();
-    qDebug() << "[VideoDecoder] Worker 线程已启动";
+    qDebug() << "[VideoDec] Worker 线程已启动";
 }
 
-VideoDecoder::~VideoDecoder()
+VideoDec::~VideoDec()
 {
     // 先停止 Worker 线程，确保不再访问 FFmpeg 资源
     if (m_pWorkerThread) {
@@ -30,11 +30,11 @@ VideoDecoder::~VideoDecoder()
         m_pWorkerThread->wait(3000);
     }
     // 线程停止后再释放解码器（避免 use-after-free）
-    releaseH264Decoder();
-    qDebug() << "[VideoDecoder] 已销毁";
+    destroy();
+    qDebug() << "[VideoDec] 已销毁";
 }
 
-void VideoDecoder::slot_decodePacketTs(QByteArray data, qint64 captureMs)
+void VideoDec::slot_decodePacket(QByteArray data, qint64 captureMs)
 {
     // --- 环形缓冲入队（背压控制）---
     m_queueMutex.lock();
@@ -46,9 +46,9 @@ void VideoDecoder::slot_decodePacketTs(QByteArray data, qint64 captureMs)
     processQueue();
 }
 
-void VideoDecoder::slot_reset()
+void VideoDec::slot_reset()
 {
-    qDebug() << "[VideoDecoder] 完全重初始化解码器（切换视频源）";
+    qDebug() << "[VideoDec] 完全重初始化解码器（切换视频源）";
     // 清空待解码队列
     m_queueMutex.lock();
     m_packetQueue.clear();
@@ -60,14 +60,14 @@ void VideoDecoder::slot_reset()
     m_errCount = 0;
     m_errCount2 = 0;
     // 完全释放并标记未就绪，下个关键帧到达时自动懒初始化
-    releaseH264Decoder();
+    destroy();
 }
 
-void VideoDecoder::processQueue()
+void VideoDec::processQueue()
 {
     // 首次调用时懒初始化解码器
     if (!m_isDecoderReady) {
-        if (!initH264Decoder()) {
+        if (!init()) {
             return;
         }
         m_isDecoderReady = true;
@@ -94,7 +94,7 @@ void VideoDecoder::processQueue()
         if (ret < 0) {
             m_errCount++;
             if (m_errCount <= 3)
-                qDebug() << "[VideoDecoder] avcodec_send_packet 失败:" << ret;
+                qDebug() << "[VideoDec] avcodec_send_packet 失败:" << ret;
             continue;
         }
 
@@ -107,7 +107,7 @@ void VideoDecoder::processQueue()
             if (ret < 0) {
                 m_errCount2++;
                 if (m_errCount2 <= 3)
-                    qDebug() << "[VideoDecoder] avcodec_receive_frame 失败:" << ret;
+                    qDebug() << "[VideoDec] avcodec_receive_frame 失败:" << ret;
                 break;
             }
 
@@ -121,11 +121,11 @@ void VideoDecoder::processQueue()
 
             m_decodedCount++;
             if (m_decodedCount <= 3 || m_decodedCount % 30 == 0)
-                qDebug() << "[VideoDecoder] 解码帧 #" << m_decodedCount
+                qDebug() << "[VideoDec] 解码帧 #" << m_decodedCount
                          << width << "x" << height;
 
             // 确保 SwsContext 与当前帧尺寸匹配
-            ensureSwsContext(width, height, (AVPixelFormat)m_pDecFrame->format);
+            checkSwsContext(width, height, (AVPixelFormat)m_pDecFrame->format);
 
             if (!m_pSwsCtx) continue;
 
@@ -145,38 +145,38 @@ void VideoDecoder::processQueue()
     }
 }
 
-bool VideoDecoder::initH264Decoder()
+bool VideoDec::init()
 {
     AVCodec* pCodec = avcodec_find_decoder(AV_CODEC_ID_H264);
     if (!pCodec) {
-        qDebug() << "[VideoDecoder] H.264 解码器未找到";
+        qDebug() << "[VideoDec] H.264 解码器未找到";
         return false;
     }
 
     m_pDecCtx = avcodec_alloc_context3(pCodec);
     if (!m_pDecCtx) {
-        qDebug() << "[VideoDecoder] avcodec_alloc_context3 失败";
+        qDebug() << "[VideoDec] avcodec_alloc_context3 失败";
         return false;
     }
 
     if (avcodec_open2(m_pDecCtx, pCodec, nullptr) < 0) {
-        qDebug() << "[VideoDecoder] avcodec_open2 失败";
-        releaseH264Decoder();
+        qDebug() << "[VideoDec] avcodec_open2 失败";
+        destroy();
         return false;
     }
 
     m_pDecFrame = av_frame_alloc();
     if (!m_pDecFrame) {
-        qDebug() << "[VideoDecoder] av_frame_alloc 失败";
-        releaseH264Decoder();
+        qDebug() << "[VideoDec] av_frame_alloc 失败";
+        destroy();
         return false;
     }
 
-    qDebug() << "[VideoDecoder] H.264 解码器初始化完成";
+    qDebug() << "[VideoDec] H.264 解码器初始化完成";
     return true;
 }
 
-void VideoDecoder::releaseH264Decoder()
+void VideoDec::destroy()
 {
     if (m_pSwsCtx) {
         sws_freeContext(m_pSwsCtx);
@@ -195,7 +195,7 @@ void VideoDecoder::releaseH264Decoder()
     m_isDecoderReady = false;
 }
 
-void VideoDecoder::ensureSwsContext(int width, int height, AVPixelFormat fmt)
+void VideoDec::checkSwsContext(int width, int height, AVPixelFormat fmt)
 {
     // 尺寸未变则跳过重建
     if (m_pSwsCtx && m_lastWidth == width && m_lastHeight == height) {
@@ -209,7 +209,7 @@ void VideoDecoder::ensureSwsContext(int width, int height, AVPixelFormat fmt)
                                width, height, AV_PIX_FMT_RGB32,
                                SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!m_pSwsCtx) {
-        qDebug() << "[VideoDecoder] sws_getContext 失败";
+        qDebug() << "[VideoDec] sws_getContext 失败";
     } else {
         m_lastWidth = width;
         m_lastHeight = height;

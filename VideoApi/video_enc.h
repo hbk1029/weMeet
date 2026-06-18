@@ -1,5 +1,5 @@
-#ifndef H264_ENCODER_H
-#define H264_ENCODER_H
+#ifndef VIDEO_ENC_H
+#define VIDEO_ENC_H
 
 #define USE_H264
 
@@ -32,7 +32,7 @@ extern "C" {
 #pragma GCC diagnostic pop
 #endif
 
-class H264Encoder : public QObject
+class VideoEnc : public QObject
 {
     Q_OBJECT
 public:
@@ -40,12 +40,12 @@ public:
     // fps: 编码器 time_base={1,fps}
     // tune: "zerolatency"(低延迟,摄像头) / "stillimage"(高清晰度,屏幕共享)
     // preset: "fast"(默认) / "superfast"(屏幕共享,降低编码耗时防积压)
-    explicit H264Encoder(int width, int height, int bitrate = 400000,
+    explicit VideoEnc(int width, int height, int bitrate = 400000,
                          const char* profile = "baseline", int fps = 15,
                          const char* tune = "zerolatency",
                          const char* preset = "fast",
                          QObject *parent = nullptr);
-    ~H264Encoder();
+    ~VideoEnc();
 
 signals:
     void sig_videoFrame(QByteArray data);
@@ -78,4 +78,4 @@ private:
 
 #endif // USE_H264
 
-#endif // H264_ENCODER_H
+#endif // VIDEO_ENC_H

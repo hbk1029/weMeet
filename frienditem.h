@@ -27,7 +27,6 @@ private:
     Ui::FriendItem *ui;
     int m_friendId;
     QString m_name;
-    QString m_feeling;
     int m_status;
 };
 

@@ -1,5 +1,5 @@
-#ifndef SDL_AUDIO_READ_H
-#define SDL_AUDIO_READ_H
+#ifndef AUDIO_CAPTURE_H
+#define AUDIO_CAPTURE_H
 
 #include <QObject>
 #include <QByteArray>
@@ -16,12 +16,12 @@ class AudioDSP;
 
 #ifdef USE_SDL2
 
-class SDLAudioRead : public QObject
+class AudioCapture : public QObject
 {
     Q_OBJECT
 public:
-    explicit SDLAudioRead(QObject *parent = nullptr);
-    ~SDLAudioRead();
+    explicit AudioCapture(QObject *parent = nullptr);
+    ~AudioCapture();
 
     void setAudioDSP(AudioDSP* dsp) { m_pDSP = dsp; }
     //音视频同步：设置采集时间戳写入位置
@@ -29,8 +29,8 @@ public:
         m_pCaptureMs = pCaptureMs;
         m_pClock = pClock;
     }
-    void startAudio();
-    void stopAudio();
+    void start();
+    void stop();
 
 signals:
     void sig_sendAudioFrame(QByteArray data);
@@ -38,11 +38,11 @@ signals:
 public slots:
 
 private:
-    static void audioCallback(void *userdata, Uint8 *stream, int len);
+    static void captureCallback(void *userdata, Uint8 *stream, int len);
 
-    SDL_AudioDeviceID m_dev;
+    SDL_AudioDeviceID m_micId;
     AudioDSP* m_pDSP = nullptr;
-    bool m_isOpen;
+    bool m_running;
     int m_cbCount = 0;
     //音视频同步：采集时间戳（由 MeetingDialog 注入）
     atomic<qint64>* m_pCaptureMs = nullptr;
@@ -50,4 +50,4 @@ private:
 };
 
 #endif // USE_SDL2
-#endif // SDL_AUDIO_READ_H
+#endif // AUDIO_CAPTURE_H

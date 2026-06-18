@@ -45,15 +45,15 @@ LIBS += $$PWD/SDL2-2.0.10/lib/x86/SDL2.lib \
 
 SOURCES += \
     tracelog.cpp \
-    AudioApi/sdl_audio_read.cpp \
-    AudioApi/sdl_audio_write.cpp \
-    AudioApi/opus_encoder.cpp \
-    AudioApi/opus_decoder.cpp \
+    AudioApi/audio_capture.cpp \
+    AudioApi/audio_playback.cpp \
+    AudioApi/opus_enc.cpp \
+    AudioApi/opus_dec.cpp \
     AudioApi/audio_dsp.cpp \
-    VideoApi/video_read.cpp \
-    VideoApi/video_decoder.cpp \
+    VideoApi/video_capture.cpp \
+    VideoApi/video_dec.cpp \
     VideoApi/opengl_render.cpp \
-    VideoApi/h264_encoder.cpp \
+    VideoApi/video_enc.cpp \
     VideoApi/screen_share.cpp \
     VideoApi/media_recorder.cpp \
     Mediator/INetMediator.cpp \
@@ -95,21 +95,20 @@ HEADERS += \
     friendrequestdialog.h \
     friendrequestlistdialog.h \
     myfacedetect.h \
-    common.h \
     frienditem.h \
     friendlist.h \
     kernel.h \
     logindialog.h \
     meetingdialog.h \
-    AudioApi/sdl_audio_read.h \
-    AudioApi/sdl_audio_write.h \
-    AudioApi/opus_encoder.h \
-    AudioApi/opus_decoder.h \
+    AudioApi/audio_capture.h \
+    AudioApi/audio_playback.h \
+    AudioApi/opus_enc.h \
+    AudioApi/opus_dec.h \
     AudioApi/audio_dsp.h \
-    VideoApi/video_read.h \
-    VideoApi/video_decoder.h \
+    VideoApi/video_capture.h \
+    VideoApi/video_dec.h \
     VideoApi/opengl_render.h \
-    VideoApi/h264_encoder.h \
+    VideoApi/video_enc.h \
     VideoApi/screen_share.h \
     VideoApi/media_recorder.h
 

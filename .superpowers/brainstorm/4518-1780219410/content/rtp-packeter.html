@@ -1,0 +1,77 @@
+<h2>RtpPacketer 在调用链中的位置</h2>
+<p class="subtitle">纯逻辑工具类，不继承任何接口，被 Kernel 和 UdpClientMediator 调用</p>
+
+<h3>发送路径</h3>
+<div style="background:#1a1a2e;padding:14px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.6;margin-bottom:12px">
+<pre style="color:#ccc;margin:0">
+<strong>当前代码 (kernel.cpp:690)</strong>
+slot_meetingAudio(data, len) {
+    _STRU_MEETING_AUDIO_RQ rq;          <span style="color:#888">// 构建TCP协议包</span>
+    rq.userId = ...; rq.dataLen = ...;
+    memcpy(rq.data, data, len);
+    m_pMediator->sendData(&rq, sendLen); <span style="color:#888">// 走TCP</span>
+}
+
+<strong>新代码</strong>
+slot_meetingAudio(data, len) {
+    <span style="color:#2ecc71">QByteArray pkt = RtpPacketer::pack(     ← RtpPacketer在这里</span>
+        data, len,
+        m_ssrcAudio,     <span style="color:#888">// 本地音频SSRC</span>
+        PT_OPUS,         <span style="color:#888">// Payload Type=96</span>
+        m_audioSeq++,    <span style="color:#888">// 自增序号</span>
+        m_audioTs        <span style="color:#888">// 时间戳</span>
+    );
+    m_pUdpMediator->sendData(pkt.data(), pkt.size(), 0);  <span style="color:#888">// 走UDP</span>
+}
+
+<strong>pack() 内部 (~30行):</strong>
+  RTP 12B头 + Opus负载(≤100B) → 单包，直接返回
+  RTP 12B头 + H.264帧(≤1400B) → 单包，M=1
+  RTP 12B头 + H.264帧(>1400B) → FU-A分片，N包，末包M=1
+</pre>
+</div>
+
+<h3>接收路径</h3>
+<div style="background:#1a1a2e;padding:14px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.6;margin-bottom:12px">
+<pre style="color:#ccc;margin:0">
+<strong>UdpClient::recvData() 线程:</strong>
+  recvfrom() → 收到原始UDP数据
+  → m_INetMedia->transmitData(rawData, len, fromAddr);
+
+<strong>UdpClientMediator::transmitData():</strong>
+  <span style="color:#2ecc71">→ RtpPacketer::unpack(rawData, len)     ← RtpPacketer在这里</span>
+  → 返回 RtpPacket { ssrc, pt, seq, ts, marker, payload }
+
+<strong>然后按 SSRC 路由:</strong>
+  if (ssrc 是远端音频流) → emit sig_remoteAudio(payload)
+  if (ssrc 是远端摄像头) → emit sig_remoteCamera(payload)
+  if (ssrc 是远端屏幕)   → emit sig_remoteScreen(payload)
+
+<strong>unpack() 内部 (~70行):</strong>
+  读12B RTP头 → 校验版本/PT
+  单包非分片 → 直接返回payload
+  FU-A分片 → 按SSRC缓冲 → START+MIDs+END → 拼接完整H.264帧
+  乱序容忍(16 slot重排缓冲)
+</pre>
+</div>
+
+<h3 style="margin-top:16px">完整调用链</h3>
+<div style="background:#1a1a2e;padding:14px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.6">
+<pre style="color:#ccc;margin:0;text-align:center">
+<strong>发送:</strong>
+  编码器 → kernel.cpp → <span style="color:#2ecc71">RtpPacketer::pack()</span> → UdpClientMediator::sendData() → UdpClient::sendData() → sendto()
+
+<strong>接收:</strong>
+  recvfrom() → UdpClient::recvData() → transmitData() → <span style="color:#2ecc71">RtpPacketer::unpack()</span> → sig → MeetingDialog → 解码器
+</pre>
+</div>
+
+<div style="background:#1a2d3e;padding:12px;border-radius:6px;margin-top:12px;font-size:13px">
+  <strong style="color:#3498db">RtpPacketer 的特点：</strong>
+  <ul>
+    <li>纯静态方法，无状态（接收端的FU-A缓冲除外）</li>
+    <li>不继承任何类，不持有socket</li>
+    <li>被 kernel.cpp (发送) 和 UdpClientMediator (接收) 两处调用</li>
+    <li>单一职责：RTP封包/解包 + FU-A分片/重组</li>
+  </ul>
+</div>

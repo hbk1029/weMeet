@@ -19,14 +19,14 @@ struct MemberUdpInfo {
 };
 
 class Kernel;
-typedef void (Kernel::*PFUN)(char* data, int len, int sockfd);
+typedef void (Kernel::*ProtocolHandler)(char* data, int len, int sockfd);
 
 class Kernel {
 public:
     INetMediator* m_pMediator;
     UdpRelay* m_pUdpRelay;
     MySQL m_sql;
-    PFUN m_protocol[_DEF_PROTOCOL_COUNT];
+    ProtocolHandler m_protocol[_DEF_PROTOCOL_COUNT];
     map<int, int> m_mapIdToSockfd;
     mutex m_mutex;
     map<int, vector<int>> m_mapMeetingMembers;

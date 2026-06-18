@@ -1,5 +1,5 @@
-#ifndef VIDEO_READ_H
-#define VIDEO_READ_H
+#ifndef VIDEO_CAPTURE_H
+#define VIDEO_CAPTURE_H
 
 #include <QObject>
 #include <QImage>
@@ -10,7 +10,7 @@
 #include <vector>
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
-#include "h264_encoder.h"
+#include "video_enc.h"
 
 using namespace std;
 
@@ -21,12 +21,12 @@ using namespace std;
 //萌拍类型
 enum funnyPic_type { fp_none = 0, fp_tuer = 1, fp_hat = 2 };
 
-class Video_Read : public QObject
+class VideoCapture : public QObject
 {
     Q_OBJECT
 public:
-    explicit Video_Read(QObject *parent = nullptr);
-    ~Video_Read();
+    explicit VideoCapture(QObject *parent = nullptr);
+    ~VideoCapture();
 
 signals:
     void sig_videoFrame(QByteArray data);  // QByteArray 跨线程安全深拷贝
@@ -34,8 +34,8 @@ signals:
 
 public slots:
     void slot_getVideoFrame();  // 定时采集 → 人脸检测 → 萌拍 → 编码 → 发射信号
-    void slot_openVideo();       // 打开摄像头
-    void slot_closeVideo();      // 关闭摄像头
+    void slot_openCamera();       // 打开摄像头
+    void slot_closeCamera();      // 关闭摄像头
     // 网络层丢帧后触发：强制下一帧为 IDR，修复接收端参考链断裂
     void slot_requestKeyFrame();
     // 动态调整码率（RTCP 自适应）
@@ -46,7 +46,7 @@ public slots:
     }
 
     //人脸检测开关
-    void slot_setFaceDetect(bool on);
+    void slot_faceDetect(bool on);
     //萌拍类型 0=无 1=兔耳朵 2=帽子
     void slot_setFunnyPic(int type);
 
@@ -55,22 +55,22 @@ private slots:
 
 private:
     QTimer *m_pCaptureTimer;
-    QThread* m_pWorkerThread;
     cv::VideoCapture m_cap;
 
     //人脸检测 & 萌拍
     bool m_isFaceDetect;
     int m_funnyPic;
     int m_frameCount;      // 已编码帧数（兼用于萌拍跳帧：每5帧检测一次）
+    QThread* m_pWorkerThread;
     QImage m_tuer;
     QImage m_hat;
     vector<cv::Rect> m_vecLastFace;
 #ifdef USE_H264
-    H264Encoder* m_pVideoEncoder;
+    VideoEnc* m_pVideoEncoder;
 #endif
     // 音视频同步：采集时间戳
     atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;
 };
 
-#endif // VIDEO_READ_H
+#endif // VIDEO_CAPTURE_H

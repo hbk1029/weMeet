@@ -1,4 +1,4 @@
-#include "h264_encoder.h"
+#include "video_enc.h"
 
 #ifdef USE_H264
 
@@ -8,7 +8,7 @@ extern "C" {
 #include "libavutil/dict.h"
 }
 
-H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile, int fps,
+VideoEnc::VideoEnc(int width, int height, int bitrate, const char* profile, int fps,
                          const char* tune, const char* preset, QObject *parent)
     : QObject(parent)
     , m_pCodecCtx(nullptr)
@@ -87,7 +87,7 @@ H264Encoder::H264Encoder(int width, int height, int bitrate, const char* profile
     }
 }
 
-H264Encoder::~H264Encoder()
+VideoEnc::~VideoEnc()
 {
     if (m_pSwsCtx) {
         sws_freeContext(m_pSwsCtx);
@@ -107,7 +107,7 @@ H264Encoder::~H264Encoder()
     }
 }
 
-void H264Encoder::setBitrate(int bitrate)
+void VideoEnc::setBitrate(int bitrate)
 {
     if (!m_pCodecCtx || bitrate <= 0) return;
     int oldRate = m_pCodecCtx->bit_rate;
@@ -119,19 +119,19 @@ void H264Encoder::setBitrate(int bitrate)
     slot_requestKeyFrame();
 }
 
-void H264Encoder::slot_requestKeyFrame()
+void VideoEnc::slot_requestKeyFrame()
 {
     m_requestKeyFrame = true;
 }
 
-void H264Encoder::resetCounters()
+void VideoEnc::resetCounters()
 {
     m_sendErrCount = 0;
     m_recvErrCount = 0;
     m_encodedFrameCount = 0;
 }
 
-void H264Encoder::slot_flush()
+void VideoEnc::slot_flush()
 {
     if (!m_pCodecCtx) return;
 
@@ -152,9 +152,9 @@ void H264Encoder::slot_flush()
 }
 
 // RAII 守卫：slot_encode 任何退出路径都自动 emit sig_frameDone（零遗漏）
-namespace { struct FrameDoneGuard { H264Encoder* enc; ~FrameDoneGuard() { if (enc) Q_EMIT enc->sig_frameDone(); } }; }
+namespace { struct FrameDoneGuard { VideoEnc* enc; ~FrameDoneGuard() { if (enc) Q_EMIT enc->sig_frameDone(); } }; }
 
-void H264Encoder::slot_encode(QImage img)
+void VideoEnc::slot_encode(QImage img)
 {
     FrameDoneGuard guard{this};  // 退出时自动发射 sig_frameDone
 

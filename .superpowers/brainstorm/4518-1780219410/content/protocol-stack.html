@@ -1,0 +1,74 @@
+<h2>协议栈分层</h2>
+<p class="subtitle">自研RTP定义：12字节固定头 + 负载 = UDP数据体</p>
+
+<div style="background:#1a1a2e;padding:16px;border-radius:8px;font-family:monospace;font-size:13px;line-height:1.6">
+  <div style="border:1px solid #555;padding:12px;border-radius:4px;margin-bottom:8px;background:#16213e">
+    <span style="color:#888">┌─────────────────────────────────────┐</span><br>
+    <span style="color:#9b59b6">│  🔵 Opus编码音频  │  📹 H.264 NALU  │</span>  ← 负载(< 1400B)<br>
+    <span style="color:#888">├─────────────────────────────────────┤</span><br>
+    <span style="color:#2ecc71">│       RTP 12字节固定头               │</span>  ← 自研实现<br>
+    <span style="color:#888">├─────────────────────────────────────┤</span><br>
+    <span style="color:#3498db">│       UDP socket (sendto/recvfrom)   │</span><br>
+    <span style="color:#888">└─────────────────────────────────────┘</span>
+  </div>
+</div>
+
+<h3 style="margin-top:16px">RTP 固定头 (12 字节)</h3>
+<div style="background:#1a1a2e;padding:12px;border-radius:6px;overflow-x:auto">
+<pre style="color:#ccc;margin:0;font-size:12px">
+Byte 0    1    2    3    4    5    6    7    8    9   10   11
+┌────┬────┬────┬────┬────┬────┬────┬────┬────┬────┬────┬────┐
+│ V=2│ P=0│ X=0│CC=0│ M  │  PT  │     Sequence #    │
+├────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┤
+│                    Timestamp (32-bit)                      │
+├─────────────────────────┬─────────────────────────────────┤
+│     SSRC identifier     │        Payload data...          │
+└─────────────────────────┴─────────────────────────────────┘
+
+字段说明：
+  V=2     - RTP版本号
+  M       - Marker位: 帧结束标志(H.264最后一包/Opus语音起始)
+  PT      - Payload Type: 96=Opus, 97=H.264 Camera, 98=H.264 Screen
+  Seq#    - 16位序号，每发一包+1，用于丢包检测
+  Timestamp - 采样时钟(音频48000Hz, 视频90000Hz)
+  SSRC    - 30位随机数，会议内唯一标识每条流
+</pre>
+</div>
+
+<h3 style="margin-top:16px">RTCP 发送端报告 (28 字节，每2秒发一次)</h3>
+<div style="background:#1a1a2e;padding:12px;border-radius:6px;overflow-x:auto">
+<pre style="color:#ccc;margin:0;font-size:12px">
+┌────────────────────────────────────────────────────────────┐
+│ V=2│P│RC=0│PT=200│ Length │    SSRC of sender             │
+├────────────────────────────────────────────────────────────┤
+│  NTP timestamp (64 bits)                                   │
+├────────────────────────────────────────────────────────────┤
+│  RTP timestamp │  Packet count (32 bits)                   │
+├────────────────────────────────────────────────────────────┤
+│  Octet count (32 bits)                                     │
+└────────────────────────────────────────────────────────────┘
+
+RTCP SR 发送到同一UDP端口，靠 PT 字段与 RTP 区分
+接收端统计 → 计算丢包率/抖动 → 可用于后续自适应码率
+</pre>
+</div>
+
+<h3 style="margin-top:16px">Payload Type 定义</h3>
+<table style="width:100%;border-collapse:collapse;color:#ccc;font-size:13px">
+  <tr style="border-bottom:2px solid #555">
+    <th style="text-align:left;padding:8px;color:#f39c12">PT</th>
+    <th style="text-align:left;padding:8px;color:#f39c12">流类型</th>
+    <th style="text-align:left;padding:8px;color:#f39c12">编码</th>
+    <th style="text-align:left;padding:8px;color:#f39c12">时钟频率</th>
+    <th style="text-align:left;padding:8px;color:#f39c12">典型大小</th>
+  </tr>
+  <tr style="border-bottom:1px solid #222">
+    <td style="padding:8px;color:#3498db">96</td><td style="padding:8px">音频</td><td style="padding:8px">Opus</td><td style="padding:8px">48000Hz</td><td style="padding:8px">~100B/包</td>
+  </tr>
+  <tr style="border-bottom:1px solid #222">
+    <td style="padding:8px;color:#2ecc71">97</td><td style="padding:8px">摄像头视频</td><td style="padding:8px">H.264</td><td style="padding:8px">90000Hz</td><td style="padding:8px">~2-30KB（分片）</td>
+  </tr>
+  <tr style="border-bottom:1px solid #222">
+    <td style="padding:8px;color:#9b59b6">98</td><td style="padding:8px">屏幕共享</td><td style="padding:8px">H.264</td><td style="padding:8px">90000Hz</td><td style="padding:8px">~50-400KB（分片）</td>
+  </tr>
+</table>

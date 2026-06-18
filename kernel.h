@@ -12,12 +12,11 @@
 #include<QTimer>
 #include"meetingdialog.h"
 #include"addfrienddialog.h"
-#include"friendrequestdialog.h"
 
 using namespace std;
 
 class Kernel;
-typedef void (Kernel::*PFUN)(char* data, int len, long from);
+typedef void (Kernel::*ProtocolHandler)(char* data, int len, long from);
 
 class Kernel : public QObject
 {
@@ -25,6 +24,11 @@ class Kernel : public QObject
 public:
     explicit Kernel(QObject *parent = nullptr);
     static Kernel* getSingleInstance();
+
+    // QSettings 账户凭据存储（静态工具方法，Kernel 和 FriendList 共用）
+    static void saveAccount(const QString& tel, const QString& pass);
+    static QString loadAccount(const QString& tel);
+    static QStringList listAccounts();
     //初始化数组
     void setProtocol();
     //处理注册回复
@@ -94,8 +98,7 @@ private:
 
     LoginDialog* m_pLoginDlg;
     FriendList* m_pFriendList;
-    QString m_serverIP;
-    PFUN m_protocol[_DEF_PROTOCOL_COUNT];
+    ProtocolHandler m_protocol[_DEF_PROTOCOL_COUNT];
     map<int, FriendItem*> m_mapIdToFriendItem;
     int m_myId;
     QString m_name;
@@ -106,6 +109,7 @@ private:
 
     // 可重置日志计数器（避免 static 导致启停后日志静默）
     int m_dispCount      = 0;  // slot_dealData 分派计数
+    int m_rtcpTickCount = 0;  // RTCP 定时器计数
     int m_audioRecvCount = 0;  // dealMeetingAudioNotify 接收计数
     int m_videoRecvCount = 0;  // dealMeetingVideoNotify 接收计数
     int m_videoSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
@@ -115,8 +119,11 @@ private:
     unsigned int generateSsrc();  // 生成 30 位随机 SSRC
     void initRtcpManager();       // 入会后启动 RTCP
     void cleanupRtcp();           // 退出/结束会议时清理 RTCP
-    void ensureUdpReady();        // 按需启动 UDP（3 个会议入口复用）
-    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);  // 注册远端 RTP 流回调
+    void ensureUdpReady();
+    void sendJoinMeetingRequest(int meetingCode);
+    bool sendRtpPacket(const QByteArray& data, unsigned int ssrc, unsigned char pt,
+                       unsigned short& seq, unsigned int ts);  // RTP 封包+UDP发送，失败返回false需TCP降级
+    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);
 
 
 public slots:

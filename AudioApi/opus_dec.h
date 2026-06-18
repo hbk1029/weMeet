@@ -7,12 +7,12 @@ extern "C" {
 #include <opus/opus.h>
 }
 
-class OpusDecoder : public QObject
+class OpusDec : public QObject
 {
     Q_OBJECT
 public:
-    explicit OpusDecoder(QObject *parent = nullptr);
-    ~OpusDecoder();
+    explicit OpusDec(QObject *parent = nullptr);
+    ~OpusDec();
 
 signals:
     // captureMs: 发送端采集时间戳，透传到播放队列用于音视频同步+FEC 帧时间戳估算

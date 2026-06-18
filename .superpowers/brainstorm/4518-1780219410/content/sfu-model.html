@@ -1,0 +1,80 @@
+<h2>多方会议：三种 RTP 拓扑模型</h2>
+<p class="subtitle">N个参会者时的流分发策略</p>
+
+<div class="cards">
+  <div class="card" data-choice="mesh" onclick="toggleSelect(this)">
+    <div class="card-body">
+      <h3>Mesh (P2P全互联)</h3>
+      <div style="background:#1a1a2e;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;text-align:center;margin:8px 0">
+        <pre style="color:#ccc;margin:0">
+    A ←──→ B
+    │ ╲  ╱ │
+    │  ╲╱  │
+    │  ╱╲  │
+    │ ╱  ╲ │
+    C ←──→ D
+        </pre>
+      </div>
+      <p>每人发 N-1 路流，5人=20路</p>
+      <div class="pros-cons" style="margin-top:8px">
+        <div class="pros" style="font-size:12px"><h4>优点</h4><ul><li>无服务端转发压力</li></ul></div>
+        <div class="cons" style="font-size:12px"><h4>缺点</h4><ul><li>上行带宽×N倍</li><li>NAT穿透困难</li><li>5人以上不可用</li></ul></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" data-choice="sfu" onclick="toggleSelect(this)" style="border:2px solid #2ecc71">
+    <div class="card-body">
+      <h3>⭐ SFU (选择性转发)</h3>
+      <div style="background:#1a1a2e;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;text-align:center;margin:8px 0">
+        <pre style="color:#ccc;margin:0">
+         ┌── SERVER ──┐
+         │  不编解码   │
+         │  只转发RTP  │
+         └─┬──┬──┬──┬─┘
+           │  │  │  │
+           A  B  C  D
+        </pre>
+      </div>
+      <p>每端1路上行，服务端转发</p>
+      <div class="pros-cons" style="margin-top:8px">
+        <div class="pros" style="font-size:12px"><h4>优点</h4><ul><li>客户端上行只有1路</li><li>服务端无编解码开销</li><li>可选择性转发(只收不发)</li><li>与自研RTP完美匹配</li></ul></div>
+        <div class="cons" style="font-size:12px"><h4>缺点</h4><ul><li>服务端需转发N路</li></ul></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" data-choice="mcu" onclick="toggleSelect(this)">
+    <div class="card-body">
+      <h3>MCU (多点控制)</h3>
+      <div style="background:#1a1a2e;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;text-align:center;margin:8px 0">
+        <pre style="color:#ccc;margin:0">
+    ┌───── MCU ─────┐
+    │ 解码→混流→编码 │
+    │    1路合成输出  │
+    └──┬──┬──┬──┬──┘
+       A  B  C  D
+        </pre>
+      </div>
+      <p>服务端做画面合成，每人1路下行</p>
+      <div class="pros-cons" style="margin-top:8px">
+        <div class="pros" style="font-size:12px"><h4>优点</h4><ul><li>客户端只收1路</li></ul></div>
+        <div class="cons" style="font-size:12px"><h4>缺点</h4><ul><li>服务端CPU极高</li><li>画面布局不可定制</li><li>实现复杂度高</li></ul></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3 style="margin-top:24px">推荐：SFU 模型</h3>
+<div style="background:#1a2d1a;padding:12px;border-radius:6px;font-size:14px">
+  <p><strong>服务端逻辑极其简单：</strong></p>
+  <ol style="line-height:2">
+    <li>收到 A 的 RTP 音频包 → 查 A 所在会议 → 转发给 B, C, D</li>
+    <li>收到 B 的 RTP 视频包 → 查 SSRC 识别流 → 转发给 A, C, D</li>
+    <li>不需要解码 H.264/Opus，不需要合成画面</li>
+    <li>只做 <strong>UDP socket sendto()</strong> 转发，CPU开销极低</li>
+  </ol>
+  <p style="margin-top:8px;color:#2ecc71">
+    ✅ 自研RTP + SFU = 最简单的多方方案，10人、20人甚至更多都可以
+  </p>
+</div>

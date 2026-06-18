@@ -11,14 +11,13 @@
 #include <atomic>
 #include <map>
 #include <set>
-#include"AudioApi/audio_common.h"
-#include"VideoApi/video_read.h"
-#include "AudioApi/sdl_audio_read.h"
-#include "AudioApi/sdl_audio_write.h"
-#include "AudioApi/opus_encoder.h"
+#include"VideoApi/video_capture.h"
+#include "AudioApi/audio_capture.h"
+#include "AudioApi/audio_playback.h"
+#include "AudioApi/opus_enc.h"
 #include "AudioApi/audio_dsp.h"
 #include "VideoApi/opengl_render.h"
-#include "VideoApi/video_decoder.h"
+#include "VideoApi/video_dec.h"
 #include "VideoApi/screen_share.h"
 
 using namespace std;
@@ -43,11 +42,11 @@ public:
     //添加成员（isCreator: 是否为会议主持人）
     void addMember(int userId, QString userName, bool isCreator = false);
     //获取音频播放对象
-    SDLAudioWrite* getAudioWrite() { return m_pSDLAudioWrite; }
+    AudioPlayback* getAudioPlayback() { return m_pAudioPlay; }
     //获取视频显示对象
     OpenGLRender* getVideoWrite() { return m_pVideoWrite; }
-    VideoDecoder* getVideoDecoder() { return m_pVideoDecoder; }
-    VideoDecoder* getVideoDecoderScreen() { return m_pVideoDecoderScreen; }  // 第二路解码器（屏幕共享）
+    VideoDec* getVideoDecoder() { return m_pVideoDec; }
+    VideoDec* getVideoDecoderScreen() { return m_pVideoDecScreen; }  // 第二路解码器（屏幕共享）
     bool isScreenSharing() const { return m_isScreenSharing; }
     // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
     void requestCameraKeyFrame();
@@ -130,12 +129,12 @@ private:
     map<int, bool> m_mapMemberIsCreator;  // userId → 是否为主持人
     set<int> m_mutedUserIds;         // 被禁言的 userId 集合
     int m_selectedMemberId;               // 右键点击的成员 userId
-    SDLAudioRead*  m_pSDLAudioRead;
-    SDLAudioWrite* m_pSDLAudioWrite;
-    OpusEncoder*   m_pOpusEncoder;
-    Video_Read*  m_pVideoRead;
-    VideoDecoder* m_pVideoDecoder;   // H.264 解码 Worker 线程（远端摄像头）
-    VideoDecoder* m_pVideoDecoderScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
+    AudioCapture*  m_pAudioCap;
+    AudioPlayback* m_pAudioPlay;
+    OpusEnc*   m_pOpusEnc;
+    VideoCapture*  m_pVideoCap;
+    VideoDec* m_pVideoDec;   // H.264 解码 Worker 线程（远端摄像头）
+    VideoDec* m_pVideoDecScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
     OpenGLRender* m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
     OpenGLRender* m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
     ScreenShare* m_pScreenShare;       // 屏幕共享采集+编码
@@ -169,6 +168,18 @@ private:
     bool m_isSidebarVisible;
     // 画中画覆盖层定位（右上角）
     void updateVideoLayout();
+    // setMeetingInfo 拆分：音频管线 / 视频管线 / UI 布局
+    void initAudioPipe();
+    void initVideoPipe();
+    void initMeetingLayout();
+    // 音视频同步：摄像头帧渲染决策（提取自 initVideoPipe lambda）
+    bool syncCameraFrame(QImage& img, qint64& captureMs);
+    bool syncScreenFrame(QImage img, qint64 captureMs);
+    // 同步窗口阈值（ms）
+    static constexpr int kCameraSyncEarlyMs = -80;
+    static constexpr int kCameraSyncLateMs  =  50;
+    static constexpr int kScreenSyncEarlyMs = -160;
+    static constexpr int kScreenSyncLateMs  =  100;
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
 };

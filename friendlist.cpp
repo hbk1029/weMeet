@@ -2,7 +2,7 @@
 #include "ui_friendlist.h"
 #include <QMenu>
 #include <QMessageBox>
-#include <QSettings>
+#include "kernel.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QDateTime>
@@ -11,9 +11,10 @@
 #include <QJsonObject>
 #include <QDir>
 #include <QStandardPaths>
+#include "qt_utils.h"
 
 FriendList::FriendList(QWidget *parent)
-    : QWidget(parent), ui(new Ui::FriendList), m_iconId(8)
+    : QWidget(parent), ui(new Ui::FriendList)
 {
     ui->setupUi(this);
     setNavButtonActive(ui->pb_meeting, true);
@@ -59,9 +60,7 @@ FriendList::~FriendList()
 
 void FriendList::setNavButtonActive(QPushButton* button, bool active)
 {
-    button->setProperty("active", active);
-    button->style()->unpolish(button);
-    button->style()->polish(button);
+    applyWidgetProperty(button, "active", active);
 }
 
 void FriendList::on_pb_contact_clicked()
@@ -116,7 +115,7 @@ void FriendList::on_pb_settings_clicked()
 {
     QMenu menu;
     menu.setStyleSheet(
-        "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px; padding: 4px; font-family: Microsoft YaHei; font-size: 13px; }"
+        QString(kMenuBase) + " font-family: Microsoft YaHei; font-size: 13px; }"
         "QMenu::item { padding: 8px 32px 8px 16px; color: #333; }"
         "QMenu::item:selected { background: #F0F5FF; color: #1677FF; }"
         "QMenu::separator { height: 1px; background: #E5E6EB; margin: 4px 8px; }"
@@ -129,20 +128,16 @@ void FriendList::on_pb_settings_clicked()
 
     // 切换账号子菜单
     QMenu* switchMenu = menu.addMenu("切换账号");
-    QSettings settings("WeMeet", "WeMeetClient");
-    int count = settings.beginReadArray("recent_accounts");
-    for (int i = 0; i < count; i++) {
-        settings.setArrayIndex(i);
-        QString tel = settings.value("tel").toString();
-        if (tel == m_currentTel) continue;  // 跳过当前账号
+    QStringList accounts = Kernel::listAccounts();
+    for (const QString& tel : accounts) {
+        if (tel == m_currentTel) continue;
         QAction* act = switchMenu->addAction(tel);
         act->setData(tel);
         connect(act, &QAction::triggered, this, [this, tel]() {
             Q_EMIT sig_switchAccount(tel);
         });
     }
-    settings.endArray();
-    if (count <= 1) switchMenu->setEnabled(false);
+    if (accounts.size() <= 1) switchMenu->setEnabled(false);
 
     menu.addSeparator();
     QAction* logoutAct = menu.addAction("退出登录");
@@ -188,11 +183,10 @@ void FriendList::on_pb_joinByCode_clicked()
     Q_EMIT sig_meetingJoinHistory(code);
 }
 
-void FriendList::setUserInfo(QString name, int iconId, QString feeling)
+void FriendList::setUserInfo(QString name, QString feeling)
 {
     ui->lb_userName->setText(name);
     ui->lb_userFeeling->setText(feeling);
-    m_iconId = iconId;
 }
 
 void FriendList::addFriendItem(FriendItem* item)
@@ -246,7 +240,7 @@ void FriendList::on_lw_friendList_customContextMenuRequested(const QPoint& pos)
 
     QMenu menu(this);
     menu.setStyleSheet(
-        "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px; padding: 4px; }"
+        QString(kMenuBase) + "; }"
         "QMenu::item { padding: 8px 24px; font-size: 14px; font-family: Microsoft YaHei; color: #333; }"
         "QMenu::item:hover { background: #F0F5FF; color: #FF4D4F; }");
     QAction* deleteAction = menu.addAction(QString::fromUtf8("删除好友"));

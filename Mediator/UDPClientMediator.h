@@ -49,6 +49,7 @@ private:
     UDPClient* m_pUDPClient;
     RtpPacketer m_packeter;
     RtcpManager* m_pRtcpManager = nullptr;
+    int m_recvCount = 0;
 
     struct SsrcHandlers {
         RtpCallback onAudio;

@@ -1,8 +1,8 @@
 #include "logindialog.h"
 #include "ui_logindialog.h"
+#include "qt_utils.h"
 #include <QMessageBox>
 #include <QDebug>
-#include <QStyle>
 
 LoginDialog::LoginDialog(QWidget *parent)
     : QDialog(parent), ui(new Ui::LoginDialog), m_isLoginMode(true)
@@ -18,9 +18,7 @@ LoginDialog::~LoginDialog()
 //设置标签按钮样式
 void LoginDialog::setTabButtonStyle(QPushButton* button, bool active)
 {
-    button->setProperty("active", active ? "true" : "false");
-    button->style()->unpolish(button);
-    button->style()->polish(button);
+    applyWidgetProperty(button, "active", active ? "true" : "false");
 }
 
 //切换到登录

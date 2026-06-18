@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include<string.h>
+#include<cstring>
 
 /*-------------数据库信息-----------------*/
 #define _DEF_DB_NAME                ("wechat_db")

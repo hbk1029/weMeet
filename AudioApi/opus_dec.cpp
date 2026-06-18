@@ -1,8 +1,8 @@
-#include "opus_decoder.h"
+#include "opus_dec.h"
 #include "tracelog.h"
 #include <QDebug>
 
-OpusDecoder::OpusDecoder(QObject *parent) : QObject(parent), m_decoder(nullptr)
+OpusDec::OpusDec(QObject *parent) : QObject(parent), m_decoder(nullptr)
 {
     int err;
     m_decoder = opus_decoder_create(48000, 1, &err);
@@ -11,7 +11,7 @@ OpusDecoder::OpusDecoder(QObject *parent) : QObject(parent), m_decoder(nullptr)
     }
 }
 
-OpusDecoder::~OpusDecoder()
+OpusDec::~OpusDec()
 {
     if (m_decoder) {
         opus_decoder_destroy(m_decoder);
@@ -19,7 +19,7 @@ OpusDecoder::~OpusDecoder()
     }
 }
 
-void OpusDecoder::slot_decode(QByteArray data, qint64 captureMs)
+void OpusDec::slot_decode(QByteArray data, qint64 captureMs)
 {
     m_decCallCount++;
     if (!m_decoder) {
@@ -54,7 +54,7 @@ void OpusDecoder::slot_decode(QByteArray data, qint64 captureMs)
     Q_EMIT sig_decodedData(pcm, captureMs);
 }
 
-void OpusDecoder::slot_decodeFec(QByteArray data, qint64 captureMs)
+void OpusDec::slot_decodeFec(QByteArray data, qint64 captureMs)
 {
     if (!m_decoder || data.isEmpty()) return;
 

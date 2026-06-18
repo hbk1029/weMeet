@@ -2,6 +2,7 @@
 #include "ui_meetingdialog.h"
 #include "Net/def.h"
 #include "tracelog.h"
+#include "qt_utils.h"
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDebug>
@@ -28,9 +29,9 @@ using namespace std;
 MeetingDialog::MeetingDialog(QWidget *parent)
     : QWidget(parent), ui(new Ui::MeetingDialog),
       m_pTimer(nullptr), m_elapsedSec(0), m_meetingId(0), m_isCreator(false),
-      m_pSDLAudioRead(nullptr), m_pSDLAudioWrite(nullptr), m_pOpusEncoder(nullptr),
-      m_pVideoRead(nullptr), m_pVideoWrite(nullptr), m_pVideoWriteLocal(nullptr),
-      m_pVideoDecoder(nullptr), m_pVideoDecoderScreen(nullptr), m_pScreenShare(nullptr),
+      m_pAudioCap(nullptr), m_pAudioPlay(nullptr), m_pOpusEnc(nullptr),
+      m_pVideoCap(nullptr), m_pVideoWrite(nullptr), m_pVideoWriteLocal(nullptr),
+      m_pVideoDec(nullptr), m_pVideoDecScreen(nullptr), m_pScreenShare(nullptr),
       m_isVideoOn(false), m_isScreenSharing(false), m_hasRemoteScreen(false),
       m_isMicMuted(false),
       m_pMediaRecorder(nullptr),
@@ -47,9 +48,9 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     ui->cb_funnyPic->setCurrentIndex(0);
     connect(ui->cb_funnyPic, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int index) {
-        if (m_pVideoRead) {
-            QMetaObject::invokeMethod(m_pVideoRead, "slot_setFunnyPic", Qt::QueuedConnection, Q_ARG(int, index));
-            QMetaObject::invokeMethod(m_pVideoRead, "slot_setFaceDetect", Qt::QueuedConnection, Q_ARG(bool, index != 0));
+        if (m_pVideoCap) {
+            QMetaObject::invokeMethod(m_pVideoCap, "slot_setFunnyPic", Qt::QueuedConnection, Q_ARG(int, index));
+            QMetaObject::invokeMethod(m_pVideoCap, "slot_faceDetect", Qt::QueuedConnection, Q_ARG(bool, index != 0));
         }
     });
 
@@ -113,8 +114,8 @@ MeetingDialog::~MeetingDialog()
 
 void MeetingDialog::requestCameraKeyFrame()
 {
-    if (m_pVideoRead) {
-        QMetaObject::invokeMethod(m_pVideoRead, "slot_requestKeyFrame",
+    if (m_pVideoCap) {
+        QMetaObject::invokeMethod(m_pVideoCap, "slot_requestKeyFrame",
                                   Qt::QueuedConnection);
     }
 }
@@ -129,8 +130,8 @@ void MeetingDialog::requestScreenKeyFrame()
 
 void MeetingDialog::setCameraBitrate(int bitrate)
 {
-    if (m_pVideoRead) {
-        m_pVideoRead->setBitrate(bitrate);
+    if (m_pVideoCap) {
+        m_pVideoCap->setBitrate(bitrate);
     }
 }
 
@@ -145,15 +146,15 @@ void MeetingDialog::setSessionClock(QElapsedTimer* pClock)
 {
     m_pSessionClock = pClock;
     // 将时钟指针传递给各采集类
-    if (m_pSDLAudioRead)    m_pSDLAudioRead->setCaptureClock(audioCapturePtr(), pClock);
-    if (m_pVideoRead)       m_pVideoRead->setCaptureClock(cameraCapturePtr(), pClock);
+    if (m_pAudioCap)    m_pAudioCap->setCaptureClock(audioCapturePtr(), pClock);
+    if (m_pVideoCap)       m_pVideoCap->setCaptureClock(cameraCapturePtr(), pClock);
     if (m_pScreenShare)     m_pScreenShare->setCaptureClock(screenCapturePtr(), pClock);
 }
 
 qint64 MeetingDialog::audioPlaybackTimeMs() const
 {
-    if (m_pSDLAudioWrite)
-        return m_pSDLAudioWrite->currentPlaybackTimeMs();
+    if (m_pAudioPlay)
+        return m_pAudioPlay->currentPlaybackTimeMs();
     return 0;
 }
 
@@ -177,82 +178,82 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     ui->tb_messages->clear();
     m_elapsedSec = 0;
     ui->lb_timer->setText("00:00");
-    // 萌拍重置为"无"
     ui->cb_funnyPic->setCurrentIndex(0);
-    // 清空远端音频缓冲（旧音频对象即将销毁）
     m_remoteAudioBufs.clear();
-    //音频采集播放初始化：先拆除 Write 再 Read，确保 SDL 设备逆序关闭
-    if (m_pSDLAudioWrite) {
-        delete m_pSDLAudioWrite;
-        m_pSDLAudioWrite = nullptr;
-    }
-    if (m_pSDLAudioRead) {
-        m_pSDLAudioRead->stopAudio();
-        delete m_pSDLAudioRead;
-        m_pSDLAudioRead = nullptr;
-    }
-    if (m_pOpusEncoder) {
-        delete m_pOpusEncoder;
-        m_pOpusEncoder = nullptr;
-    }
-    m_pSDLAudioRead = new SDLAudioRead(this);
-    m_pSDLAudioWrite = new SDLAudioWrite(this);
-    m_pSDLAudioWrite->startAudio();  // 播放设备始终打开，随时准备接收远端音频
-    m_pOpusEncoder = new OpusEncoder(this);
 
-    // 创建音频 DSP（AEC 回声消除 + 降噪 + AGC）
+    initAudioPipe();
+    initVideoPipe();
+    initMeetingLayout();
+}
+
+void MeetingDialog::initAudioPipe()
+{
+    if (m_pAudioPlay) {
+        delete m_pAudioPlay;
+        m_pAudioPlay = nullptr;
+    }
+    if (m_pAudioCap) {
+        m_pAudioCap->stop();
+        delete m_pAudioCap;
+        m_pAudioCap = nullptr;
+    }
+    if (m_pOpusEnc) {
+        delete m_pOpusEnc;
+        m_pOpusEnc = nullptr;
+    }
+    m_pAudioCap = new AudioCapture(this);
+    m_pAudioPlay = new AudioPlayback(this);
+    m_pAudioPlay->start();
+    m_pOpusEnc = new OpusEnc(this);
+
     if (m_pAudioDSP) { delete m_pAudioDSP; m_pAudioDSP = nullptr; }
     m_pAudioDSP = new AudioDSP(this);
     if (m_pAudioDSP->init(48000, 960)) {
-        m_pSDLAudioRead->setAudioDSP(m_pAudioDSP);
-        m_pSDLAudioWrite->setAudioDSP(m_pAudioDSP);
+        m_pAudioCap->setAudioDSP(m_pAudioDSP);
+        m_pAudioPlay->setAudioDSP(m_pAudioDSP);
         qDebug() << "[MEETING] AudioDSP 已启用: AEC + 降噪 + 残余回声抑制 + AGC（保守参数）";
     } else {
         qWarning() << "[MEETING] AudioDSP 初始化失败，回退到原始音频";
         delete m_pAudioDSP;
         m_pAudioDSP = nullptr;
     }
-    // 原始 PCM → Opus 编码 → 网络发送
-    connect(m_pSDLAudioRead, &SDLAudioRead::sig_sendAudioFrame,
-            m_pOpusEncoder, &OpusEncoder::slot_encode);
-    connect(m_pOpusEncoder, &OpusEncoder::sig_encodedData,
+
+    connect(m_pAudioCap, &AudioCapture::sig_sendAudioFrame,
+            m_pOpusEnc, &OpusEnc::slot_encode);
+    connect(m_pOpusEnc, &OpusEnc::sig_encodedData,
             this, &MeetingDialog::sig_meetingAudio);
 
-    // 音频混合：本地麦克风 PCM 直连 mixAudioFrames（唯一时钟源，~50次/秒）
-    connect(m_pSDLAudioRead, &SDLAudioRead::sig_sendAudioFrame,
+    connect(m_pAudioCap, &AudioCapture::sig_sendAudioFrame,
             this, &MeetingDialog::mixAudioFrames);
-    // 远端 Opus 解码 PCM → 按 SSRC 独立缓冲，由本地音频到来时统一混合
-    if (m_pSDLAudioWrite) {
-        connect(m_pSDLAudioWrite, &SDLAudioWrite::sig_remotePcmForMix, this,
+    if (m_pAudioPlay) {
+        connect(m_pAudioPlay, &AudioPlayback::sig_remotePcmForMix, this,
                 [this](QByteArray data, unsigned int ssrc) {
             auto& buf = m_remoteAudioBufs[ssrc];
             buf.pcm = data;
             buf.lastUpdateMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
         });
     }
+}
 
-    //视频采集播放初始化
-    if (m_pVideoRead) {
-        // 跨线程调用：Video_Read 在 Worker 线程，必须通过 invokeMethod
-        QMetaObject::invokeMethod(m_pVideoRead, "slot_closeVideo", Qt::BlockingQueuedConnection);
-        delete m_pVideoRead;
-        m_pVideoRead = nullptr;
+void MeetingDialog::initVideoPipe()
+{
+    if (m_pVideoCap) {
+        QMetaObject::invokeMethod(m_pVideoCap, "slot_closeCamera", Qt::BlockingQueuedConnection);
+        delete m_pVideoCap;
+        m_pVideoCap = nullptr;
     }
-    // 释放旧的屏幕共享
     if (m_pScreenShare) {
-        m_pScreenShare->forceStop(3000);  // 阻塞清理：确认 Worker 线程退出 + 清空队列
+        m_pScreenShare->shutdown(3000);
         m_pScreenShare->deleteLater();
         m_pScreenShare = nullptr;
     }
-    // 释放旧的远端解码器（摄像头）
-    if (m_pVideoDecoder) {
-        delete m_pVideoDecoder;
-        m_pVideoDecoder = nullptr;
+    if (m_pVideoDec) {
+        delete m_pVideoDec;
+        m_pVideoDec = nullptr;
     }
-    // 释放第二路解码器（屏幕共享）
-    if (m_pVideoDecoderScreen) {
-        delete m_pVideoDecoderScreen;
-        m_pVideoDecoderScreen = nullptr;
+    if (m_pVideoDecScreen) {
+        delete m_pVideoDecScreen;
+        m_pVideoDecScreen = nullptr;
     }
     if (m_pVideoWrite) {
         delete m_pVideoWrite;
@@ -262,71 +263,35 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         delete m_pVideoWriteLocal;
         m_pVideoWriteLocal = nullptr;
     }
-    // 不传 parent：Video_Read 通过 moveToThread 移到 Worker 线程，有 parent 会导致 moveToThread 静默失败
-    m_pVideoRead = new Video_Read(nullptr);
-    // 屏幕共享（独立 Worker 线程，与 Video_Read 平行）
+
+    m_pVideoCap = new VideoCapture(nullptr);
     m_pScreenShare = new ScreenShare(nullptr);
-    // 创建远端视频解码器（Worker 线程）
-    m_pVideoDecoder = new VideoDecoder(nullptr);  // 不传 parent，自有 Worker 线程
-    m_pVideoDecoderScreen = new VideoDecoder(nullptr);  // 第二路解码器：远端屏幕共享
+    m_pVideoDec = new VideoDec(nullptr);
+    m_pVideoDecScreen = new VideoDec(nullptr);
     m_hasRemoteScreen = false;
     m_pVideoWrite = new OpenGLRender(ui->wdg_videoArea);
     m_pVideoWriteLocal = new OpenGLRender(ui->wdg_videoArea);
-    // 远端摄像头解码 → 无屏幕时占主区域，有屏幕时缩为画中画
-    // 音视频同步：根据 captureMs 与音频播放位置决定渲染/暂存/丢弃
-    connect(m_pVideoDecoder, &VideoDecoder::sig_decodedFrame, this,
+
+    // 远端摄像头解码 → 同步渲染
+    connect(m_pVideoDec, &VideoDec::sig_decodedFrame, this,
             [this](QImage img, qint64 captureMs) {
-        qint64 audioPos = audioPlaybackTimeMs();
-        qint64 diff = captureMs - audioPos;
-
-        bool shouldRender = false;
-        if (captureMs == 0 || audioPos == 0) {
-            shouldRender = true;  // TCP 降级或无音频 → 直接渲染
-        } else if (diff >= -80 && diff <= 50) {
-            shouldRender = true;  // 同步窗口内：视频落后 ≤80ms 或超前 ≤50ms
-        } else if (diff > 50) {
-            // 视频提前到达 → 暂存，等音频追上
-            m_heldCameraImg = img;
-            m_heldCameraMs = captureMs;
-            return;
+        if (!syncCameraFrame(img, captureMs)) return;
+        if (m_hasRemoteScreen) {
+            if (m_pVideoWriteLocal) {
+                m_pVideoWriteLocal->setVisible(true);
+                m_pVideoWriteLocal->slot_updateFrame(img);
+                updateVideoLayout();
+            }
         } else {
-            // diff < -80：视频严重落后 → 丢弃，检查暂存帧是否可用
-            if (m_heldCameraMs > 0) {
-                qint64 heldDiff = m_heldCameraMs - audioPos;
-                if (heldDiff >= -80 && heldDiff <= 50) {
-                    img = m_heldCameraImg;
-                    captureMs = m_heldCameraMs;
-                    shouldRender = true;
-                }
-                m_heldCameraMs = 0;
-            }
-        }
-
-        if (shouldRender) {
-            m_heldCameraMs = 0;  // 已渲染，清除暂存
-            if (m_hasRemoteScreen) {
-                if (m_pVideoWriteLocal) {
-                    m_pVideoWriteLocal->setVisible(true);
-                    m_pVideoWriteLocal->slot_updateFrame(img);
-                    updateVideoLayout();
-                }
-            } else {
-                if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(img);
-                if (!m_isScreenSharing) recordVideoFrame(img);
-            }
+            if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(img);
+            if (!m_isScreenSharing) recordVideoFrame(img);
         }
     });
-    // 远端屏幕共享解码 → 占主区域。仅本地未屏幕共享时录制（与本地屏幕互斥）
-    connect(m_pVideoDecoderScreen, &VideoDecoder::sig_decodedFrame, this,
+
+    // 远端屏幕共享解码 → 主区域渲染（同步窗口放大以适配 8fps）
+    connect(m_pVideoDecScreen, &VideoDec::sig_decodedFrame, this,
             [this](QImage img, qint64 captureMs) {
-        qint64 audioPos = audioPlaybackTimeMs();
-        qint64 diff = captureMs - audioPos;
-
-        // 屏幕共享帧率低（8fps），同步窗口放大
-        bool shouldRender = (captureMs == 0 || audioPos == 0
-                             || (diff >= -160 && diff <= 100));
-
-        if (!shouldRender) return;
+        if (!syncScreenFrame(img, captureMs)) return;
 
         if (!m_hasRemoteScreen) {
             TRACE("VIDEO remote screen stream started, switching to dual layout");
@@ -338,6 +303,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(img);
         if (!m_isScreenSharing) recordVideoFrame(img);
     });
+
     m_isVideoOn = false;
     m_isScreenSharing = false;
     m_isMicMuted = true;
@@ -347,13 +313,13 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     ui->wdg_videoArea->setVisible(true);
     m_pVideoWriteLocal->setVisible(false);
 
-    // 摄像头视频帧 → STREAM_CAMERA 发送到网络
-    connect(m_pVideoRead, &Video_Read::sig_videoFrame, this,
+    // 视频帧路由 → 网络发送（按 videoSource 分流）
+    connect(m_pVideoCap, &VideoCapture::sig_videoFrame, this,
             [this](QByteArray data) { Q_EMIT sig_videoFrame(data, STREAM_CAMERA); });
-    // 屏幕共享视频帧 → STREAM_SCREEN 发送到网络
     connect(m_pScreenShare, &ScreenShare::sig_videoFrame, this,
             [this](QByteArray data) { Q_EMIT sig_videoFrame(data, STREAM_SCREEN); });
-    // 屏幕共享本地预览：显示在主视频区。仅本地屏幕共享开启时录制
+
+    // 屏幕共享本地预览 → 主视频区
     connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame,
             m_pVideoWrite, &OpenGLRender::slot_updateFrame);
     connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame, this,
@@ -361,36 +327,75 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         if (m_isScreenSharing) recordVideoFrame(img);
     });
 
-    // 本地预览: QImage 直通, 绕过 H.264 色度丢失
-    connect(m_pVideoRead, &Video_Read::sig_localPreviewFrame,
+    // 本地摄像头预览 → 画中画（QImage 直通，绕过 H.264 色度丢失）
+    connect(m_pVideoCap, &VideoCapture::sig_localPreviewFrame,
             m_pVideoWriteLocal, &OpenGLRender::slot_updateFrame);
+}
 
-    // 本地摄像头预览仅用于 PIP（画中画），不参与录制
-
-    // 暂停 H.264 本地预览: 改用 sig_localPreviewFrame QImage 直通
-    // 网络传输 sig_videoFrame 保持 H.264
-
-    // 主视频区填满 .ui 中预定义的 videoLayout
+void MeetingDialog::initMeetingLayout()
+{
     QHBoxLayout* videoLayout = ui->wdg_videoArea->findChild<QHBoxLayout*>("videoLayout");
     videoLayout->addWidget(m_pVideoWrite);
-    // 画中画改为绝对定位覆盖层（右上角），不再参与布局
+
     m_pVideoWriteLocal->setParent(ui->wdg_videoArea);
     m_pVideoWriteLocal->setFixedSize(160, 120);
-    m_pVideoWriteLocal->raise();  // 保持在最上层
+    m_pVideoWriteLocal->raise();
     m_pVideoWriteLocal->setVisible(false);
 
-    // 确保 records 目录存在
     QString recordsDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/records/";
     QDir().mkpath(recordsDir);
 
     if (ui->pb_endMeeting) ui->pb_endMeeting->setVisible(m_isCreator);
 
-    // 安装事件过滤器：双击视频区切换侧边栏
     ui->wdg_videoArea->installEventFilter(this);
     if (m_pVideoWrite) m_pVideoWrite->installEventFilter(this);
     if (m_pVideoWriteLocal) m_pVideoWriteLocal->installEventFilter(this);
 
     m_pTimer->start(1000);
+}
+
+bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
+{
+    qint64 audioPos = audioPlaybackTimeMs();
+    qint64 diff = captureMs - audioPos;
+
+    if (captureMs == 0 || audioPos == 0) {
+        m_heldCameraMs = 0;
+        return true;
+    }
+
+    if (diff >= kCameraSyncEarlyMs && diff <= kCameraSyncLateMs) {
+        m_heldCameraMs = 0;
+        return true;
+    }
+
+    if (diff > kCameraSyncLateMs) {
+        m_heldCameraImg = img;
+        m_heldCameraMs = captureMs;
+        return false;
+    }
+
+    // diff < kCameraSyncEarlyMs：视频严重落后，尝试恢复暂存帧
+    if (m_heldCameraMs > 0) {
+        qint64 heldDiff = m_heldCameraMs - audioPos;
+        if (heldDiff >= kCameraSyncEarlyMs && heldDiff <= kCameraSyncLateMs) {
+            img = m_heldCameraImg;
+            captureMs = m_heldCameraMs;
+            m_heldCameraMs = 0;
+            return true;
+        }
+        m_heldCameraMs = 0;
+    }
+    return false;
+}
+
+bool MeetingDialog::syncScreenFrame(QImage img, qint64 captureMs)
+{
+    Q_UNUSED(img);
+    qint64 audioPos = audioPlaybackTimeMs();
+    qint64 diff = captureMs - audioPos;
+    return captureMs == 0 || audioPos == 0
+        || (diff >= kScreenSyncEarlyMs && diff <= kScreenSyncLateMs);
 }
 
 //添加成员
@@ -459,8 +464,8 @@ void MeetingDialog::removeMember(int userId)
     //远端视频画面清空（两路解码器）
     if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
     m_hasRemoteScreen = false;
-    if (m_pVideoDecoderScreen)
-        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_reset", Qt::QueuedConnection);
+    if (m_pVideoDecScreen)
+        QMetaObject::invokeMethod(m_pVideoDecScreen, "slot_reset", Qt::QueuedConnection);
 }
 
 //清空远端摄像头视频
@@ -472,8 +477,8 @@ void MeetingDialog::clearRemoteVideo()
         m_pVideoWrite->slot_clearFrame();  // 无远端屏幕时才清空主区域
     }
     // 同步清空解码器缓冲区，避免新旧分辨率帧混叠导致雪花
-    if (m_pVideoDecoder) {
-        QMetaObject::invokeMethod(m_pVideoDecoder, "slot_reset", Qt::QueuedConnection);
+    if (m_pVideoDec) {
+        QMetaObject::invokeMethod(m_pVideoDec, "slot_reset", Qt::QueuedConnection);
     }
 }
 
@@ -482,8 +487,8 @@ void MeetingDialog::clearRemoteScreenVideo()
 {
     // 1. 同步排空屏幕解码器（阻塞主线程直到解码线程完成 flush）
     //    FFmpeg 操作必须在解码线程执行，所以用 BlockingQueuedConnection
-    if (m_pVideoDecoderScreen) {
-        QMetaObject::invokeMethod(m_pVideoDecoderScreen, "slot_flush",
+    if (m_pVideoDecScreen) {
+        QMetaObject::invokeMethod(m_pVideoDecScreen, "slot_flush",
                                   Qt::BlockingQueuedConnection);
     }
 
@@ -614,11 +619,11 @@ void MeetingDialog::on_pb_microphone_clicked()
         return;
     }
     if (m_isMicMuted) {
-        m_pSDLAudioRead->startAudio();
+        m_pAudioCap->start();
         ui->pb_microphone->setText(QString::fromUtf8("关闭麦克风"));
         m_isMicMuted = false;
     } else {
-        m_pSDLAudioRead->stopAudio();
+        m_pAudioCap->stop();
         ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
         m_isMicMuted = true;
     }
@@ -628,8 +633,8 @@ void MeetingDialog::on_pb_microphone_clicked()
 void MeetingDialog::on_pb_camera_clicked()
 {
     if (m_isVideoOn) {
-        // 跨线程调用：Video_Read 在 Worker 线程
-        QMetaObject::invokeMethod(m_pVideoRead, "slot_closeVideo", Qt::BlockingQueuedConnection);
+        // 跨线程调用：VideoCapture 在 Worker 线程
+        QMetaObject::invokeMethod(m_pVideoCap, "slot_closeCamera", Qt::BlockingQueuedConnection);
         // 若屏幕共享仍在则保持画中画，否则隐藏
         if (!m_isScreenSharing) m_pVideoWriteLocal->setVisible(false);
         ui->pb_camera->setText(QString::fromUtf8("摄像头"));
@@ -637,7 +642,7 @@ void MeetingDialog::on_pb_camera_clicked()
         Q_EMIT sig_videoFrame(QByteArray(), STREAM_CAMERA); // videoSource=0 通知远端清空摄像头画面
     } else {
         // 不再关屏幕共享，两者可同时使用
-        QMetaObject::invokeMethod(m_pVideoRead, "slot_openVideo", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoCap, "slot_openCamera", Qt::QueuedConnection);
         m_pVideoWriteLocal->setVisible(true);
         updateVideoLayout();  // 画中画定位到右上角
         ui->pb_camera->setText(QString::fromUtf8("关闭摄像头"));
@@ -650,7 +655,7 @@ void MeetingDialog::on_pb_screenShare_clicked()
 {
     if (m_isScreenSharing) {
         // 停止屏幕共享：纯异步，主线程绝不阻塞
-        m_pScreenShare->slot_stopCapture();
+        m_pScreenShare->slot_stop();
         m_pVideoWrite->slot_clearFrame();
         if (!m_isVideoOn) m_pVideoWriteLocal->setVisible(false);
         // 先改状态再改 UI，避免信号槽重入时状态不一致
@@ -666,7 +671,7 @@ void MeetingDialog::on_pb_screenShare_clicked()
         if (m_isVideoOn) updateVideoLayout();
         // 先改状态再调用，防止重入
         m_isScreenSharing = true;
-        m_pScreenShare->slot_startCapture();
+        m_pScreenShare->slot_start();
         ui->pb_screenShare->setText(QString::fromUtf8("停止共享"));
         ui->pb_screenShare->setStyleSheet(
             "QPushButton { background: #1677FF; color: white; border-radius: 8px; font-size: 14px;"
@@ -842,8 +847,7 @@ void MeetingDialog::slot_memberListContextMenu(const QPoint& pos)
 
     QMenu menu(this);
     menu.setStyleSheet(
-        "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px;"
-        "  padding: 4px; font-size: 14px; font-family: Microsoft YaHei; }"
+        QString(kMenuBase) + " font-size: 14px; font-family: Microsoft YaHei; }"
         "QMenu::item { padding: 8px 24px; border-radius: 4px; }"
         "QMenu::item:selected { background: #F0F2F5; }");
 
@@ -917,8 +921,8 @@ void MeetingDialog::setMutedByHost(bool muted)
     m_isMutedByHost = muted;
     if (muted) {
         // 强制关闭麦克风
-        if (m_pSDLAudioRead && !m_isMicMuted) {
-            m_pSDLAudioRead->stopAudio();
+        if (m_pAudioCap && !m_isMicMuted) {
+            m_pAudioCap->stop();
             m_isMicMuted = true;
         }
         ui->pb_microphone->setText(QString::fromUtf8("麦克风(已被禁言)"));

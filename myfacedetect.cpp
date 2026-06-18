@@ -5,17 +5,17 @@
 #include <QDebug>
 using namespace std;
 
-static cv::CascadeClassifier face_cascade;
-static cv::CascadeClassifier eyes_cascade;
-static bool g_bInit = false;
+cv::CascadeClassifier FaceDetector::s_faceCascade;
+cv::CascadeClassifier FaceDetector::s_eyesCascade;
+bool FaceDetector::s_isInitialized = false;
 
-MyFaceDetect::MyFaceDetect(QObject *parent) : QObject(parent)
+FaceDetector::FaceDetector(QObject *parent) : QObject(parent)
 {
 }
 
-void MyFaceDetect::FaceDetectInit()
+void FaceDetector::FaceDetectInit()
 {
-    if (g_bInit) return;
+    if (s_isInitialized) return;
 
     QString face_cascade_name = QCoreApplication::applicationDirPath()
         + "/haarcascade_frontalface_default.xml";
@@ -23,30 +23,30 @@ void MyFaceDetect::FaceDetectInit()
         + "/haarcascade_eye_tree_eyeglasses.xml";
 
     qDebug() << "Face cascade:" << face_cascade_name;
-    if (!face_cascade.load(face_cascade_name.toStdString())) {
+    if (!s_faceCascade.load(face_cascade_name.toStdString())) {
         qDebug() << "--(!)Error loading face cascade";
         return;
     }
 
     qDebug() << "Eyes cascade:" << eyes_cascade_name;
-    if (!eyes_cascade.load(eyes_cascade_name.toStdString())) {
+    if (!s_eyesCascade.load(eyes_cascade_name.toStdString())) {
         qDebug() << "--(!)Error loading eyes cascade";
         return;
     }
 
-    g_bInit = true;
+    s_isInitialized = true;
 }
 
-void MyFaceDetect::detectAndDisplay(cv::Mat &frame, vector<cv::Rect> &faces)
+void FaceDetector::detectAndDisplay(cv::Mat &frame, vector<cv::Rect> &faces)
 {
-    if (!g_bInit) return;
+    if (!s_isInitialized) return;
 
     cv::Mat frame_gray;
     cvtColor(frame, frame_gray, cv::COLOR_BGR2GRAY);
     equalizeHist(frame_gray, frame_gray);
 
     // 多尺寸检测人脸（最大 600x600 适配高分辨率摄像头）
-    face_cascade.detectMultiScale(frame_gray, faces,
+    s_faceCascade.detectMultiScale(frame_gray, faces,
         1.1, 6, 0, cv::Size(80, 80), cv::Size(600, 600));
     qDebug() << "Face detect raw count:" << faces.size();
 
@@ -63,7 +63,7 @@ void MyFaceDetect::detectAndDisplay(cv::Mat &frame, vector<cv::Rect> &faces)
         cv::Rect rct = *ite;
         cv::Mat faceROI = frame_gray(rct);
         vector<cv::Rect> eyes;
-        eyes_cascade.detectMultiScale(faceROI, eyes, 1.1, 2, 0, cv::Size(20, 20));
+        s_eyesCascade.detectMultiScale(faceROI, eyes, 1.1, 2, 0, cv::Size(20, 20));
 
         // 至少检测到1只眼睛 + 眼睛位置在脸上半部分才认为是真脸
         if (eyes.empty()) {

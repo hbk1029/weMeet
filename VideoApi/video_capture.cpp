@@ -1,4 +1,4 @@
-#include "video_read.h"
+#include "video_capture.h"
 #include "tracelog.h"
 #include "myfacedetect.h"
 #include <QDebug>
@@ -6,7 +6,7 @@
 
 using namespace std;
 
-Video_Read::Video_Read(QObject *parent) : QObject(parent),
+VideoCapture::VideoCapture(QObject *parent) : QObject(parent),
     m_isFaceDetect(false), m_funnyPic(fp_none),
     m_frameCount(0), m_pWorkerThread(nullptr)
 {
@@ -15,21 +15,21 @@ Video_Read::Video_Read(QObject *parent) : QObject(parent),
     m_hat.load(":/images/hat.png");
 
 #ifdef USE_H264
-    m_pVideoEncoder = new H264Encoder(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE,
+    m_pVideoEncoder = new VideoEnc(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE,
                                       "baseline", FRAME_RATE, "zerolatency", "fast", this);
-    connect(m_pVideoEncoder, &H264Encoder::sig_videoFrame,
-            this, &Video_Read::sig_videoFrame);
+    connect(m_pVideoEncoder, &VideoEnc::sig_videoFrame,
+            this, &VideoCapture::sig_videoFrame);
 #endif
 
     // 将采集编码全部移到 Worker 线程，主线程仅处理 UI 信号
     m_pWorkerThread = new QThread(this);
     m_pWorkerThread->setObjectName("VideoCaptureThread");
-    connect(m_pWorkerThread, &QThread::started, this, &Video_Read::slot_startTimerInThread);
+    connect(m_pWorkerThread, &QThread::started, this, &VideoCapture::slot_startTimerInThread);
     this->moveToThread(m_pWorkerThread);
     m_pWorkerThread->start();
 }
 
-Video_Read::~Video_Read()
+VideoCapture::~VideoCapture()
 {
     if (m_pCaptureTimer) {
         m_pCaptureTimer->stop();
@@ -40,15 +40,15 @@ Video_Read::~Video_Read()
     }
 }
 
-void Video_Read::slot_startTimerInThread()
+void VideoCapture::slot_startTimerInThread()
 {
     // 在 Worker 线程中创建定时器，确保定时器事件在正确线程触发
     m_pCaptureTimer = new QTimer(this);
-    connect(m_pCaptureTimer, &QTimer::timeout, this, &Video_Read::slot_getVideoFrame);
+    connect(m_pCaptureTimer, &QTimer::timeout, this, &VideoCapture::slot_getVideoFrame);
 }
 
 //摄像头采集 → 人脸检测 → 萌拍 → H.264编码 → 发射信号（全部在 Worker 线程）
-void Video_Read::slot_getVideoFrame()
+void VideoCapture::slot_getVideoFrame()
 {
     cv::Mat frame;
     if (!m_cap.read(frame) || frame.empty()) {
@@ -59,7 +59,7 @@ void Video_Read::slot_getVideoFrame()
     //人脸检测每5帧运行一次，减少 CPU 占用
     vector<cv::Rect> faces;
     if (m_isFaceDetect && m_funnyPic != fp_none && m_frameCount % 5 == 0) {
-        MyFaceDetect::detectAndDisplay(frame, faces);
+        FaceDetector::detectAndDisplay(frame, faces);
         if (faces.size() > 0) {
             m_vecLastFace = faces;
         }
@@ -108,22 +108,22 @@ void Video_Read::slot_getVideoFrame()
     m_frameCount++;
 }
 
-void Video_Read::slot_openVideo()
+void VideoCapture::slot_openCamera()
 {
     m_cap.open(0);
     if (!m_cap.isOpened()) {
-        qWarning() << "[Video_Read] 摄像头打开失败（Worker 线程）";
+        qWarning() << "[VideoCapture] 摄像头打开失败（Worker 线程）";
         if (m_pCaptureTimer) m_pCaptureTimer->stop();
         return;
     }
     //初始化人脸检测（加载级联文件）
-    MyFaceDetect::FaceDetectInit();
+    FaceDetector::FaceDetectInit();
     // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
     if (m_pVideoEncoder) m_pVideoEncoder->slot_requestKeyFrame();
     if (m_pCaptureTimer) m_pCaptureTimer->start(1000 / FRAME_RATE);
 }
 
-void Video_Read::slot_closeVideo()
+void VideoCapture::slot_closeCamera()
 {
     if (m_pCaptureTimer) m_pCaptureTimer->stop();
     if (m_cap.isOpened()) {
@@ -132,21 +132,21 @@ void Video_Read::slot_closeVideo()
     m_vecLastFace.clear();
 }
 
-void Video_Read::slot_requestKeyFrame()
+void VideoCapture::slot_requestKeyFrame()
 {
     if (m_pVideoEncoder) {
         m_pVideoEncoder->slot_requestKeyFrame();
     }
 }
 
-void Video_Read::setBitrate(int bitrate)
+void VideoCapture::setBitrate(int bitrate)
 {
     if (m_pVideoEncoder) {
         m_pVideoEncoder->setBitrate(bitrate);
     }
 }
 
-void Video_Read::slot_setFaceDetect(bool on)
+void VideoCapture::slot_faceDetect(bool on)
 {
     m_isFaceDetect = on;
     if (!on) {
@@ -154,7 +154,7 @@ void Video_Read::slot_setFaceDetect(bool on)
     }
 }
 
-void Video_Read::slot_setFunnyPic(int type)
+void VideoCapture::slot_setFunnyPic(int type)
 {
     m_funnyPic = type;
     if (type == fp_none) {

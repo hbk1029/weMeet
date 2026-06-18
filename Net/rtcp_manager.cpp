@@ -6,13 +6,13 @@
 #include <QDebug>
 #include <chrono>
 using namespace std;
+using namespace std::chrono;
 
-// ---- 时间工具（std::chrono，跨平台兼容 MinGW）----
+// ---- 时间工具（chrono，跨平台兼容 MinGW）----
 
 // 获取当前 NTP 时间戳（1900-01-01 起算的 32.32 定点数）
 void RtcpManager::getNtpTimestamp(unsigned int& msw, unsigned int& lsw)
 {
-    using namespace std::chrono;
     auto now = system_clock::now();
     auto us = duration_cast<microseconds>(now.time_since_epoch()).count();
     // NTP epoch (1900-01-01) 与 Unix epoch (1970-01-01) 相差 2208988800 秒
@@ -28,7 +28,6 @@ void RtcpManager::getNtpTimestamp(unsigned int& msw, unsigned int& lsw)
 // 获取当前毫秒时间戳（用于本地计时，不跨网络）
 static unsigned int nowMs()
 {
-    using namespace std::chrono;
     auto now = steady_clock::now();
     auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count();
     return static_cast<unsigned int>(ms);
@@ -91,7 +90,7 @@ QByteArray RtcpManager::buildRR(unsigned int reporterSsrc, unsigned int reportee
 }
 
 // ---- 发送端统计 ----
-void RtcpManager::onRtpSent(unsigned int ssrc, int pktSize, unsigned int rtpTs)
+void RtcpManager::recordSent(unsigned int ssrc, int pktSize, unsigned int rtpTs)
 {
     auto& s = m_sendStats[ssrc];
     s.pktCount++;
@@ -100,7 +99,7 @@ void RtcpManager::onRtpSent(unsigned int ssrc, int pktSize, unsigned int rtpTs)
 }
 
 // ---- 接收端统计 ----
-void RtcpManager::onRtpReceived(unsigned int ssrc, unsigned short seq, int pktSize,
+void RtcpManager::recordReceived(unsigned int ssrc, unsigned short seq, int pktSize,
                                  unsigned int rtpTs, unsigned int recvTimeMs, unsigned char pt)
 {
     auto& r = m_recvStats[ssrc];
@@ -252,7 +251,7 @@ unsigned char RtcpManager::calcFractionLost(const RtcpRecvStats& stats)
 }
 
 // ---- 处理收到的 RTCP 包 ----
-bool RtcpManager::processRTCP(const unsigned char* data, int len, unsigned int recvTimeMs)
+bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int recvTimeMs)
 {
     if (len < 8) return false;
 
@@ -299,64 +298,65 @@ bool RtcpManager::processRTCP(const unsigned char* data, int len, unsigned int r
     return false;
 }
 
+// ---- AIMD 流类型参数映射 ----
+int RtcpManager::getMaxBitrate(int streamType) {
+    return (streamType == RTCP_STREAM_SCREEN)
+        ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
+}
+
+int RtcpManager::getIncreaseStep(int streamType) {
+    return (streamType == RTCP_STREAM_SCREEN)
+        ? RTCP_ADAPT_SCREEN_STEP : RTCP_ADAPT_CAMERA_STEP;
+}
+
 // ---- AIMD 自适应决策 ----
 RtcpManager::AdaptDecision RtcpManager::checkAdaptation(unsigned int remoteSsrc)
 {
-    (void)remoteSsrc;  // 当前遍历所有本地流，参数保留供未来扩展
+    (void)remoteSsrc;
     AdaptDecision dec = {0, 0};
 
-    // 遍历所有本地流，根据丢包率（来自对方 RR 的更新）做出决策
-    // 判断依据：processRTCP 收到 RR 后更新了对应本地流的 lastLossRate
     for (auto& kv : m_sendStats) {
         unsigned int ssrc = kv.first;
         auto& s = kv.second;
-
         float lossRate = s.lastLossRate;
+        int newRate = 0;
+        bool shouldAdjust = false;
 
         if (lossRate > RTCP_ADAPT_LOSS_THRESHOLD_HI) {
             s.consecutiveHiLoss++;
             s.consecutiveLoLoss = 0;
             if (s.consecutiveHiLoss >= RTCP_ADAPT_HI_CONSECUTIVE) {
-                // 乘性减少
-                int maxRate = (s.streamType == RTCP_STREAM_SCREEN) ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
-                int newRate = static_cast<int>(s.currentBitrate * RTCP_ADAPT_DECREASE_FACTOR);
+                newRate = static_cast<int>(s.currentBitrate * RTCP_ADAPT_DECREASE_FACTOR);
+                int maxRate = getMaxBitrate(s.streamType);
                 if (newRate < RTCP_ADAPT_MIN_BITRATE) newRate = RTCP_ADAPT_MIN_BITRATE;
                 if (newRate > maxRate) newRate = maxRate;
-                if (newRate != s.currentBitrate) {
-                    dec.ssrc = ssrc;
-                    dec.recommendedBitrate = newRate;
-                    s.consecutiveHiLoss = 0;
-                    qDebug() << "[RTCP_ADAPT] ssrc=" << ssrc
-                             << "loss=" << lossRate * 100.0f << "% bitrate"
-                             << s.currentBitrate << "→" << newRate << "(decrease)";
-                    return dec;  // 一次只调整一个流
-                }
-                s.consecutiveHiLoss = 0;
+                shouldAdjust = true;
             }
         } else if (lossRate < RTCP_ADAPT_LOSS_THRESHOLD_LO && lossRate >= 0.0f) {
             s.consecutiveLoLoss++;
             s.consecutiveHiLoss = 0;
             if (s.consecutiveLoLoss >= RTCP_ADAPT_LO_CONSECUTIVE) {
-                // 加性增加
-                int maxRate = (s.streamType == RTCP_STREAM_SCREEN)
-                    ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
-                int step = (s.streamType == RTCP_STREAM_SCREEN)
-                    ? RTCP_ADAPT_SCREEN_STEP : RTCP_ADAPT_CAMERA_STEP;
-                int newRate = s.currentBitrate + step;
+                newRate = s.currentBitrate + getIncreaseStep(s.streamType);
+                int maxRate = getMaxBitrate(s.streamType);
                 if (newRate > maxRate) newRate = maxRate;
-                if (newRate != s.currentBitrate) {
-                    dec.ssrc = ssrc;
-                    dec.recommendedBitrate = newRate;
-                    s.consecutiveLoLoss = 0;
-                    qDebug() << "[RTCP_ADAPT] ssrc=" << ssrc
-                             << "loss=" << lossRate * 100.0f << "% bitrate"
-                             << s.currentBitrate << "→" << newRate << "(increase)";
-                    return dec;
-                }
-                s.consecutiveLoLoss = 0;
+                shouldAdjust = true;
             }
         } else {
-            // 丢包率在死区：重置计数器
+            s.consecutiveHiLoss = 0;
+            s.consecutiveLoLoss = 0;
+        }
+
+        if (shouldAdjust && newRate != s.currentBitrate) {
+            dec.ssrc = ssrc;
+            dec.recommendedBitrate = newRate;
+            s.consecutiveHiLoss = 0;
+            s.consecutiveLoLoss = 0;
+            qDebug() << "[RTCP_ADAPT] ssrc=" << ssrc
+                     << "loss=" << lossRate * 100.0f << "% bitrate"
+                     << s.currentBitrate << "→" << newRate;
+            return dec;
+        }
+        if (shouldAdjust) {
             s.consecutiveHiLoss = 0;
             s.consecutiveLoLoss = 0;
         }

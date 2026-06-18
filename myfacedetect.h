@@ -5,18 +5,22 @@
 #include <QString>
 #include <vector>
 #include "opencv2/core.hpp"
+#include "opencv2/objdetect.hpp"
 using namespace std;
 
-class MyFaceDetect : public QObject
+class FaceDetector : public QObject
 {
     Q_OBJECT
 public:
-    explicit MyFaceDetect(QObject *parent = nullptr);
+    explicit FaceDetector(QObject *parent = nullptr);
 
-    // 加载 haarcascade XML 文件（从 exe 同级目录）
     static void FaceDetectInit();
-    // 检测人脸位置，返回矩形框列表；会用眼睛验证过滤误识别
     static void detectAndDisplay(cv::Mat &frame, vector<cv::Rect> &faces);
+
+private:
+    static cv::CascadeClassifier s_faceCascade;
+    static cv::CascadeClassifier s_eyesCascade;
+    static bool s_isInitialized;
 };
 
 #endif // MYFACEDETECT_H

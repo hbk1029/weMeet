@@ -19,21 +19,21 @@ ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
     m_pWorkerThread->setObjectName("ScreenEncodeThread");
 
     // 编码器无父对象，手动管理生命周期（跨线程不能有 QObject parent）
-    m_pVideoEncoder = new H264Encoder(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE,
+    m_pVideoEncoder = new VideoEnc(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE,
                                       "main", SCREEN_FRAME_RATE,
                                       "stillimage", "superfast", nullptr);
     m_pVideoEncoder->moveToThread(m_pWorkerThread);
 
     // 抓屏帧 → 编码器（跨线程，Qt 自动 QueuedConnection）
     connect(this, &ScreenShare::sig_encodeFrame,
-            m_pVideoEncoder, &H264Encoder::slot_encode);
+            m_pVideoEncoder, &VideoEnc::slot_encode);
 
     // 编码完成 → 背压 -1
-    connect(m_pVideoEncoder, &H264Encoder::sig_frameDone,
-            this, &ScreenShare::slot_onFrameDone);
+    connect(m_pVideoEncoder, &VideoEnc::sig_frameDone,
+            this, &ScreenShare::slot_frameDone);
 
     // 编码输出 → 转发给外部
-    connect(m_pVideoEncoder, &H264Encoder::sig_videoFrame,
+    connect(m_pVideoEncoder, &VideoEnc::sig_videoFrame,
             this, &ScreenShare::sig_videoFrame);
 
     m_pWorkerThread->start();
@@ -41,13 +41,13 @@ ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
 
 ScreenShare::~ScreenShare()
 {
-    forceStop(3000);
+    shutdown(3000);
     delete m_pVideoEncoder;
     m_pVideoEncoder = nullptr;
 }
 
 // ========== 快速停止（主线程，非阻塞，用于按钮响应）==========
-void ScreenShare::slot_stopCapture()
+void ScreenShare::slot_stop()
 {
     m_isRunning.store(false, memory_order_release);
     m_pCaptureTimer->stop();
@@ -61,7 +61,7 @@ void ScreenShare::slot_stopCapture()
 }
 
 // ========== 强制停止（阻塞清理，用于析构/重建前）==========
-void ScreenShare::forceStop(int timeoutMs)
+void ScreenShare::shutdown(int timeoutMs)
 {
     m_isRunning.store(false, memory_order_release);
     m_pCaptureTimer->stop();
@@ -92,7 +92,7 @@ void ScreenShare::forceStop(int timeoutMs)
 }
 
 // ========== 启动采集 ==========
-void ScreenShare::slot_startCapture()
+void ScreenShare::slot_start()
 {
     m_isRunning.store(true, memory_order_release);
     m_frameCount = 0;
@@ -148,7 +148,7 @@ void ScreenShare::slot_getScreenFrame()
     Q_EMIT sig_encodeFrame(image);
 }
 
-void ScreenShare::slot_onFrameDone()
+void ScreenShare::slot_frameDone()
 {
     m_pendingFrames.fetch_sub(1, memory_order_release);
 }

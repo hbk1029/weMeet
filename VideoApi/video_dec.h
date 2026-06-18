@@ -1,5 +1,5 @@
-#ifndef VIDEO_DECODER_H
-#define VIDEO_DECODER_H
+#ifndef VIDEO_DEC_H
+#define VIDEO_DEC_H
 
 #include <QObject>
 #include <QThread>
@@ -34,17 +34,17 @@ struct QueuedPacket {
 
 // H.264 解码器 — 独立 Worker 线程
 // 主线程投递编码数据 → 环形缓冲队列 → Worker 线程解码 → sig_decodedFrame 传回主线程
-class VideoDecoder : public QObject
+class VideoDec : public QObject
 {
     Q_OBJECT
 public:
-    explicit VideoDecoder(QObject *parent = nullptr);
-    ~VideoDecoder();
+    explicit VideoDec(QObject *parent = nullptr);
+    ~VideoDec();
 
 public slots:
     // 主线程投递编码数据（通过 QMetaObject::invokeMethod 跨线程调用）
     // captureMs: 发送端采集时间戳（TCP 降级路径传 0）
-    void slot_decodePacketTs(QByteArray data, qint64 captureMs = 0);
+    void slot_decodePacket(QByteArray data, qint64 captureMs = 0);
     // 释放解码器回到未初始化状态（切换视频源时调用，避免新旧分辨率帧混叠）
     void slot_reset();
 
@@ -55,9 +55,9 @@ signals:
 
 private:
     void processQueue();        // Worker 线程：从队列取包解码
-    bool initH264Decoder();     // 初始化 H.264 解码器（首次调用时懒初始化）
-    void releaseH264Decoder();  // 释放解码器资源
-    void ensureSwsContext(int width, int height, AVPixelFormat fmt); // 确保 SwsContext 匹配尺寸
+    bool init();     // 初始化 H.264 解码器（首次调用时懒初始化）
+    void destroy();  // 释放解码器资源
+    void checkSwsContext(int width, int height, AVPixelFormat fmt); // 确保 SwsContext 匹配尺寸
 
     // Worker 线程
     QThread* m_pWorkerThread;
@@ -83,4 +83,4 @@ private:
     qint64 m_lastFrameTime = 0;      // 上一帧的 elapsed() 值
 };
 
-#endif // VIDEO_DECODER_H
+#endif // VIDEO_DEC_H

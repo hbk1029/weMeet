@@ -2,6 +2,8 @@
 #include <QObject>
 #include <memory>
 
+using namespace std;
+
 class INet;
 
 class INetMediator : public QObject {
@@ -19,7 +21,7 @@ public:
     virtual void transmitData(char* data, int len, long from) = 0;
 
 protected:
-    std::unique_ptr<INet> m_INet;
+    unique_ptr<INet> m_INet;
 
 signals:
     //发送数据的信号

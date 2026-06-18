@@ -1,7 +1,7 @@
 #include "frienditem.h"
 #include "ui_frienditem.h"
 #include "./Net/def.h"
-#include <QStyle>
+#include "qt_utils.h"
 
 FriendItem::FriendItem(QWidget *parent) :
     QWidget(parent),
@@ -22,7 +22,6 @@ void FriendItem::setFriendInfo(int friendId, QString name, int iconId, QString f
     Q_UNUSED(iconId);
     m_friendId = friendId;
     m_name = name;
-    m_feeling = feeling;
     m_status = status;
 
     ui->lb_name->setText(name);
@@ -36,7 +35,5 @@ void FriendItem::setFriendStatus(int status)
 {
     m_status = status;
     bool online = (_DEF_STATUS_ONLINE == status);
-    ui->lb_avatar->setProperty("status", online ? "" : "offline");
-    ui->lb_avatar->style()->unpolish(ui->lb_avatar);
-    ui->lb_avatar->style()->polish(ui->lb_avatar);
+    applyWidgetProperty(ui->lb_avatar, "status", online ? "" : "offline");
 }

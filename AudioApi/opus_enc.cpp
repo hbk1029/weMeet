@@ -1,8 +1,8 @@
-#include "opus_encoder.h"
+#include "opus_enc.h"
 #include "tracelog.h"
 #include <QDebug>
 
-OpusEncoder::OpusEncoder(QObject *parent) : QObject(parent),
+OpusEnc::OpusEnc(QObject *parent) : QObject(parent),
     m_pEncoder(nullptr)
 {
     int err;
@@ -18,7 +18,7 @@ OpusEncoder::OpusEncoder(QObject *parent) : QObject(parent),
     m_encodedBuffer.resize(4096);
 }
 
-OpusEncoder::~OpusEncoder()
+OpusEnc::~OpusEnc()
 {
     if (m_pEncoder) {
         opus_encoder_destroy(m_pEncoder);
@@ -26,7 +26,7 @@ OpusEncoder::~OpusEncoder()
     }
 }
 
-void OpusEncoder::slot_encode(QByteArray pcmData)
+void OpusEnc::slot_encode(QByteArray pcmData)
 {
     int len = pcmData.size();
     if (!m_pEncoder || len < 1920) {

@@ -1,0 +1,103 @@
+<h2>复用 INet / INetMediator 抽象接口</h2>
+<p class="subtitle">已有设计就是为了新协议准备的，直接实现第二套即可</p>
+
+<div class="split">
+  <div class="mockup">
+    <div class="mockup-header">当前 TCP 实现</div>
+    <div class="mockup-body">
+      <div style="background:#16213e;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.5">
+        <pre style="color:#ccc;margin:0">
+<strong style="color:#e74c3c">TCPClient : INet</strong>
+  initNet()    → socket+connect
+  sendData()   → send(4B长度+包体)
+  recvData()   → recv循环→transmitData
+  uninitNet()  → closesocket
+
+<strong style="color:#e74c3c">TCPClientMediator : INetMediator</strong>
+  openNet()       → 启动SendThread
+  sendData()      → 优先级分类→异步入队
+  transmitData()  → emit sig_dealData
+  closeNet()      → 停SendThread→关socket
+
+<strong style="color:#888">调用链:</strong>
+Kernel→sendData→TCPClientMediator→SendThread→TCPClient::sendDataRaw
+TCPClient::recvData→transmitData→sig_dealData→Kernel
+        </pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="mockup">
+    <div class="mockup-header">RTP/UDP 实现（新增）</div>
+    <div class="mockup-body">
+      <div style="background:#0a2816;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.5">
+        <pre style="color:#ccc;margin:0">
+<strong style="color:#2ecc71">UdpClient : INet</strong>
+  initNet()    → socket(PF_INET,SOCK_DGRAM)
+                 + bind(本地端口)
+  sendData()   → sendto(服务器:8081)
+  recvData()   → recvfrom循环
+                 → m_INetMedia→transmitData
+  uninitNet()  → closesocket
+
+<strong style="color:#2ecc71">UdpClientMediator : INetMediator</strong>
+  openNet()       → 启动收包线程
+  sendData()      → 直接sendto(非阻塞,无需队列)
+  transmitData()  → emit sig_dealData
+  closeNet()      → 停线程→关socket
+
+<strong style="color:#888">调用链:</strong>
+RtpSender→发RTP包→UdpClientMediator→sendData→UdpClient::sendData
+UdpClient::recvData→transmitData→sig_dealData→RtpReceiver
+        </pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="background:#1a1a2e;padding:16px;border-radius:8px;margin-top:16px">
+  <h3>接口映射对比</h3>
+  <table style="width:100%;border-collapse:collapse;color:#ccc;font-size:13px">
+    <tr style="border-bottom:2px solid #555">
+      <th style="text-align:left;padding:8px;color:#f39c12">INet 方法</th>
+      <th style="text-align:left;padding:8px;color:#f39c12">TCPClient</th>
+      <th style="text-align:left;padding:8px;color:#2ecc71">UdpClient</th>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">initNet()</td>
+      <td style="padding:8px">socket+connect服务器</td>
+      <td style="padding:8px">socket+bind本地端口</td>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">sendData(data,len,to)</td>
+      <td style="padding:8px">send(长度前缀+体)</td>
+      <td style="padding:8px;color:#2ecc71">sendto(服务器:8081), to参数忽略</td>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">recvData()</td>
+      <td style="padding:8px">recv 循环(阻塞)</td>
+      <td style="padding:8px;color:#2ecc71">recvfrom 循环(阻塞)</td>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">uninitNet()</td>
+      <td style="padding:8px">closesocket+WSACleanup</td>
+      <td style="padding:8px;color:#2ecc71">closesocket</td>
+    </tr>
+  </table>
+</div>
+
+<h3 style="margin-top:16px">关键变化：数据包自身带路由信息</h3>
+<div style="background:#1a2d1a;padding:12px;border-radius:6px;font-size:13px">
+  <p>TCP数据包的前4字节是 <code>packType</code>(信令/音频/视频)，<strong>Mediator 读 type 判断优先级</strong>。</p>
+  <p style="color:#2ecc71">UDP数据包的前12字节是 <strong>RTP头</strong>(含SSRC+PT)，<strong>接收端读 SSRC 识别流、读 PT 识别类型</strong>。</p>
+  <p>Mediator 不再需要优先级分类逻辑 — UDP sendto 不阻塞，直接发即可。整个 SendThread + 双队列可以删掉。</p>
+</div>
+
+<div style="background:#2a1a3e;padding:12px;border-radius:6px;margin-top:12px">
+  <h4 style="color:#9b59b6">Kernel 持有两套传输</h4>
+  <pre style="color:#ccc;font-size:12px;margin:0">
+INetMediator*  m_pTcpMediator;   // TCPClientMediator — 信令
+INetMediator*  m_pUdpMediator;   // UdpClientMediator  — RTP媒体
+  </pre>
+  <p style="font-size:13px">信令走 TCP，媒体走 UDP。两个独立 socket，互不干扰。接口一样，Kernel 调用方式不变。</p>
+</div>

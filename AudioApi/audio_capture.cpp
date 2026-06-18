@@ -1,4 +1,4 @@
-#include "sdl_audio_read.h"
+#include "audio_capture.h"
 #include "audio_dsp.h"
 #include "tracelog.h"
 #include <QDebug>
@@ -6,14 +6,14 @@ using namespace std;
 
 #ifdef USE_SDL2
 
-SDLAudioRead::SDLAudioRead(QObject *parent)
+AudioCapture::AudioCapture(QObject *parent)
     : QObject(parent)
-    , m_dev(0)
-    , m_isOpen(false)
+    , m_micId(0)
+    , m_running(false)
 {
     // SDL_InitSubSystem 引用计数，多个音频对象可独立管理生命周期
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
-        qDebug() << "SDLAudioRead: Failed to initialize SDL audio:" << SDL_GetError();
+        qDebug() << "AudioCapture: Failed to initialize SDL audio:" << SDL_GetError();
         return;
     }
 
@@ -24,12 +24,12 @@ SDLAudioRead::SDLAudioRead(QObject *parent)
     desiredSpec.format = AUDIO_S16LSB;
     desiredSpec.channels = 1;
     desiredSpec.samples = 960;
-    desiredSpec.callback = audioCallback;
+    desiredSpec.callback = captureCallback;
     desiredSpec.userdata = this;
 
-    m_dev = SDL_OpenAudioDevice(NULL, 1, &desiredSpec, &obtainedSpec, 0);
-    if (m_dev == 0) {
-        qDebug() << "SDLAudioRead: Failed to open audio device:" << SDL_GetError();
+    m_micId = SDL_OpenAudioDevice(NULL, 1, &desiredSpec, &obtainedSpec, 0);
+    if (m_micId == 0) {
+        qDebug() << "AudioCapture: Failed to open audio device:" << SDL_GetError();
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return;
     }
@@ -41,20 +41,20 @@ SDLAudioRead::SDLAudioRead(QObject *parent)
     }
 }
 
-SDLAudioRead::~SDLAudioRead()
+AudioCapture::~AudioCapture()
 {
-    if (m_isOpen) {
-        SDL_PauseAudioDevice(m_dev, 1);
+    if (m_running) {
+        SDL_PauseAudioDevice(m_micId, 1);
     }
-    if (m_dev != 0) {
-        SDL_CloseAudioDevice(m_dev);
+    if (m_micId != 0) {
+        SDL_CloseAudioDevice(m_micId);
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
-void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
+void AudioCapture::captureCallback(void *userdata, Uint8 *stream, int len)
 {
-    SDLAudioRead *audio = (SDLAudioRead *)userdata;
+    AudioCapture *audio = (AudioCapture *)userdata;
     if (len < 1920) return;
 
     audio->m_cbCount++;
@@ -77,18 +77,18 @@ void SDLAudioRead::audioCallback(void *userdata, Uint8 *stream, int len)
     Q_EMIT audio->sig_sendAudioFrame(sendBuffer);
 }
 
-void SDLAudioRead::startAudio()
+void AudioCapture::start()
 {
-    if (m_isOpen) return;
-    SDL_PauseAudioDevice(m_dev, 0);
-    m_isOpen = true;
+    if (m_running) return;
+    SDL_PauseAudioDevice(m_micId, 0);
+    m_running = true;
 }
 
-void SDLAudioRead::stopAudio()
+void AudioCapture::stop()
 {
-    if (!m_isOpen) return;
-    SDL_PauseAudioDevice(m_dev, 1);
-    m_isOpen = false;
+    if (!m_running) return;
+    SDL_PauseAudioDevice(m_micId, 1);
+    m_running = false;
 }
 
 #endif // USE_SDL2

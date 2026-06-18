@@ -7,12 +7,12 @@ extern "C" {
 #include <opus/opus.h>
 }
 
-class OpusEncoder : public QObject
+class OpusEnc : public QObject
 {
     Q_OBJECT
 public:
-    explicit OpusEncoder(QObject *parent = nullptr);
-    ~OpusEncoder();
+    explicit OpusEnc(QObject *parent = nullptr);
+    ~OpusEnc();
 
 signals:
     void sig_encodedData(const QByteArray& data);  // QByteArray 跨线程安全深拷贝

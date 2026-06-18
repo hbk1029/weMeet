@@ -6,7 +6,6 @@
 #include <QPushButton>
 #include <QLabel>
 #include "frienditem.h"
-#include <QStringList>
 #include <QList>
 #include <QStackedWidget>
 
@@ -26,7 +25,7 @@ class FriendList : public QWidget
 public:
     explicit FriendList(QWidget *parent = nullptr);
     ~FriendList();
-    void setUserInfo(QString name, int iconId, QString feeling);
+    void setUserInfo(QString name, QString feeling);
     void addFriendItem(FriendItem* item);
     void removeFriendItem(FriendItem* item);
     void addMeetingHistory(QString meetingId);
@@ -64,7 +63,6 @@ private:
     void setNavButtonActive(QPushButton* button, bool active);
 
     Ui::FriendList *ui;
-    int m_iconId;
     QList<MeetingRecord> m_meetingHistory;       // 历史会议号+时间+状态
     QPushButton* m_pFriendRequestsBtn;           // 好友请求按钮(动态insert到hl_actions)
     QLabel* m_pFriendCountLabel;                 // 好友数量标签(同上)

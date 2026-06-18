@@ -1,0 +1,104 @@
+<h2>WebRTC 完整协议栈 vs 自研 RTP</h2>
+<p class="subtitle">你的架构是 Client→Server→Clients (星型SFU)，不是 P2P</p>
+
+<div class="split">
+  <div class="mockup">
+    <div class="mockup-header">WebRTC 完整栈</div>
+    <div class="mockup-body">
+      <div style="background:#1a1a2e;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.8">
+        <span style="color:#888">┌──────────────────┐</span><br>
+        <span style="color:#e74c3c">│  ICE (NAT穿透)   │</span> ← 有服务器，不需要<br>
+        <span style="color:#e74c3c">│  STUN/TURN      │</span> ← 知道IP:Port，不需要<br>
+        <span style="color:#888">├──────────────────┤</span><br>
+        <span style="color:#e74c3c">│  DTLS (加密握手)  │</span> ← 内网环境，非必须<br>
+        <span style="color:#e74c3c">│  SRTP (加密传输)  │</span> ← 目前无加密需求<br>
+        <span style="color:#888">├──────────────────┤</span><br>
+        <span style="color:#e74c3c">│  SCTP (数据通道)  │</span> ← 有TCP信令，不需要<br>
+        <span style="color:#888">├──────────────────┤</span><br>
+        <span style="color:#2ecc71">│  RTP/RTCP       │</span> ← 实际需要的<br>
+        <span style="color:#888">└──────────────────┘</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="mockup">
+    <div class="mockup-header">自研 RTP（只需 12字节头）</div>
+    <div class="mockup-body">
+      <div style="background:#1a1a2e;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;line-height:1.8">
+        <span style="color:#888">┌──────────────────┐</span><br>
+        <span style="color:#2ecc71">│  RTP (12B 固定头) │</span><br>
+        <span style="color:#888">├──────────────────┤</span><br>
+        <span style="color:#3498db">│  UDP socket      │</span><br>
+        <span style="color:#888">└──────────────────┘</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="background:#1a1a2e;padding:16px;border-radius:8px;margin-top:16px">
+  <h3>为什么你的场景不需要 WebRTC</h3>
+  <table style="width:100%;border-collapse:collapse;color:#ccc;font-size:13px">
+    <tr style="border-bottom:1px solid #333">
+      <th style="text-align:left;padding:8px;color:#f39c12">WebRTC 组件</th>
+      <th style="text-align:left;padding:8px;color:#f39c12">设计目的</th>
+      <th style="text-align:left;padding:8px;color:#f39c12">你的场景</th>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">ICE/STUN/TURN</td>
+      <td style="padding:8px">NAT穿透，P2P打洞</td>
+      <td style="padding:8px;color:#e74c3c">客户端直连服务器，无需穿透</td>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">DTLS/SRTP</td>
+      <td style="padding:8px">媒体加密</td>
+      <td style="padding:8px;color:#e74c3c">内网环境，暂不需要</td>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">SCTP</td>
+      <td style="padding:8px">P2P数据通道</td>
+      <td style="padding:8px;color:#e74c3c">已用TCP传信令</td>
+    </tr>
+    <tr style="border-bottom:1px solid #222">
+      <td style="padding:8px">SDP/OFFER/ANSWER</td>
+      <td style="padding:8px">P2P协商编解码能力</td>
+      <td style="padding:8px;color:#e74c3c">编解码已固定(Opus+H.264)</td>
+    </tr>
+    <tr>
+      <td style="padding:8px;color:#2ecc71">RTP/RTCP</td>
+      <td style="padding:8px">媒体包格式+QoS反馈</td>
+      <td style="padding:8px;color:#2ecc71">✅ 唯一需要的部分</td>
+    </tr>
+  </table>
+</div>
+
+<div class="pros-cons" style="margin-top:16px">
+  <div class="pros">
+    <h4>自研 RTP 的优势</h4>
+    <ul>
+      <li>~200行代码，12字节固定头</li>
+      <li>零外部依赖，直接集成. pro</li>
+      <li>与现有 H.264/Opus 编码器无缝对接</li>
+      <li>服务端只做 UDP sendto() 转发</li>
+      <li>完全可控，调试容易</li>
+    </ul>
+  </div>
+  <div class="cons">
+    <h4>libwebrtc 的问题</h4>
+    <ul>
+      <li>Google 官方库 ~2GB，交叉编译噩梦</li>
+      <li>强制捆绑 ICE/DTLS/SCTP 全套</li>
+      <li>你的 MinGW 32bit 工具链无法编译</li>
+      <li>为浏览器P2P设计，不适合星型SFU</li>
+      <li>引入后 .pro 编译系统需要彻底改造</li>
+    </ul>
+  </div>
+</div>
+
+<div style="background:#1a2d1a;padding:12px;border-radius:6px;margin-top:12px">
+  <p style="color:#2ecc71;font-size:14px">
+    <strong>结论：</strong>WebRTC 的 80% 代码解决的是 P2P NAT 穿透问题。你有中心服务器做中转，这部分完全是负担。RTP 本身只是一个 12 字节包头格式，不值得引入 WebRTC 整个栈。
+  </p>
+  <p style="color:#aaa;font-size:13px;margin-top:4px">
+    折中方案：如果对自研不放心，可以用 <strong>JRTPLIB</strong>（第三方C++库，~200KB，纯RTP实现），但代码量其实跟自研差不多。
+  </p>
+</div>
