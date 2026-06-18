@@ -8,8 +8,8 @@
 #define SCREEN_FRAME_RATE (8)    // 屏幕共享帧率
 #define SCREEN_WIDTH (960)       // 屏幕共享采集宽度
 #define SCREEN_HEIGHT (540)      // 屏幕共享采集高度
-#define CAMERA_BITRATE  (2000000)   // 摄像头 2Mbps（640×480 @15fps）
-#define SCREEN_BITRATE  (2000000)   // 屏幕共享 2Mbps（960×540 @8fps）
+#define CAMERA_BITRATE  (1000000)   // 摄像头 1Mbps（640×480 @15fps）
+#define SCREEN_BITRATE  (500000)    // 屏幕共享 500kbps（960×540 @8fps）
 
 #ifdef USE_H264
 

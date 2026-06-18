@@ -96,8 +96,6 @@ void AudioDSP::queuePlayback(const spx_int16_t* pcm)
     m_pbWriteIdx = (m_pbWriteIdx + 1) % kPlaybackBufCap;
     if (m_pbFrameCount < kPlaybackBufCap)
         m_pbFrameCount++;
-    else
-        TRACE("AUDIO_DSP_BUF_OVF ring buffer full (cap=%d), oldest frame overwritten", kPlaybackBufCap);
 }
 
 // --- 采集线程调用的接口（在 processCapture 前自动调用）---
@@ -209,8 +207,6 @@ void AudioDSP::enqueuePlaybackSilence()
     m_pbWriteIdx = (m_pbWriteIdx + 1) % kPlaybackBufCap;
     if (m_pbFrameCount < kPlaybackBufCap)
         m_pbFrameCount++;
-    else
-        TRACE("AUDIO_DSP_BUF_OVF_SIL ring buffer full (cap=%d), silence overwritten", kPlaybackBufCap);
 }
 
 void AudioDSP::reset()

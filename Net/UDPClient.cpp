@@ -27,7 +27,7 @@ bool UDPClient::initNet()
     setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, (char*)&reuse, sizeof(reuse));
 
     // 3. 扩大接收缓冲区（2MB），应对音视频突发流量
-    int rcvBuf = 2 * 1024 * 1024;
+    int rcvBuf = 8 * 1024 * 1024;  // 8MB：屏幕共享 FU-A 分片洪峰 ~590pps 需要更大缓冲
     setsockopt(m_sock, SOL_SOCKET, SO_RCVBUF, (char*)&rcvBuf, sizeof(rcvBuf));
 
     // 4. 绑定到系统分配的随机端口

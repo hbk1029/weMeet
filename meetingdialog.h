@@ -141,6 +141,7 @@ private:
     bool m_isVideoOn;
     bool m_isScreenSharing;            // 当前是否在屏幕共享模式
     bool m_hasRemoteScreen;            // 是否正在接收远端屏幕共享画面
+    bool m_remoteScreenStopped = false; // A 关闭屏幕共享后置位，拒绝飞行中残留 UDP 帧
     bool m_isMicMuted;
     bool m_isMutedByHost;              // 被主持人禁言标志
     // 音视频同步

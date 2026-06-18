@@ -112,7 +112,7 @@ void Kernel::dealData(char* data, int len, int sockfd) {
     if (index >= 0 && index < _DEF_PROTOCOL_COUNT) {
         ProtocolHandler handler = m_protocol[index];
         //调用不同的处理函数
-        if (pf) {
+        if (handler) {
             (m_pKernel->*handler)(data, len, sockfd);
         }
         else {

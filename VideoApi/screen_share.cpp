@@ -21,7 +21,7 @@ ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
     // 编码器无父对象，手动管理生命周期（跨线程不能有 QObject parent）
     m_pVideoEncoder = new VideoEnc(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE,
                                       "main", SCREEN_FRAME_RATE,
-                                      "stillimage", "superfast", nullptr);
+                                      "zerolatency", "superfast", nullptr);
     m_pVideoEncoder->moveToThread(m_pWorkerThread);
 
     // 抓屏帧 → 编码器（跨线程，Qt 自动 QueuedConnection）

@@ -16,7 +16,7 @@ VideoCapture::VideoCapture(QObject *parent) : QObject(parent),
 
 #ifdef USE_H264
     m_pVideoEncoder = new VideoEnc(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE,
-                                      "baseline", FRAME_RATE, "zerolatency", "fast", this);
+                                      "baseline", FRAME_RATE, "zerolatency", "superfast", this);
     connect(m_pVideoEncoder, &VideoEnc::sig_videoFrame,
             this, &VideoCapture::sig_videoFrame);
 #endif

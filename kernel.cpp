@@ -904,6 +904,8 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 
     // 空帧：通知远端停止显示该视频流（通过 TCP 发送，接收端 dealMeetingVideoNotify 处理 dataLen==0）
     if (data.isEmpty()) {
+        TRACE("KERNEL sending empty video frame videoSource=%d meetingId=%d",
+              videoSource, m_currentMeetingId);
         _STRU_MEETING_VIDEO_RQ rq = {};
         rq.type = _DEF_MEETING_VIDEO_RQ;
         rq.userId = m_myId;
