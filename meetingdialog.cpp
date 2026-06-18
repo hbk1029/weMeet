@@ -359,46 +359,17 @@ void MeetingDialog::initMeetingLayout()
 
 bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
 {
-    qint64 audioPos = audioPlaybackTimeMs();
-    qint64 diff = captureMs - audioPos;
-
-    if (captureMs == 0 || audioPos == 0) {
-        m_heldCameraMs = 0;
-        return true;
-    }
-
-    if (diff >= kCameraSyncEarlyMs && diff <= kCameraSyncLateMs) {
-        m_heldCameraMs = 0;
-        return true;
-    }
-
-    if (diff > kCameraSyncLateMs) {
-        m_heldCameraImg = img;
-        m_heldCameraMs = captureMs;
-        return false;
-    }
-
-    // diff < kCameraSyncEarlyMs：视频严重落后，尝试恢复暂存帧
-    if (m_heldCameraMs > 0) {
-        qint64 heldDiff = m_heldCameraMs - audioPos;
-        if (heldDiff >= kCameraSyncEarlyMs && heldDiff <= kCameraSyncLateMs) {
-            img = m_heldCameraImg;
-            captureMs = m_heldCameraMs;
-            m_heldCameraMs = 0;
-            return true;
-        }
-        m_heldCameraMs = 0;
-    }
-    return false;
+    Q_UNUSED(img); Q_UNUSED(captureMs);
+    // 暂时绕过同步：收发两端时钟不同源（A/B 各自独立的 QElapsedTimer），
+    // captureMs 在两端无直接可比性，需后续 NTP/RTCP SR 时钟对齐后恢复
+    return true;
 }
 
 bool MeetingDialog::syncScreenFrame(QImage img, qint64 captureMs)
 {
-    Q_UNUSED(img);
-    qint64 audioPos = audioPlaybackTimeMs();
-    qint64 diff = captureMs - audioPos;
-    return captureMs == 0 || audioPos == 0
-        || (diff >= kScreenSyncEarlyMs && diff <= kScreenSyncLateMs);
+    Q_UNUSED(img); Q_UNUSED(captureMs);
+    // 暂时绕过同步：收发两端时钟不同源，需后续 NTP/RTCP SR 时钟对齐后恢复
+    return true;
 }
 
 //添加成员

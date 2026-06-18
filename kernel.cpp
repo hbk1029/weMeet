@@ -237,6 +237,11 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
             }
         };
         udp->registerSsrc(ssrcCamera, nullptr, camCb);
+        // 注册后重置解码器 + 向发送端请求 IDR，确保首帧为关键帧
+        if (m_pMeetingDlg) {
+            VideoDec* dec = m_pMeetingDlg->getVideoDecoder();
+            if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
+        }
     }
     if (ssrcScreen) {
         auto screenCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
@@ -250,6 +255,11 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
             }
         };
         udp->registerSsrc(ssrcScreen, nullptr, screenCb);
+        // 注册后重置解码器 + 向发送端请求 IDR，确保首帧为关键帧
+        if (m_pMeetingDlg) {
+            VideoDec* dec = m_pMeetingDlg->getVideoDecoderScreen();
+            if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
+        }
     }
 }
 
