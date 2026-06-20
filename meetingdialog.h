@@ -60,7 +60,9 @@ public:
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
     void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
-    void setRemoteAudioSsrc(unsigned int ssrc) { m_remoteAudioSsrc = ssrc; }
+    void setRemoteAudioSsrc(unsigned int ssrc)  { m_remoteAudioSsrc = ssrc; }
+    void setRemoteCameraSsrc(unsigned int ssrc) { m_remoteCameraSsrc = ssrc; }
+    void setRemoteScreenSsrc(unsigned int ssrc) { m_remoteScreenSsrc = ssrc; }
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(memory_order_acquire); }
     qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(memory_order_acquire); }
@@ -152,22 +154,24 @@ private:
     QElapsedTimer* m_pSessionClock = nullptr;  // 指向 Kernel 的会话时钟（非所有者）
     RtcpManager* m_pRtcpManager = nullptr;     // RTCP 管理器（时钟映射用）
     unsigned int m_remoteAudioSsrc = 0;        // 远端音频 SSRC（RTCP 时钟映射键）
+    unsigned int m_remoteCameraSsrc = 0;       // 远端摄像头 SSRC
+    unsigned int m_remoteScreenSsrc = 0;       // 远端屏幕共享 SSRC
     atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
     atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
     atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
-    // 视频帧暂存队列（视频超前时暂存多帧，FIFO 顺序出队渲染）
+    // 视频帧暂存队列（超前帧暂存，FIFO 顺序出队，音频时钟驱动）
     struct HeldFrame {
         QImage img;
         qint64 captureMs = 0;
-        qint64 heldSinceMs = 0;  // 暂存时刻的本地会话时钟
+        qint64 heldSinceMs = 0;
     };
     deque<HeldFrame> m_heldFrames;
-    static constexpr int kMaxHeldFrames = 4;       // 最多暂存 4 帧（~260ms@15fps）
-    static constexpr int kHeldTimeoutMs = 500;     // 暂存超时（ms），强制渲染
-    // 音频停滞检测（UDP 丢包致播放队列排空时旁路同步）
+    static constexpr int kMaxHeldFrames = 12;
+    static constexpr int kHeldTimeoutMs = 1000;
+    // 音频停滞检测
     qint64 m_lastAudioPos = 0;
     int m_audioStallFrames = 0;
-    static constexpr int kAudioStallMax = 15;      // 15帧(300ms)不更新=停滞
+    static constexpr int kAudioStallMax = 15;
     // 录制
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器
@@ -189,12 +193,11 @@ private:
     void initAudioPipe();
     void initVideoPipe();
     void initMeetingLayout();
-    // 音视频同步：摄像头帧渲染决策（提取自 initVideoPipe lambda）
+    // 音视频同步：以音频播放位置为主时钟，视频帧对齐渲染
     bool syncCameraFrame(QImage& img, qint64& captureMs);
     bool syncScreenFrame(QImage img, qint64 captureMs);
-    // 自适应同步窗口：以音频缓冲延迟为中心，偏离超过阈值才介入
-    static constexpr int kSyncThresholdMs = 80;           // 摄像头 ±80ms
-    static constexpr int kSyncThresholdScreenMs = 120;    // 屏幕共享 ±120ms
+    static constexpr int kSyncWindowMs = 200;         // 摄像头 ±200ms
+    static constexpr int kSyncWindowScreenMs = 250;   // 屏幕共享 ±250ms
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
 };

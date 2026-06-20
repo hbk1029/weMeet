@@ -14,9 +14,9 @@
 
 using namespace std;
 
-//图片的宽高（320×240 减少I帧体积→降低FU-A分片数→减少WiFi丢包）
-#define IMAGE_WIDTH (320)
-#define IMAGE_HEIGHT (240)
+//图片的宽高
+#define IMAGE_WIDTH (640)
+#define IMAGE_HEIGHT (480)
 
 //萌拍类型
 enum funnyPic_type { fp_none = 0, fp_tuer = 1, fp_hat = 2 };

@@ -13,10 +13,10 @@ using namespace std;
 
 // AIMD 参数
 #define RTCP_ADAPT_MIN_BITRATE        (100000)   // 最低 100kbps
-#define RTCP_ADAPT_MAX_CAMERA_BITRATE (2000000)  // 摄像头最高 2Mbps
-#define RTCP_ADAPT_MAX_SCREEN_BITRATE (3000000)  // 屏幕共享最高 3Mbps
-#define RTCP_ADAPT_CAMERA_STEP        (50000)    // 摄像头加性增加步长 50kbps
-#define RTCP_ADAPT_SCREEN_STEP        (50000)    // 屏幕加性增加步长 50kbps
+#define RTCP_ADAPT_MAX_CAMERA_BITRATE (4000000)  // 摄像头最高 4Mbps
+#define RTCP_ADAPT_MAX_SCREEN_BITRATE (10000000) // 屏幕共享最高 10Mbps
+#define RTCP_ADAPT_CAMERA_STEP        (100000)   // 摄像头加性增加步长 100kbps
+#define RTCP_ADAPT_SCREEN_STEP        (150000)   // 屏幕加性增加步长 150kbps
 #define RTCP_ADAPT_LOSS_THRESHOLD_HI  (0.05f)    // 丢包率 >5% 触发乘性减少
 #define RTCP_ADAPT_LOSS_THRESHOLD_LO  (0.02f)    // 丢包率 <2% 触发加性增加
 #define RTCP_ADAPT_DECREASE_FACTOR    (0.8f)     // 乘性减少因子
@@ -113,6 +113,9 @@ public:
     // 通过 RTCP SR 的 (NTP 绝对时间, RTP ts) 映射建立转换
     // 返回 -1 表示该 SSRC 尚无有效 SR 映射
     qint64 senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs);
+
+    // ---- 接收抖动（ms），用于视频抖动缓冲 ----
+    int jitterMs(unsigned int ssrc) const;
 
     // ---- AIMD 自适应决策 ----
     // 返回 (ssrc, recommendedBitrate) 对；仅在有变更时返回非零码率

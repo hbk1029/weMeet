@@ -334,6 +334,15 @@ qint64 RtcpManager::senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs
     return cm.receiverLocalMs + deltaMs;
 }
 
+// ---- 接收抖动（ms）----
+int RtcpManager::jitterMs(unsigned int ssrc) const
+{
+    auto it = m_recvStats.find(ssrc);
+    if (it == m_recvStats.end() || it->second.clockRate == 0)
+        return 0;
+    return static_cast<int>(it->second.jitter * 1000ULL / it->second.clockRate);
+}
+
 // ---- AIMD 流类型参数映射 ----
 int RtcpManager::getMaxBitrate(int streamType) {
     return (streamType == RTCP_STREAM_SCREEN)

@@ -242,8 +242,10 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     m_ssrcToUserId[ssrcCamera] = userId;
     m_ssrcToUserId[ssrcScreen] = userId;
 
-    // 告知 MeetingDialog 远端音频 SSRC（用于 RTCP 时钟映射）
+    // 告知 MeetingDialog 远端 SSRC（用于 RTCP 时钟映射 + 音视频同步）
     m_pMeetingDlg->setRemoteAudioSsrc(ssrcAudio);
+    m_pMeetingDlg->setRemoteCameraSsrc(ssrcCamera);
+    m_pMeetingDlg->setRemoteScreenSsrc(ssrcScreen);
 
     auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
                            unsigned short seq) {
