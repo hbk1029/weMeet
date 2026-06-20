@@ -211,6 +211,8 @@ void AudioPlayback::slot_playAudioFrame(QByteArray recvBuffer, qint64 captureMs)
     frame.pcm = recvBuffer;
     frame.captureMs = captureMs;
     m_playbackQueue.push_back(frame);
+    if (captureMs > 0)
+        m_latestEnqueuedMs.store(captureMs, memory_order_release);
     m_enqCount++;
     if (m_enqCount <= 5 || m_enqCount % 100 == 0)
         TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld ssrc=%u isOpen=%d",

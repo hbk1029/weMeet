@@ -357,25 +357,105 @@ void MeetingDialog::initMeetingLayout()
     m_pTimer->start(1000);
 }
 
-// 判断视频帧是否在同步窗口内（captureMs 和 audioPos 均来自发送端同一 QElapsedTimer）
-static inline bool inSyncWindow(qint64 captureMs, qint64 audioPos, int earlyMs, int lateMs)
-{
-    qint64 diff = captureMs - audioPos;
-    return diff >= earlyMs && diff <= lateMs;
-}
+// 自适应窗口同步 + 多帧暂存队列
+// 窗口中心 = 音频缓冲延迟，阈值 ±80ms。队列容量 4 帧，FIFO 按序出队。
+// 正常通路：当前帧在窗口内 → 渲染 + 清空队列（音频已追上）
+// 队列通路：队列首帧在窗口内 → 出队渲染；超时 500ms → 强制渲染
 
 bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
 {
-    // 暂时旁路同步，直通所有帧
-    (void)img; (void)captureMs;
-    return true;
+    if (captureMs == 0)
+        return true;
+
+    qint64 audioPos = audioPlaybackTimeMs();
+    if (audioPos == 0)
+        return true;
+
+    if (audioPos == m_lastAudioPos) {
+        if (++m_audioStallFrames >= kAudioStallMax)
+            return true;
+    } else {
+        m_audioStallFrames = 0;
+        m_lastAudioPos = audioPos;
+    }
+
+    qint64 bufDelay = m_pAudioPlay ? m_pAudioPlay->bufferedDelayMs() : 0;
+    qint64 lo = bufDelay - kSyncThresholdMs;
+    qint64 hi = bufDelay + kSyncThresholdMs;
+
+    // ① 队列首帧：超时 → 强制渲染
+    if (!m_heldFrames.empty() && m_pSessionClock) {
+        auto& front = m_heldFrames.front();
+        if (m_pSessionClock->elapsed() - front.heldSinceMs > kHeldTimeoutMs) {
+            img = front.img;
+            captureMs = front.captureMs;
+            m_heldFrames.pop_front();
+            return true;
+        }
+    }
+
+    // ② 队列首帧：在窗口内 → 出队渲染（最旧先出，保持时序）
+    if (!m_heldFrames.empty()) {
+        auto& front = m_heldFrames.front();
+        qint64 frontDiff = front.captureMs - audioPos;
+        if (frontDiff >= lo && frontDiff <= hi) {
+            img = front.img;
+            captureMs = front.captureMs;
+            m_heldFrames.pop_front();
+            return true;
+        }
+    }
+
+    qint64 diff = captureMs - audioPos;
+
+    // ③ 当前帧：在窗口内 → 渲染 + 清空队列（音频已追上，旧帧作废）
+    if (diff >= lo && diff <= hi) {
+        m_heldFrames.clear();
+        return true;
+    }
+
+    // ④ 当前帧：异常超前 → 入队暂存
+    if (diff > hi) {
+        while ((int)m_heldFrames.size() >= kMaxHeldFrames)
+            m_heldFrames.pop_front();
+        HeldFrame hf;
+        hf.img = img;
+        hf.captureMs = captureMs;
+        hf.heldSinceMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
+        m_heldFrames.push_back(hf);
+        return false;
+    }
+
+    // ⑤ diff < lo: 当前帧落后 → 丢弃（队列已在②中检查过）
+    return false;
 }
 
 bool MeetingDialog::syncScreenFrame(QImage img, qint64 captureMs)
 {
-    // 暂时旁路同步，直通所有帧
-    (void)img; (void)captureMs;
-    return true;
+    (void)img;
+
+    if (captureMs == 0)
+        return true;
+
+    qint64 audioPos = audioPlaybackTimeMs();
+    if (audioPos == 0)
+        return true;
+
+    if (audioPos == m_lastAudioPos) {
+        if (++m_audioStallFrames >= kAudioStallMax)
+            return true;
+    } else {
+        m_audioStallFrames = 0;
+        m_lastAudioPos = audioPos;
+    }
+
+    qint64 diff = captureMs - audioPos;
+    qint64 bufDelay = m_pAudioPlay ? m_pAudioPlay->bufferedDelayMs() : 0;
+
+    qint64 lo = bufDelay - kSyncThresholdScreenMs;
+    qint64 hi = bufDelay + kSyncThresholdScreenMs;
+
+    return diff >= lo && diff <= hi;
 }
 
 //添加成员
@@ -451,7 +531,7 @@ void MeetingDialog::removeMember(int userId)
 //清空远端摄像头视频
 void MeetingDialog::clearRemoteVideo()
 {
-    m_heldCameraMs = 0;  // 音视频同步：清除暂存帧
+    m_heldFrames.clear();  // 音视频同步：远端切换时清空暂存队列
     m_pVideoWriteLocal->setVisible(false);
     if (!m_hasRemoteScreen && m_pVideoWrite) {
         m_pVideoWrite->slot_clearFrame();  // 无远端屏幕时才清空主区域

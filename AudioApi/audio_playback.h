@@ -36,6 +36,13 @@ public:
     OpusDec* getOpusDecoder() { return m_pOpusDecoder; }
     // 音视频同步：获取当前播放的音频采集时间戳 ms
     qint64 currentPlaybackTimeMs() const { return m_currentPlaybackMs.load(memory_order_acquire); }
+    // 音视频同步：当前音频缓冲延迟 ms（已接收但尚未播放的时间跨度）
+    // = 最新入队帧的 captureMs - 当前正在播放帧的 captureMs
+    qint64 bufferedDelayMs() const {
+        qint64 latest = m_latestEnqueuedMs.load(memory_order_acquire);
+        qint64 playing = m_currentPlaybackMs.load(memory_order_acquire);
+        return latest > playing ? latest - playing : 0;
+    }
     void start();
     void stop();
     // 音视频同步：接收远端音频
@@ -63,6 +70,8 @@ private:
     OpusDec* m_pOpusDecoder;
     // 音视频同步：当前播放帧的采集时间戳 ms（由音频回调更新，主线程读取）
     atomic<qint64> m_currentPlaybackMs{0};
+    // 音视频同步：最新入队帧的采集时间戳 ms（由主线程更新，音频回调读取）
+    atomic<qint64> m_latestEnqueuedMs{0};
     unsigned int m_pendingSsrc = 0;  // recvRemoteAudio 设置，slot_playAudioFrame 消费 → sig_remotePcmForMix
     int m_rxCount = 0;
     int m_enqCount = 0;

@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <set>
 #include"VideoApi/video_capture.h"
@@ -154,15 +155,19 @@ private:
     atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
     atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
     atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
-    // 视频帧暂存（同步等待：视频提前到达时暂存，等音频追上再渲染）
-    QImage m_heldCameraImg;
-    qint64 m_heldCameraMs = 0;
-    qint64 m_heldStartMs = 0;              // 帧被暂存时的本地时钟（超时兜底）
-    // 同步模式切换：音频停滞时切到 RTCP 时钟映射
-    qint64 m_lastAudioPos = 0;             // 上一帧的音频播放位置（检测停滞用）
-    int m_audioStallFrames = 0;            // 连续停滞帧数
-    static constexpr int kAudioStallMax = 15;   // 停滞 15 帧（300ms@20ms）切换模式
-    static constexpr int kHeldTimeoutMs = 500;  // 暂存超时（ms），超时强制渲染
+    // 视频帧暂存队列（视频超前时暂存多帧，FIFO 顺序出队渲染）
+    struct HeldFrame {
+        QImage img;
+        qint64 captureMs = 0;
+        qint64 heldSinceMs = 0;  // 暂存时刻的本地会话时钟
+    };
+    deque<HeldFrame> m_heldFrames;
+    static constexpr int kMaxHeldFrames = 4;       // 最多暂存 4 帧（~260ms@15fps）
+    static constexpr int kHeldTimeoutMs = 500;     // 暂存超时（ms），强制渲染
+    // 音频停滞检测（UDP 丢包致播放队列排空时旁路同步）
+    qint64 m_lastAudioPos = 0;
+    int m_audioStallFrames = 0;
+    static constexpr int kAudioStallMax = 15;      // 15帧(300ms)不更新=停滞
     // 录制
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器
@@ -187,11 +192,9 @@ private:
     // 音视频同步：摄像头帧渲染决策（提取自 initVideoPipe lambda）
     bool syncCameraFrame(QImage& img, qint64& captureMs);
     bool syncScreenFrame(QImage img, qint64 captureMs);
-    // 同步窗口阈值（ms）
-    static constexpr int kCameraSyncEarlyMs = -80;
-    static constexpr int kCameraSyncLateMs  =  50;
-    static constexpr int kScreenSyncEarlyMs = -160;
-    static constexpr int kScreenSyncLateMs  =  100;
+    // 自适应同步窗口：以音频缓冲延迟为中心，偏离超过阈值才介入
+    static constexpr int kSyncThresholdMs = 80;           // 摄像头 ±80ms
+    static constexpr int kSyncThresholdScreenMs = 120;    // 屏幕共享 ±120ms
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
 };
