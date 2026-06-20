@@ -12,15 +12,15 @@ using namespace std;
 #define RTCP_INTERVAL_MS (3000)    // RTCP 报告间隔 3 秒
 
 // AIMD 参数
-#define RTCP_ADAPT_MIN_BITRATE        (500000)   // 最低 500kbps
-#define RTCP_ADAPT_MAX_CAMERA_BITRATE (4000000)  // 摄像头最高 4Mbps
-#define RTCP_ADAPT_MAX_SCREEN_BITRATE (6000000)  // 屏幕共享最高 6Mbps
-#define RTCP_ADAPT_CAMERA_STEP        (100000)   // 摄像头加性增加步长 100kbps
-#define RTCP_ADAPT_SCREEN_STEP        (200000)   // 屏幕加性增加步长 200kbps
+#define RTCP_ADAPT_MIN_BITRATE        (100000)   // 最低 100kbps
+#define RTCP_ADAPT_MAX_CAMERA_BITRATE (2000000)  // 摄像头最高 2Mbps
+#define RTCP_ADAPT_MAX_SCREEN_BITRATE (3000000)  // 屏幕共享最高 3Mbps
+#define RTCP_ADAPT_CAMERA_STEP        (50000)    // 摄像头加性增加步长 50kbps
+#define RTCP_ADAPT_SCREEN_STEP        (50000)    // 屏幕加性增加步长 50kbps
 #define RTCP_ADAPT_LOSS_THRESHOLD_HI  (0.05f)    // 丢包率 >5% 触发乘性减少
 #define RTCP_ADAPT_LOSS_THRESHOLD_LO  (0.02f)    // 丢包率 <2% 触发加性增加
 #define RTCP_ADAPT_DECREASE_FACTOR    (0.8f)     // 乘性减少因子
-#define RTCP_ADAPT_HI_CONSECUTIVE     (2)        // 连续高丢包次数才触发下调
+#define RTCP_ADAPT_HI_CONSECUTIVE     (1)        // 立即响应高丢包
 #define RTCP_ADAPT_LO_CONSECUTIVE     (3)        // 连续低丢包次数才触发上调
 
 // 流类型（用于码率边界判断）
@@ -58,10 +58,20 @@ struct RtcpRecvStats {
     unsigned int  lastRecvTime = 0;   // 最近一次本地接收时间（ms）
     unsigned int  jitter       = 0;   // 当前抖动（timestamp units）
     bool     firstPkt          = true; // 首个包标记
+    unsigned int  clockRate    = 0;   // 时钟频率 48000(音频)/90000(视频)，从首个 RTP 包 PT 判定
     // LSR/DLSR
     unsigned int  lastSRNtpMsw = 0;   // 最近收到的 SR 的 NTP MSW
     unsigned int  lastSRNtpLsw = 0;   // 最近收到的 SR 的 NTP LSW
     unsigned int  lastSRRecvTime = 0; // 收到该 SR 的本地时间（ms）
+};
+
+// RTCP SR 时钟映射：将发送端 captureMs 转换为接收端本地时间
+struct SenderClockMap {
+    qint64 senderNtpMs = 0;      // 发送端 NTP 绝对时间（ms）
+    qint64 senderRtpTs = 0;      // 发送端 RTP 时间戳（对应上述 NTP 时刻）
+    qint64 receiverLocalMs = 0;  // 接收端本地单调时间（收到 SR 时）
+    unsigned int clockRate = 0;  // 时钟频率：48000(音频) 或 90000(视频)
+    bool valid = false;
 };
 
 // RTCP 发送回调：传 raw 字节由 Kernel 通过 UDPClientMediator 发出
@@ -99,6 +109,11 @@ public:
     // 返回 true 表示该包是 RTCP 且已处理
     bool handleRtcp(const unsigned char* data, int len, unsigned int recvTimeMs);
 
+    // ---- 时钟映射：发送端 captureMs → 接收端本地时间（ms）----
+    // 通过 RTCP SR 的 (NTP 绝对时间, RTP ts) 映射建立转换
+    // 返回 -1 表示该 SSRC 尚无有效 SR 映射
+    qint64 senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs);
+
     // ---- AIMD 自适应决策 ----
     // 返回 (ssrc, recommendedBitrate) 对；仅在有变更时返回非零码率
     struct AdaptDecision {
@@ -116,6 +131,9 @@ private:
 
     // 接收统计：远端 SSRC → stats
     map<unsigned int, RtcpRecvStats> m_recvStats;
+
+    // 时钟映射：远端 SSRC → 发送端→接收端 时间转换参数
+    map<unsigned int, SenderClockMap> m_clockMaps;
 
     // NTP 时间戳（RTCP 协议用 64-bit NTP 格式）
     void getNtpTimestamp(unsigned int& msw, unsigned int& lsw);

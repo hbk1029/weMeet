@@ -68,6 +68,8 @@ public:
     void dealMeetingKickRq(char* data, int len, int sockfd);
     void dealMeetingMuteRq(char* data, int len, int sockfd);
     void dealDeleteFriendRq(char* data, int len, int sockfd);
+    void dealMeetingIdrRequest(char* data, int len, int sockfd);  // IDR 关键帧请求转发
+    void dealMeetingNackRq(char* data, int len, int sockfd);     // NACK 丢包重传转发
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 

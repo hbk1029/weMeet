@@ -62,6 +62,7 @@ SOURCES += \
     Net/UDPClient.cpp \
     Net/rtp_packeter.cpp \
     Net/rtcp_manager.cpp \
+    Net/rtp_retrans.cpp \
     Mediator/UDPClientMediator.cpp \
     addfrienddialog.cpp \
     friendrequestdialog.cpp \
@@ -89,6 +90,7 @@ HEADERS += \
     Net/UDPClient.h \
     Net/rtp_packeter.h \
     Net/rtcp_manager.h \
+    Net/rtp_retrans.h \
     Mediator/UDPClientMediator.h \
     Net/def.h \
     addfrienddialog.h \

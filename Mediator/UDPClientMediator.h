@@ -17,6 +17,7 @@ typedef function<void(unsigned int ssrc, const QByteArray& payload, qint64 captu
 
 class UDPClient;
 class RtcpManager;
+class RtpRetrans;
 
 class UDPClientMediator : public INetMediator
 {
@@ -45,10 +46,17 @@ public:
     // RTCP 管理器（由 Kernel 注入）
     void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }
 
+    // NACK 丢包检测：lossDetected(ssrc, firstLost, count)
+    using LossCallback = function<void(unsigned int ssrc, unsigned short firstLost, unsigned short count)>;
+    void setLossCallback(LossCallback cb) { m_lossCallback = move(cb); }
+    void setRtpRetrans(RtpRetrans* p) { m_pRtpRetrans = p; }
+
 private:
     UDPClient* m_pUDPClient;
     RtpPacketer m_packeter;
     RtcpManager* m_pRtcpManager = nullptr;
+    RtpRetrans* m_pRtpRetrans = nullptr;
+    LossCallback m_lossCallback;
     int m_recvCount = 0;
 
     struct SsrcHandlers {

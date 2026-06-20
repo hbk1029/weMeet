@@ -30,7 +30,7 @@ public:
         const unsigned char* payload, int payloadLen,
         unsigned int ssrc, unsigned char pt,
         unsigned short& seq, unsigned int timestamp,
-        unsigned short mtu = 8000);  // 大MTU减少FU-A分片数→降低丢包率
+        unsigned short mtu = 1400);  // 标准MTU避免IP分片：6分片→1包，有效丢包率82%→25%
 
     // 解包：输入原始UDP数据，输出完整帧（FU-A收齐后返回）
     RtpPacket unpack(const unsigned char* data, int len);

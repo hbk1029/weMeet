@@ -357,18 +357,24 @@ void MeetingDialog::initMeetingLayout()
     m_pTimer->start(1000);
 }
 
+// 判断视频帧是否在同步窗口内（captureMs 和 audioPos 均来自发送端同一 QElapsedTimer）
+static inline bool inSyncWindow(qint64 captureMs, qint64 audioPos, int earlyMs, int lateMs)
+{
+    qint64 diff = captureMs - audioPos;
+    return diff >= earlyMs && diff <= lateMs;
+}
+
 bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
 {
-    Q_UNUSED(img); Q_UNUSED(captureMs);
-    // 暂时绕过同步：收发两端时钟不同源（A/B 各自独立的 QElapsedTimer），
-    // captureMs 在两端无直接可比性，需后续 NTP/RTCP SR 时钟对齐后恢复
+    // 暂时旁路同步，直通所有帧
+    (void)img; (void)captureMs;
     return true;
 }
 
 bool MeetingDialog::syncScreenFrame(QImage img, qint64 captureMs)
 {
-    Q_UNUSED(img); Q_UNUSED(captureMs);
-    // 暂时绕过同步：收发两端时钟不同源，需后续 NTP/RTCP SR 时钟对齐后恢复
+    // 暂时旁路同步，直通所有帧
+    (void)img; (void)captureMs;
     return true;
 }
 

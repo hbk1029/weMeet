@@ -123,6 +123,10 @@ typedef int packType;
 #define _DEF_MEETING_MUTE_NOTIFY    (_DEF_PROTOCOL_BASE + 35)
 //被其他登录踢下线通知
 #define _DEF_FORCE_LOGOUT_NOTIFY    (_DEF_PROTOCOL_BASE + 36)
+//IDR 关键帧请求（新加入者 → 已有成员，要求立即发送 I 帧）
+#define _DEF_MEETING_IDR_REQUEST    (_DEF_PROTOCOL_BASE + 37)
+//NACK 丢包重传请求（接收端 → 发送端，要求重发丢失的 RTP 包）
+#define _DEF_MEETING_NACK_RQ        (_DEF_PROTOCOL_BASE + 38)
 #define _DEF_PROTOCOL_COUNT         (45)
 
 //结构体声明
@@ -514,3 +518,24 @@ typedef struct _STRU_FRIEND_REQUEST_ACTION_RS {
                                        requestId(0), result(1), action(0) {
     }
 }_STRU_FRIEND_REQUEST_ACTION_RS;
+
+//IDR 关键帧请求：新加入者 → 服务端 → 已有成员
+typedef struct _STRU_MEETING_IDR_REQUEST {
+    packType type;          // _DEF_MEETING_IDR_REQUEST (1037)
+    int meetingId;          // 会议号
+    int targetUserId;       // 应向谁请求 IDR
+    int videoSource;        // 0=摄像头, 1=屏幕共享
+    _STRU_MEETING_IDR_REQUEST() : type(_DEF_MEETING_IDR_REQUEST),
+                                   meetingId(0), targetUserId(0), videoSource(0) {}
+}_STRU_MEETING_IDR_REQUEST;
+
+//NACK 丢包重传请求：接收端 → 服务端 → 发送端
+typedef struct _STRU_MEETING_NACK_RQ {
+    int type;                 // _DEF_MEETING_NACK_RQ (1038)
+    int meetingId;            // 会议号
+    unsigned int ssrc;        // 丢失包的 SSRC
+    unsigned short firstLostSeq;  // 第一个丢失的序列号
+    unsigned short count;     // 连续丢失数量
+    _STRU_MEETING_NACK_RQ() : type(_DEF_MEETING_NACK_RQ),
+                               meetingId(0), ssrc(0), firstLostSeq(0), count(0) {}
+}_STRU_MEETING_NACK_RQ;

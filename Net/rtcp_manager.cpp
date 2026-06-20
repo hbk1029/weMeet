@@ -106,6 +106,11 @@ void RtcpManager::recordReceived(unsigned int ssrc, unsigned short seq, int pktS
     r.pktCount++;
     r.octetCount += static_cast<unsigned int>(pktSize);
 
+    // 记录时钟频率（用于后续 RTCP SR 时钟映射）
+    if (r.clockRate == 0) {
+        r.clockRate = (pt == PT_OPUS) ? 48000 : 90000;
+    }
+
     // 扩展序号（处理回绕）
     if (!r.baseSeqSet) {
         r.baseSeq = seq;
@@ -172,6 +177,7 @@ void RtcpManager::unregisterLocalStream(unsigned int ssrc)
 void RtcpManager::unregisterRemoteStream(unsigned int ssrc)
 {
     m_recvStats.erase(ssrc);
+    m_clockMaps.erase(ssrc);
 }
 
 // ---- 发送所有 SR ----
@@ -262,15 +268,29 @@ bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int re
     unsigned int senderSsrc = readBE32(data + 4);
 
     if (pt == PT_RTCP_SR && len >= 28) {
-        // 解析 SR：记录发送者的 NTP 时间戳，用于后续 RR 的 LSR/DLSR 计算
+        // 解析 SR：记录发送者的 NTP 时间戳，用于 RR 的 LSR/DLSR 计算 + 时钟映射
         unsigned int ntpMsw = readBE32(data + 8);
         unsigned int ntpLsw = readBE32(data + 12);
+        unsigned int rtpTs  = readBE32(data + 16);  // SR 中与 NTP 对应的 RTP 时间戳
+
         // 更新该远端流的 LSR 信息
         auto it = m_recvStats.find(senderSsrc);
         if (it != m_recvStats.end()) {
             it->second.lastSRNtpMsw = ntpMsw;
             it->second.lastSRNtpLsw = ntpLsw;
             it->second.lastSRRecvTime = recvTimeMs;
+
+            // 建立/更新时钟映射：发送端 NTP↔RTP ↔ 接收端本地时间
+            if (it->second.clockRate > 0) {
+                auto& cm = m_clockMaps[senderSsrc];
+                // NTP 32.32 定点 → ms
+                cm.senderNtpMs = static_cast<qint64>(ntpMsw) * 1000
+                               + (static_cast<qint64>(ntpLsw) * 1000 / 0x100000000ULL);
+                cm.senderRtpTs = rtpTs;
+                cm.receiverLocalMs = recvTimeMs;
+                cm.clockRate = it->second.clockRate;
+                cm.valid = true;
+            }
         }
         return true;
     }
@@ -296,6 +316,22 @@ bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int re
     }
 
     return false;
+}
+
+// ---- 时钟映射：发送端 captureMs → 接收端本地时间 ----
+qint64 RtcpManager::senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs)
+{
+    auto it = m_clockMaps.find(ssrc);
+    if (it == m_clockMaps.end() || !it->second.valid)
+        return -1;
+
+    auto& cm = it->second;
+    // SR 时刻的发送端 captureMs = srRtpTs / clockRate * 1000
+    qint64 srSenderMs = cm.senderRtpTs * 1000 / cm.clockRate;
+    // senderCaptureMs 相对于 SR 时刻的偏移
+    qint64 deltaMs = senderCaptureMs - srSenderMs;
+    // 接收端本地时间 = 收到 SR 时的本地时间 + 发送端时间偏移
+    return cm.receiverLocalMs + deltaMs;
 }
 
 // ---- AIMD 流类型参数映射 ----

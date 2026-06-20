@@ -28,6 +28,7 @@ class MeetingDialog;
 
 class AudioDSP;
 class MediaRecorder;
+class RtcpManager;
 
 class MeetingDialog : public QWidget
 {
@@ -57,6 +58,8 @@ public:
     void setScreenBitrate(int bitrate);
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
+    void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
+    void setRemoteAudioSsrc(unsigned int ssrc) { m_remoteAudioSsrc = ssrc; }
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(memory_order_acquire); }
     qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(memory_order_acquire); }
@@ -146,12 +149,20 @@ private:
     bool m_isMutedByHost;              // 被主持人禁言标志
     // 音视频同步
     QElapsedTimer* m_pSessionClock = nullptr;  // 指向 Kernel 的会话时钟（非所有者）
+    RtcpManager* m_pRtcpManager = nullptr;     // RTCP 管理器（时钟映射用）
+    unsigned int m_remoteAudioSsrc = 0;        // 远端音频 SSRC（RTCP 时钟映射键）
     atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
     atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
     atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
     // 视频帧暂存（同步等待：视频提前到达时暂存，等音频追上再渲染）
     QImage m_heldCameraImg;
     qint64 m_heldCameraMs = 0;
+    qint64 m_heldStartMs = 0;              // 帧被暂存时的本地时钟（超时兜底）
+    // 同步模式切换：音频停滞时切到 RTCP 时钟映射
+    qint64 m_lastAudioPos = 0;             // 上一帧的音频播放位置（检测停滞用）
+    int m_audioStallFrames = 0;            // 连续停滞帧数
+    static constexpr int kAudioStallMax = 15;   // 停滞 15 帧（300ms@20ms）切换模式
+    static constexpr int kHeldTimeoutMs = 500;  // 暂存超时（ms），超时强制渲染
     // 录制
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器

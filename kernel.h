@@ -7,6 +7,7 @@
 #include"./Mediator/INetMediator.h"
 #include"./Mediator/UDPClientMediator.h"
 #include"./Net/rtcp_manager.h"
+#include"./Net/rtp_retrans.h"
 #include<memory>
 #include<QObject>
 #include<QTimer>
@@ -81,6 +82,7 @@ private:
     //RTCP自适应码率
     unique_ptr<RtcpManager> m_pRtcpManager;
     QTimer* m_pRtcpTimer;
+    unique_ptr<RtpRetrans> m_pRtpRetrans;  // NACK 丢包重传
     //本地SSRC（加入会议时随机生成）
     unsigned int m_ssrcAudio;
     unsigned int m_ssrcCamera;
@@ -124,6 +126,9 @@ private:
     bool sendRtpPacket(const QByteArray& data, unsigned int ssrc, unsigned char pt,
                        unsigned short& seq, unsigned int ts);  // RTP 封包+UDP发送，失败返回false需TCP降级
     void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);
+    void dealMeetingIdrRequest(char* data, int len, long from);  // IDR 关键帧请求处理
+    void dealMeetingNackRq(char* data, int len, long from);     // NACK 丢包重传处理
+    void sendNack(unsigned int ssrc, unsigned short firstLost, unsigned short count);  // 发送 NACK 请求
 
 
 public slots:

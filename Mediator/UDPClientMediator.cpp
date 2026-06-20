@@ -1,6 +1,7 @@
 #include "UDPClientMediator.h"
 #include "../Net/UDPClient.h"
 #include "../Net/rtcp_manager.h"
+#include "../Net/rtp_retrans.h"
 #include "../tracelog.h"
 #include <QDebug>
 #include <chrono>
@@ -81,6 +82,18 @@ void UDPClientMediator::transmitData(char* data, int len, long from) {
         unsigned char pt = readRtpPt(raw, len);
         if (ssrc > 0) {
             m_pRtcpManager->recordReceived(ssrc, seq, len, ts, nowMs, pt);
+        }
+    }
+
+    // 视频丢包检测：检测到丢包 → 向发送端请求 IDR（比 NACK 碎片重传更可靠）
+    if (m_pRtpRetrans && m_lossCallback) {
+        unsigned int ssrc = readRtpSsrc(raw, len);
+        unsigned char pt = readRtpPt(raw, len);
+        unsigned short seq = readRtpSeq(raw, len);
+        unsigned short firstLost = 0, count = 0;
+        if (ssrc > 0 && pt != PT_OPUS
+            && m_pRtpRetrans->checkLoss(ssrc, seq, firstLost, count)) {
+            m_lossCallback(ssrc, firstLost, count);
         }
     }
 

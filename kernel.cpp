@@ -119,6 +119,8 @@ Kernel::Kernel(QObject *parent) :
         }
         m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
         m_pMeetingDlg->setUserName(m_name);
+        // 注入 RTCP 管理器（用于时钟同步）
+        if (m_pRtcpManager) m_pMeetingDlg->setRtcpManager(m_pRtcpManager.get());
         // 音视频同步：传递会话时钟
         startSessionClock();
         m_pMeetingDlg->setSessionClock(&m_sessionClock);
@@ -169,6 +171,28 @@ void Kernel::initRtcpManager()
     auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
     udp->setRtcpManager(m_pRtcpManager.get());
 
+    // 视频丢包检测 → 向发送端请求 IDR（比 NACK 分片重传更可靠，尤其 FU-A 帧）
+    m_pRtpRetrans.reset(new RtpRetrans());
+    m_pRtpRetrans->setUdpMediator(m_pUdpMediator);
+    udp->setRtpRetrans(m_pRtpRetrans.get());
+    udp->setLossCallback([this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
+        // 查找丢失 SSRC 对应的 userId
+        auto it = m_ssrcToUserId.find(ssrc);
+        if (it == m_ssrcToUserId.end() || !m_pTcpMediator) return;
+        int targetUserId = it->second;
+        _STRU_MEETING_IDR_REQUEST req;
+        req.type = _DEF_MEETING_IDR_REQUEST;
+        req.meetingId = m_currentMeetingId;
+        req.targetUserId = targetUserId;
+        req.videoSource = 0;  // 摄像头（丢包时请求 IDR，不区分 camera/screen——都触发）
+        m_pTcpMediator->sendData((char*)&req, sizeof(req), 0);
+        TRACE("LOSS_IDR ssrc=%u lost=%u cnt=%u → idrReq target=%d",
+              ssrc, firstLost, count, targetUserId);
+        // 屏幕共享也请求
+        req.videoSource = 1;
+        m_pTcpMediator->sendData((char*)&req, sizeof(req), 0);
+    });
+
     // 启动 RTCP 定时器（3 秒间隔）
     m_pRtcpTimer = new QTimer(this);
     connect(m_pRtcpTimer, &QTimer::timeout, this, &Kernel::slot_rtcpTick);
@@ -191,6 +215,7 @@ void Kernel::cleanupRtcp()
         udp->setRtcpManager(nullptr);
     }
     if (m_pRtcpManager) {
+        if (m_pMeetingDlg) m_pMeetingDlg->setRtcpManager(nullptr);
         m_pRtcpManager.reset();
     }
 }
@@ -217,6 +242,9 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     m_ssrcToUserId[ssrcCamera] = userId;
     m_ssrcToUserId[ssrcScreen] = userId;
 
+    // 告知 MeetingDialog 远端音频 SSRC（用于 RTCP 时钟映射）
+    m_pMeetingDlg->setRemoteAudioSsrc(ssrcAudio);
+
     auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
                            unsigned short seq) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback()) {
@@ -237,10 +265,19 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
             }
         };
         udp->registerSsrc(ssrcCamera, nullptr, camCb);
-        // 注册后重置解码器 + 向发送端请求 IDR，确保首帧为关键帧
+        // 注册后重置解码器，确保首帧为关键帧
         if (m_pMeetingDlg) {
             VideoDec* dec = m_pMeetingDlg->getVideoDecoder();
             if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
+        }
+        // 向该成员请求摄像头 IDR，确保解码器重置后立即收到 I 帧
+        if (m_pTcpMediator) {
+            _STRU_MEETING_IDR_REQUEST req;
+            req.type = _DEF_MEETING_IDR_REQUEST;
+            req.meetingId = m_currentMeetingId;
+            req.targetUserId = userId;
+            req.videoSource = 0;  // STREAM_CAMERA
+            m_pTcpMediator->sendData((char*)&req, sizeof(req), 0);
         }
     }
     if (ssrcScreen) {
@@ -255,10 +292,68 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
             }
         };
         udp->registerSsrc(ssrcScreen, nullptr, screenCb);
-        // 注册后重置解码器 + 向发送端请求 IDR，确保首帧为关键帧
+        // 注册后重置解码器，确保首帧为关键帧
         if (m_pMeetingDlg) {
             VideoDec* dec = m_pMeetingDlg->getVideoDecoderScreen();
             if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
+        }
+        // 向该成员请求屏幕共享 IDR，确保解码器重置后立即收到 I 帧
+        if (m_pTcpMediator) {
+            _STRU_MEETING_IDR_REQUEST req;
+            req.type = _DEF_MEETING_IDR_REQUEST;
+            req.meetingId = m_currentMeetingId;
+            req.targetUserId = userId;
+            req.videoSource = 1;  // STREAM_SCREEN
+            m_pTcpMediator->sendData((char*)&req, sizeof(req), 0);
+        }
+    }
+}
+
+void Kernel::dealMeetingIdrRequest(char* data, int len, long from)
+{
+    Q_UNUSED(from);
+    if (len < (int)sizeof(_STRU_MEETING_IDR_REQUEST)) return;
+    auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
+    if (!m_pMeetingDlg) return;
+    if (req->videoSource == 0) {
+        TRACE("IDR_REQ_RECV targetUserId=%d videoSource=camera", req->targetUserId);
+        m_pMeetingDlg->requestCameraKeyFrame();
+    } else if (req->videoSource == 1) {
+        TRACE("IDR_REQ_RECV targetUserId=%d videoSource=screen", req->targetUserId);
+        m_pMeetingDlg->requestScreenKeyFrame();
+    }
+}
+
+// NACK 丢包重传请求发送
+void Kernel::sendNack(unsigned int ssrc, unsigned short firstLost, unsigned short count)
+{
+    if (!m_pTcpMediator || m_currentMeetingId == 0) return;
+    _STRU_MEETING_NACK_RQ nack;
+    nack.type = _DEF_MEETING_NACK_RQ;
+    nack.meetingId = m_currentMeetingId;
+    nack.ssrc = ssrc;
+    nack.firstLostSeq = firstLost;
+    nack.count = count;
+    m_pTcpMediator->sendData((char*)&nack, sizeof(nack), 0);
+    TRACE("NACK_SEND ssrc=%u firstLost=%u count=%u", ssrc, firstLost, count);
+}
+
+// NACK 丢包重传请求处理：收到对端 NACK，从环形缓冲查包并重发
+void Kernel::dealMeetingNackRq(char* data, int len, long from)
+{
+    Q_UNUSED(from);
+    if (len < (int)sizeof(_STRU_MEETING_NACK_RQ)) return;
+    auto* nack = (_STRU_MEETING_NACK_RQ*)data;
+
+    if (!m_pRtpRetrans || !m_pUdpMediator) return;
+    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
+
+    for (unsigned short i = 0; i < nack->count; i++) {
+        unsigned short lostSeq = nack->firstLostSeq + i;
+        QByteArray pkt = m_pRtpRetrans->findPacket(nack->ssrc, lostSeq);
+        if (!pkt.isEmpty()) {
+            udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
+            TRACE("NACK_RESEND ssrc=%u seq=%u len=%d", nack->ssrc, lostSeq, pkt.size());
         }
     }
 }
@@ -330,6 +425,8 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_KICK_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingKickNotify;
     m_protocol[_DEF_MEETING_MUTE_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMuteNotify;
     m_protocol[_DEF_FORCE_LOGOUT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealForceLogoutNotify;
+    m_protocol[_DEF_MEETING_IDR_REQUEST - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingIdrRequest;
+    m_protocol[_DEF_MEETING_NACK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingNackRq;
     //好友相关协议
     m_protocol[_DEF_DELETE_FRIEND_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRs;
     m_protocol[_DEF_FRIEND_STATUS_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendStatusNotify;
@@ -869,11 +966,16 @@ bool Kernel::sendRtpPacket(const QByteArray& data, unsigned int ssrc, unsigned c
 {
     if (!m_pUdpMediator || m_udpLocalPort == 0) return false;
     auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
+    unsigned short startSeq = seq;
     QList<QByteArray> pkts = RtpPacketer::pack(
         reinterpret_cast<const unsigned char*>(data.constData()), data.size(),
         ssrc, pt, seq, ts);
-    for (const auto& pkt : pkts) {
+    for (int i = 0; i < pkts.size(); i++) {
+        const auto& pkt = pkts[i];
         udp->sendData(const_cast<char*>(pkt.constData()), pkt.size(), 0);
+        if (m_pRtpRetrans) {
+            m_pRtpRetrans->storePacket(ssrc, startSeq + i, pkt);
+        }
     }
     return true;
 }

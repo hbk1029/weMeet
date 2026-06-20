@@ -120,7 +120,7 @@ void VideoCapture::slot_openCamera()
     FaceDetector::FaceDetectInit();
     // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
     if (m_pVideoEncoder) m_pVideoEncoder->slot_requestKeyFrame();
-    if (m_pCaptureTimer) m_pCaptureTimer->start(1000 / FRAME_RATE);
+    if (m_pCaptureTimer) m_pCaptureTimer->start(20);  // 50fps 高频采集，编码器内部限 15fps
 }
 
 void VideoCapture::slot_closeCamera()

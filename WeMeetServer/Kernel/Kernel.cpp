@@ -50,6 +50,8 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRq;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRq;
     m_protocol[_DEF_DELETE_FRIEND_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRq;
+    m_protocol[_DEF_MEETING_IDR_REQUEST - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingIdrRequest;
+    m_protocol[_DEF_MEETING_NACK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingNackRq;
 }
 
 bool Kernel::startServer() {
@@ -1265,5 +1267,48 @@ void Kernel::dealFriendRequestActionRq(char* data, int len, int sockfd) {
             m_pMediator->sendData((char*)&infoTo, sizeof(infoTo), m_mapIdToSockfd[fromId]);
         if (m_mapIdToSockfd.count(toId))
             m_pMediator->sendData((char*)&infoFrom, sizeof(infoFrom), m_mapIdToSockfd[toId]);
+    }
+}
+
+// IDR 关键帧请求转发：新加入者 → 已有成员
+void Kernel::dealMeetingIdrRequest(char* data, int len, int sockfd)
+{
+    if (len < (int)sizeof(_STRU_MEETING_IDR_REQUEST)) return;
+    auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
+    auto it = m_mapIdToSockfd.find(req->targetUserId);
+    if (it != m_mapIdToSockfd.end()) {
+        cout << "[Kernel] IDR request forwarded: meeting=" << req->meetingId
+             << " targetUserId=" << req->targetUserId
+             << " videoSource=" << req->videoSource << endl;
+        m_pMediator->sendData(data, len, it->second);
+    }
+}
+
+// NACK 丢包重传转发：接收端 → 发送端（通过 SSRC 查找目标 userId）
+void Kernel::dealMeetingNackRq(char* data, int len, int sockfd)
+{
+    if (len < (int)sizeof(_STRU_MEETING_NACK_RQ)) return;
+    auto* nack = (_STRU_MEETING_NACK_RQ*)data;
+
+    // 在 m_mapMemberUdp 中查找 SSRC 对应的 userId
+    int targetUserId = -1;
+    auto meetingIt = m_mapMemberUdp.find(nack->meetingId);
+    if (meetingIt != m_mapMemberUdp.end()) {
+        for (auto& kv : meetingIt->second) {
+            auto& info = kv.second;
+            if (info.ssrcAudio == nack->ssrc ||
+                info.ssrcCamera == nack->ssrc ||
+                info.ssrcScreen == nack->ssrc) {
+                targetUserId = kv.first;
+                break;
+            }
+        }
+    }
+
+    if (targetUserId > 0) {
+        auto it = m_mapIdToSockfd.find(targetUserId);
+        if (it != m_mapIdToSockfd.end()) {
+            m_pMediator->sendData(data, len, it->second);
+        }
     }
 }
