@@ -95,17 +95,19 @@ void VideoCapture::slot_getVideoFrame()
     }
 
     // 本地预览：直接发射带萌拍的 QImage，绕过 H.264 色度丢失
-    if (m_frameCount <= 3 || m_frameCount % 30 == 0)
-        TRACE("VIDEO_CAP frame=%d thread=%lu", m_frameCount, GetCurrentThreadId());
     // 音视频同步：记录摄像头采集时间戳
     if (m_pCaptureMs && m_pClock) {
         m_pCaptureMs->store(m_pClock->elapsed(), memory_order_release);
     }
     Q_EMIT sig_localPreviewFrame(localImg);
 
-    // 直接送编码器（同线程，无需队列中转）
-    m_pVideoEncoder->slot_encode(localImg);
-    m_frameCount++;
+    // 帧率控制：距上次编码不足 kFrameIntervalMs(40ms) 则跳过，保证 25fps 均匀输出
+    if (!m_encodeTimer.isValid() || m_encodeTimer.elapsed() >= kFrameIntervalMs) {
+        if (!m_encodeTimer.isValid()) m_encodeTimer.start();
+        else m_encodeTimer.restart();
+        m_pVideoEncoder->slot_encode(localImg);
+        m_frameCount++;
+    }
 }
 
 void VideoCapture::slot_openCamera()

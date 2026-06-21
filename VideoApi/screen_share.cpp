@@ -115,8 +115,6 @@ void ScreenShare::slot_getScreenFrame()
     int pending = m_pendingFrames.load(memory_order_acquire);
     if (pending >= 2) {
         m_skippedCount++;
-        if (m_skippedCount <= 3 || m_skippedCount % 30 == 0)
-            TRACE("SCREEN_CAP SKIP enc #%d pending=%d", m_skippedCount, pending);
         return;
     }
 
@@ -133,9 +131,6 @@ void ScreenShare::slot_getScreenFrame()
     image.setDevicePixelRatio(1.0);
 
     m_frameCount++;
-    if (m_frameCount <= 3 || m_frameCount % 30 == 0)
-        TRACE("SCREEN_CAP frame=%d skipped=%d pending=%d",
-              m_frameCount, m_skippedCount, pending);
 
     // 音视频同步：记录屏幕采集时间戳
     if (m_pCaptureMs && m_pClock) {

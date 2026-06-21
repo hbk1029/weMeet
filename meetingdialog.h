@@ -111,6 +111,8 @@ private slots:
     void on_pb_screenShare_clicked();
     //计时器
     void slot_timerTick();
+    //渲染节拍器：按帧率均匀释放暂存帧，消除 UDP 抖动导致的卡顿
+    void slot_renderTick();
     //录制/回放
     void on_pb_record_clicked();
     void on_pb_playRecording_clicked();
@@ -172,6 +174,15 @@ private:
     qint64 m_lastAudioPos = 0;
     int m_audioStallFrames = 0;
     static constexpr int kAudioStallMax = 15;
+    // 渲染节拍器：按固定帧间隔释放画面，消除网络抖动导致的显示节奏不匀
+    QTimer* m_renderTimer = nullptr;
+    QElapsedTimer m_renderClock;
+    qint64 m_lastCameraRenderMs = 0;
+    qint64 m_lastScreenRenderMs = 0;
+    QImage m_pendingCameraImg;     // 暂存：到达太早的帧，等定时器释放
+    QImage m_pendingScreenImg;
+    static constexpr int kCameraFrameIntervalMs = 40;    // 25fps
+    static constexpr int kScreenFrameIntervalMs = 50;    // 20fps
     // 录制
     MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器

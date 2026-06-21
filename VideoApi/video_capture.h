@@ -71,6 +71,10 @@ private:
     // 音视频同步：采集时间戳
     atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;
+
+    // 帧率控制
+    QElapsedTimer m_encodeTimer;
+    static constexpr int kFrameIntervalMs = 1000 / FRAME_RATE;  // 25fps → 40ms
 };
 
 #endif // VIDEO_CAPTURE_H

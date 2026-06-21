@@ -18,10 +18,12 @@ RecordingFilesDialog::RecordingFilesDialog(const QString& recordsDir, QWidget* p
 {
     ui->setupUi(this);
 
-    // 表格列宽
+    // 表格列宽 + 行高 + 表头对齐
     ui->tw_files->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     ui->tw_files->setColumnWidth(1, 90);
     ui->tw_files->setColumnWidth(2, 150);
+    ui->tw_files->verticalHeader()->setDefaultSectionSize(36);  // 统一行高
+    ui->tw_files->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
     // 信号连接
     connect(ui->tw_files, &QTableWidget::cellDoubleClicked, this,
@@ -66,6 +68,7 @@ void RecordingFilesDialog::slot_refresh()
         auto* nameItem = new QTableWidgetItem(fi.fileName());
         nameItem->setData(Qt::UserRole, fi.filePath());
         nameItem->setToolTip(fi.fileName());
+        nameItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ui->tw_files->setItem(i, 0, nameItem);
 
         // 大小
@@ -76,13 +79,13 @@ void RecordingFilesDialog::slot_refresh()
         else
             sizeStr = QString("%1 MB").arg(kb / 1024.0, 0, 'f', 1);
         auto* sizeItem = new QTableWidgetItem(sizeStr);
-        sizeItem->setTextAlignment(Qt::AlignCenter);
+        sizeItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ui->tw_files->setItem(i, 1, sizeItem);
 
         // 时间
         auto* timeItem = new QTableWidgetItem(
             fi.lastModified().toString("yyyy-MM-dd HH:mm:ss"));
-        timeItem->setTextAlignment(Qt::AlignCenter);
+        timeItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ui->tw_files->setItem(i, 2, timeItem);
     }
 }

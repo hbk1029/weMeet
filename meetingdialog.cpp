@@ -222,8 +222,11 @@ void MeetingDialog::initAudioPipe()
 
     connect(m_pAudioCap, &AudioCapture::sig_sendAudioFrame,
             m_pOpusEnc, &OpusEnc::slot_encode);
-    connect(m_pOpusEnc, &OpusEnc::sig_encodedData,
-            this, &MeetingDialog::sig_meetingAudio);
+    // 静音时音频仍录制，但不上报网络
+    connect(m_pOpusEnc, &OpusEnc::sig_encodedData, this,
+            [this](QByteArray data) {
+        if (!m_isMicMuted) Q_EMIT sig_meetingAudio(data);
+    });
 
     connect(m_pAudioCap, &AudioCapture::sig_sendAudioFrame,
             this, &MeetingDialog::mixAudioFrames);
@@ -235,6 +238,8 @@ void MeetingDialog::initAudioPipe()
             buf.lastUpdateMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
         });
     }
+    // 入会即开采集（保障录制有音频），静音按钮仅控制网络上报
+    m_pAudioCap->start();
 }
 
 void MeetingDialog::initVideoPipe()
@@ -275,10 +280,18 @@ void MeetingDialog::initVideoPipe()
     m_pVideoWrite = new OpenGLRender(ui->wdg_videoArea);
     m_pVideoWriteLocal = new OpenGLRender(ui->wdg_videoArea);
 
-    // 远端摄像头解码 → 音频同步渲染
+    // 远端摄像头解码 → 音频同步 → 帧间隔控制 → 渲染
     connect(m_pVideoDec, &VideoDec::sig_decodedFrame, this,
             [this](QImage img, qint64 captureMs) {
         if (!syncCameraFrame(img, captureMs)) return;
+        // 渲染节拍：距上次渲染不足 40ms 则暂存，等定时器按 25fps 均匀释放
+        qint64 now = m_renderClock.elapsed();
+        if (m_lastCameraRenderMs > 0 && (now - m_lastCameraRenderMs) < kCameraFrameIntervalMs) {
+            m_pendingCameraImg = img;
+            return;
+        }
+        m_lastCameraRenderMs = now;
+        m_pendingCameraImg = QImage();
         if (m_hasRemoteScreen) {
             if (m_pVideoWriteLocal) {
                 m_pVideoWriteLocal->setVisible(true);
@@ -292,11 +305,19 @@ void MeetingDialog::initVideoPipe()
         }
     });
 
-    // 远端屏幕共享解码 → 音频同步渲染
+    // 远端屏幕共享解码 → 音频同步 → 帧间隔控制 → 渲染
     connect(m_pVideoDecScreen, &VideoDec::sig_decodedFrame, this,
             [this](QImage img, qint64 captureMs) {
         if (m_remoteScreenStopped) return;
         if (!syncScreenFrame(img, captureMs)) return;
+        // 渲染节拍：距上次渲染不足 67ms 则暂存，等定时器按 15fps 均匀释放
+        qint64 now = m_renderClock.elapsed();
+        if (m_lastScreenRenderMs > 0 && (now - m_lastScreenRenderMs) < kScreenFrameIntervalMs) {
+            m_pendingScreenImg = img;
+            return;
+        }
+        m_lastScreenRenderMs = now;
+        m_pendingScreenImg = QImage();
         if (!m_hasRemoteScreen) {
             m_remoteScreenStopped = false;
             m_pVideoWriteLocal->setVisible(true);
@@ -356,6 +377,12 @@ void MeetingDialog::initMeetingLayout()
     if (m_pVideoWriteLocal) m_pVideoWriteLocal->installEventFilter(this);
 
     m_pTimer->start(1000);
+
+    // 渲染节拍器：每 33ms 检查暂存帧是否到释放时间
+    m_renderTimer = new QTimer(this);
+    connect(m_renderTimer, &QTimer::timeout, this, &MeetingDialog::slot_renderTick);
+    m_renderTimer->start(33);
+    m_renderClock.start();
 }
 
 // ── 音频主时钟同步 ──
@@ -473,6 +500,39 @@ bool MeetingDialog::syncScreenFrame(QImage img, qint64 captureMs)
                   captureMs, audioPos, bufDelay, diff, lo, hi, kSyncWindowScreenMs);
 
     return diff >= lo && diff <= hi;
+}
+
+// 渲染节拍器：每 33ms 触发，释放到时间的暂存帧
+void MeetingDialog::slot_renderTick()
+{
+    qint64 now = m_renderClock.elapsed();
+
+    // 摄像头暂存帧：距上次渲染 ≥40ms(25fps) 则释放
+    if (!m_pendingCameraImg.isNull() && (now - m_lastCameraRenderMs) >= kCameraFrameIntervalMs) {
+        m_lastCameraRenderMs = now;
+        QImage frame = m_pendingCameraImg;
+        m_pendingCameraImg = QImage();
+        if (m_hasRemoteScreen) {
+            if (m_pVideoWriteLocal) {
+                m_pVideoWriteLocal->setVisible(true);
+                m_pVideoWriteLocal->slot_updateFrame(frame);
+                updateVideoLayout();
+            }
+        } else {
+            if (m_pVideoWriteLocal) m_pVideoWriteLocal->setVisible(false);
+            if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(frame);
+            if (!m_isScreenSharing) recordVideoFrame(frame);
+        }
+    }
+
+    // 屏幕暂存帧：距上次渲染 ≥67ms(15fps) 则释放
+    if (!m_pendingScreenImg.isNull() && (now - m_lastScreenRenderMs) >= kScreenFrameIntervalMs) {
+        m_lastScreenRenderMs = now;
+        QImage frame = m_pendingScreenImg;
+        m_pendingScreenImg = QImage();
+        if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(frame);
+        if (!m_isScreenSharing) recordVideoFrame(frame);
+    }
 }
 
 //添加成员
@@ -700,12 +760,11 @@ void MeetingDialog::on_pb_microphone_clicked()
     if (m_isMutedByHost && m_isMicMuted) {
         return;
     }
+    // 采集始终运行（保障录制有音频），按钮仅控制是否发送到网络
     if (m_isMicMuted) {
-        m_pAudioCap->start();
         ui->pb_microphone->setText(QString::fromUtf8("关闭麦克风"));
         m_isMicMuted = false;
     } else {
-        m_pAudioCap->stop();
         ui->pb_microphone->setText(QString::fromUtf8("麦克风"));
         m_isMicMuted = true;
     }
@@ -1000,11 +1059,8 @@ void MeetingDialog::setMutedByHost(bool muted)
     TRACE("MEETING_UI setMutedByHost muted=%d", muted);
     m_isMutedByHost = muted;
     if (muted) {
-        // 强制关闭麦克风
-        if (m_pAudioCap && !m_isMicMuted) {
-            m_pAudioCap->stop();
-            m_isMicMuted = true;
-        }
+        // 强制静音（采集继续保录制），锁定按钮
+        m_isMicMuted = true;
         ui->pb_microphone->setText(QString::fromUtf8("麦克风(已被禁言)"));
         ui->pb_microphone->setEnabled(false);
         // 禁用聊天输入

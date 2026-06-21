@@ -13,8 +13,8 @@ using namespace std;
 
 // AIMD 参数
 #define RTCP_ADAPT_MIN_BITRATE        (100000)   // 最低 100kbps
-#define RTCP_ADAPT_MAX_CAMERA_BITRATE (4000000)  // 摄像头最高 4Mbps
-#define RTCP_ADAPT_MAX_SCREEN_BITRATE (10000000) // 屏幕共享最高 10Mbps
+#define RTCP_ADAPT_MAX_CAMERA_BITRATE (6000000)  // 摄像头最高 6Mbps（初始 5Mbps）
+#define RTCP_ADAPT_MAX_SCREEN_BITRATE (5000000)  // 屏幕共享最高 5Mbps（初始 4Mbps）
 #define RTCP_ADAPT_CAMERA_STEP        (100000)   // 摄像头加性增加步长 100kbps
 #define RTCP_ADAPT_SCREEN_STEP        (150000)   // 屏幕加性增加步长 150kbps
 #define RTCP_ADAPT_LOSS_THRESHOLD_HI  (0.05f)    // 丢包率 >5% 触发乘性减少
@@ -39,7 +39,7 @@ struct RtcpSendStats {
     // AIMD 状态
     int  consecutiveHiLoss = 0;      // 连续高丢包计数
     int  consecutiveLoLoss = 0;      // 连续低丢包计数
-    float lastLossRate      = 0.0f;  // 最近一次丢包率
+    float lastLossRate      = -1.0f; // -1=尚未收到 RR 反馈，不进行 AIMD 调整
 };
 
 // 接收统计（per 远端 SSRC）

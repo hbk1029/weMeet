@@ -273,24 +273,24 @@ bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int re
         unsigned int ntpLsw = readBE32(data + 12);
         unsigned int rtpTs  = readBE32(data + 16);  // SR 中与 NTP 对应的 RTP 时间戳
 
-        // 更新该远端流的 LSR 信息
+        // 更新该远端流的 LSR 信息（首次收到 SR 时预创建条目）
         auto it = m_recvStats.find(senderSsrc);
-        if (it != m_recvStats.end()) {
-            it->second.lastSRNtpMsw = ntpMsw;
-            it->second.lastSRNtpLsw = ntpLsw;
-            it->second.lastSRRecvTime = recvTimeMs;
+        if (it == m_recvStats.end()) {
+            it = m_recvStats.emplace(senderSsrc, RtcpRecvStats{}).first;
+        }
+        it->second.lastSRNtpMsw = ntpMsw;
+        it->second.lastSRNtpLsw = ntpLsw;
+        it->second.lastSRRecvTime = recvTimeMs;
 
-            // 建立/更新时钟映射：发送端 NTP↔RTP ↔ 接收端本地时间
-            if (it->second.clockRate > 0) {
-                auto& cm = m_clockMaps[senderSsrc];
-                // NTP 32.32 定点 → ms
-                cm.senderNtpMs = static_cast<qint64>(ntpMsw) * 1000
-                               + (static_cast<qint64>(ntpLsw) * 1000 / 0x100000000ULL);
-                cm.senderRtpTs = rtpTs;
-                cm.receiverLocalMs = recvTimeMs;
-                cm.clockRate = it->second.clockRate;
-                cm.valid = true;
-            }
+        // 建立/更新时钟映射（即使 clockRate 尚未确定也先建映射，等首包到达后 clockRate 就有值了）
+        if (it->second.clockRate > 0) {
+            auto& cm = m_clockMaps[senderSsrc];
+            cm.senderNtpMs = static_cast<qint64>(ntpMsw) * 1000
+                           + (static_cast<qint64>(ntpLsw) * 1000 / 0x100000000ULL);
+            cm.senderRtpTs = rtpTs;
+            cm.receiverLocalMs = recvTimeMs;
+            cm.clockRate = it->second.clockRate;
+            cm.valid = true;
         }
         return true;
     }
@@ -366,6 +366,9 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation(unsigned int remoteSsrc)
         float lossRate = s.lastLossRate;
         int newRate = 0;
         bool shouldAdjust = false;
+
+        // 尚未收到对方 RR 反馈，维持初始码率不变，避免盲目增大导致更多分片丢包
+        if (lossRate < 0.0f) continue;
 
         if (lossRate > RTCP_ADAPT_LOSS_THRESHOLD_HI) {
             s.consecutiveHiLoss++;

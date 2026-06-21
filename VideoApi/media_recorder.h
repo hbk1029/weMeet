@@ -105,9 +105,9 @@ private:
     static constexpr int AUDIO_FRAME_SAMPLES = 960;   // 输入帧大小 20ms@48kHz（外部接口）
     static constexpr int AAC_FRAME_SAMPLES = 1024;     // AAC 编码器原生帧大小
     static constexpr int AUDIO_BITRATE = 192000;
-    static constexpr int VIDEO_WIDTH = 960;
-    static constexpr int VIDEO_HEIGHT = 540;
-    static constexpr int VIDEO_FPS = 15;
+    static constexpr int VIDEO_WIDTH = 1280;
+    static constexpr int VIDEO_HEIGHT = 720;
+    static constexpr int VIDEO_FPS = 20;
     static constexpr int VIDEO_BITRATE = 5000000;
 };
 

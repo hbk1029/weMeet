@@ -190,10 +190,6 @@ bool MediaRecorder::encodeAudioFrame(const int16_t* s16Buf)
     m_audioPts += AAC_FRAME_SAMPLES;
 
     m_audioFrameCount++;
-    if (m_audioFrameCount <= 5 || m_audioFrameCount % 50 == 0)
-        TRACE("MEDIA_REC 音频帧 #%d pts=%lld acc=%lld buf=%d off=%d",
-              m_audioFrameCount, m_pAudioFrame->pts, m_audioPts,
-              (int)m_audioBuffer.size(), m_audioBufOffset);
 
     int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
     if (ret < 0) {
@@ -241,9 +237,6 @@ void MediaRecorder::slot_writeVideoFrame(QImage image)
     m_pVideoFrame->pts = (elapsedMs * VIDEO_FPS + 500) / 1000;
 
     m_vidFrameCount++;
-    if (m_vidFrameCount <= 5 || m_vidFrameCount % 30 == 0)
-        TRACE("MEDIA_REC 视频帧 #%d pts=%lld elapsed=%lldms",
-              m_vidFrameCount, m_pVideoFrame->pts, elapsedMs);
 
     int ret = avcodec_send_frame(m_pVideoEncCtx, m_pVideoFrame);
     if (ret < 0 && ret != AVERROR(EAGAIN)) {

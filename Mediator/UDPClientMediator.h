@@ -5,6 +5,7 @@
 #include "../Net/rtp_packeter.h"
 #include "../Net/byte_order.h"
 #include <map>
+#include <deque>
 #include <functional>
 
 using namespace std;
@@ -64,6 +65,20 @@ private:
         RtpCallback onVideo;
     };
     map<unsigned int, SsrcHandlers> m_ssrcMap;
+
+    // SSRC 注册竞态缓冲：B 加入时 UDP 包先于 TCP MEMBER_INFO 到达，暂存至 SSRC 注册后处理
+    struct PendingPacket {
+        QByteArray payload;
+        unsigned char pt;
+        unsigned short seq;
+        qint64 captureMs;
+        unsigned int recvTimeMs;  // 用于超时清理
+    };
+    map<unsigned int, deque<PendingPacket>> m_pendingPackets;
+    static constexpr int kMaxPendingPerSsrc = 30;      // 每 SSRC 最多缓冲 30 个包
+    static constexpr int kMaxPendingTotal = 150;        // 全 SSRC 总计上限
+    static constexpr unsigned int kPendingTimeoutMs = 3000;  // 3 秒超时清理
+    int m_pendingTotal = 0;                             // 当前缓冲总数
 
     // RTP 头字段提取（大端序偏移，使用 byte_utils.h）
     static unsigned int readRtpSsrc(const unsigned char* data, int len) {

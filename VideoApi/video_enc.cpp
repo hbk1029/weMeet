@@ -42,7 +42,7 @@ VideoEnc::VideoEnc(int width, int height, int bitrate, const char* profile, int 
     m_pCodecCtx->height = m_height;
     m_pCodecCtx->time_base = (AVRational){1, fps};
     m_pCodecCtx->pix_fmt = AV_PIX_FMT_YUV420P;
-    m_pCodecCtx->gop_size = 12;
+    m_pCodecCtx->gop_size = fps;  // GOP = 1 秒：丢 I 帧后最多等 1 秒恢复，而非 2.5 秒默认值
     m_pCodecCtx->max_b_frames = 0;
     m_pCodecCtx->thread_count = 0;
 
@@ -235,8 +235,6 @@ void VideoEnc::slot_encode(QImage img)
         m_recvErrCount = 0;
 
         m_encodedFrameCount++;
-        if (m_encodedFrameCount <= 3 || m_encodedFrameCount % 30 == 0)
-            qDebug() << "[H264] encoded frame #" << m_encodedFrameCount << "size=" << pkt.size;
 
         Q_EMIT sig_videoFrame(QByteArray(reinterpret_cast<const char*>(pkt.data), pkt.size));
         av_packet_unref(&pkt);

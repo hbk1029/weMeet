@@ -45,7 +45,6 @@ QPushButton:hover { background: #D3D4D9; }</string>
    </item>
    <item>
     <widget class="QTableWidget" name="tw_files">
-     <property name="alternatingRowColors"><bool>true</bool></property>
      <property name="selectionMode"><enum>QAbstractItemView::SingleSelection</enum></property>
      <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
      <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
@@ -56,7 +55,6 @@ QPushButton:hover { background: #D3D4D9; }</string>
       <string>QTableWidget { background: white; border: 1px solid #E5E6EB; border-radius: 12px; font-size: 13px; }
 QTableWidget::item { padding: 10px 14px; color: #333; }
 QTableWidget::item:selected { background: #E6F7FF; color: #333; }
-QTableWidget::item:alternate { background: #FAFAFA; }
 QHeaderView::section { background: #F5F6FA; border: none; border-bottom: 1px solid #E5E6EB; padding: 10px 14px; font-size: 12px; color: #999; font-weight: normal; }</string>
      </property>
      <column>

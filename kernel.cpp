@@ -388,11 +388,12 @@ void Kernel::slot_rtcpTick()
     TRACE("RTCP_TICK #%d SR+RR sent (audioSsrc=%u camSsrc=%u screenSsrc=%u)",
           m_rtcpTickCount, m_ssrcAudio, m_ssrcCamera, m_ssrcScreen);
 
-    // 3. AIMD 自适应：根据丢包率调整码率
+    // 3. AIMD 自适应：根据丢包率调整码率（循环处理所有流的决策）
     if (!m_pMeetingDlg) return;
 
-    auto dec = m_pRtcpManager->checkAdaptation(0);
-    if (dec.recommendedBitrate > 0 && dec.ssrc > 0) {
+    for (int round = 0; round < 10; ++round) {
+        auto dec = m_pRtcpManager->checkAdaptation(0);
+        if (dec.recommendedBitrate <= 0 || dec.ssrc == 0) break;
         TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.recommendedBitrate / 1000);
         if (dec.ssrc == m_ssrcCamera) {
             m_pMeetingDlg->setCameraBitrate(dec.recommendedBitrate);
