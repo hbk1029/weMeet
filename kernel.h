@@ -114,6 +114,8 @@ private:
     int m_currentMeetingId;
     QList<_STRU_FRIEND_REQUEST_ITEM> m_pendingRequests; //待处理好友请求列表
 
+    QString m_serverIP;  // 从 server.conf 读取的服务端 IP
+
     // 可重置计数器（避免 static 导致启停后状态残留）
     int m_dispCount      = 0;  // slot_dealData 分派计数
     int m_rtcpTickCount = 0;  // RTCP 定时器计数

@@ -2,6 +2,7 @@
 #include "../Mediator/TCPClientMediator.h"
 #include "def.h"
 #include <process.h>
+#include <string>
 
 bool TCPClient::initNet() {
 	//加载库
@@ -25,7 +26,7 @@ bool TCPClient::initNet() {
 	sockaddr_in serverAddr;
 	serverAddr.sin_family = AF_INET;
 	serverAddr.sin_port = htons(_DEF_SERVER_PORT);
-	serverAddr.sin_addr.S_un.S_addr = inet_addr(_DEF_SERVER_IP);
+	serverAddr.sin_addr.S_un.S_addr = inet_addr(m_serverIP.empty() ? _DEF_SERVER_IP : m_serverIP.c_str());
 	err = connect(m_sock, (sockaddr*)&serverAddr, sizeof(serverAddr));
 	if (SOCKET_ERROR == err) {
 		closesocket(m_sock);
@@ -106,6 +107,10 @@ void TCPClient::uninitNet() {
 unsigned __stdcall TCPClient::RecvThread(void* arg) {
 	((TCPClient*)arg)->recvData();
 	return 0;
+}
+
+void TCPClient::setServerAddr(const char* ip) {
+	m_serverIP = ip ? ip : "";
 }
 
 TCPClient::TCPClient(INetMediator* pThis) {

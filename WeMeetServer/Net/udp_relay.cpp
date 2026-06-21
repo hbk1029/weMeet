@@ -55,6 +55,7 @@ void* UdpRelay::relayThread(void* arg)
 {
     auto* self = static_cast<UdpRelay*>(arg);
     char buf[65536];
+    int pktCount = 0;
 
     while (self->m_running) {
         sockaddr_in fromAddr{};
@@ -81,15 +82,13 @@ void* UdpRelay::relayThread(void* arg)
                  | (buf[11] & 0xFF);
         }
 
-        static int relayPktCount = 0;
-        if (++relayPktCount <= 5 || relayPktCount % 200 == 0)
-            printf("[UdpRelay] pkt#%d len=%d ssrc=%u\n", relayPktCount, len, ssrc);
+        ++pktCount;
 
         lock_guard<mutex> lock(self->m_mutex);
 
         auto it = self->m_ssrcTable.find(ssrc);
         if (it == self->m_ssrcTable.end()) {
-            if (relayPktCount <= 5)
+            if (pktCount <= 5)
                 printf("[UdpRelay] ssrc=%u NOT FOUND tableSize=%zu\n", ssrc, self->m_ssrcTable.size());
             continue;
         }
@@ -108,10 +107,6 @@ void* UdpRelay::relayThread(void* arg)
 
         auto addrsIt = self->m_meetingAddrs.find(meetingId);
         if (addrsIt == self->m_meetingAddrs.end()) continue;
-
-        if (relayPktCount <= 5 || relayPktCount % 200 == 0)
-            printf("[UdpRelay] forwarding to %zu members (excl sender=%d) meetingId=%d\n",
-                   addrsIt->second.size(), senderId, meetingId);
 
         // 转发给会议中除发送者外的所有其他成员
         for (const auto& member : addrsIt->second) {

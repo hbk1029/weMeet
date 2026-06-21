@@ -102,7 +102,7 @@ void Kernel::endServer() {
 
 
 
-void Kernel::dealData(char* data, int len, int sockfd) {
+void Kernel::dealData(const char* data, int len, int sockfd) {
 
     //取出协议头
     packType type = *(packType*)data;
@@ -130,7 +130,7 @@ void Kernel::dealData(char* data, int len, int sockfd) {
     }
 }
 //处理注册请求
-void Kernel::dealRegisterRq(char* data, int len, int sockfd) {
+void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     //拆包
     _STRU_REGISTER_RQ* rq = (_STRU_REGISTER_RQ*)data;
@@ -178,7 +178,7 @@ void Kernel::dealRegisterRq(char* data, int len, int sockfd) {
     m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
 }
 //处理登录请求
-void Kernel::dealLoginRq(char* data, int len, int sockfd) {
+void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     //拆包
     _STRU_LOGIN_RQ* rq = (_STRU_LOGIN_RQ*)data;
@@ -261,7 +261,7 @@ void Kernel::dealLoginRq(char* data, int len, int sockfd) {
     }
 }
 
-void Kernel::dealAddFriendRq(char* data, int len, int sockfd) {
+void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
     _STRU_ADD_FRIEND_RQ* rq = (_STRU_ADD_FRIEND_RQ*)data;
     cout << rq->userId << " " << rq->userName << " " << rq->friendName << endl;
     _STRU_ADD_FRIEND_RS rs;
@@ -401,7 +401,7 @@ void Kernel::dealAddFriendRq(char* data, int len, int sockfd) {
     }
 }
 
-void Kernel::dealAddFriendRs(char *data, int len, int sockfd) {
+void Kernel::dealAddFriendRs(const char* data, int len, int sockfd) {
     //说明对方拒绝添加好友，需要删除数据库的对应记录
     _STRU_ADD_FRIEND_RS* rs = (_STRU_ADD_FRIEND_RS*)data;
     cout << rs->requestId << endl;
@@ -416,7 +416,7 @@ void Kernel::dealAddFriendRs(char *data, int len, int sockfd) {
     }
 }
 //删除好友请求
-void Kernel::dealDeleteFriendRq(char* data, int len, int sockfd) {
+void Kernel::dealDeleteFriendRq(const char* data, int len, int sockfd) {
     (void)len;
     _STRU_DELETE_FRIEND_RQ* rq = (_STRU_DELETE_FRIEND_RQ*)data;
     cout << "dealDeleteFriendRq userId=" << rq->userId << " friendId=" << rq->friendId << endl;
@@ -594,7 +594,7 @@ int Kernel::generateMeetingCode() {
 }
 
 // 广播给会议全体在线成员
-void Kernel::broadcastToMeeting(int meetingCode, char* data, int len, int excludeSockfd) {
+void Kernel::broadcastToMeeting(int meetingCode, const char* data, int len, int excludeSockfd) {
     set<int> targetFds;
     {
         lock_guard<mutex> lock(m_mutex);
@@ -612,7 +612,7 @@ void Kernel::broadcastToMeeting(int meetingCode, char* data, int len, int exclud
         m_pMediator->sendData(data, len, fd);
     }
 }
-void Kernel::dealMeetingCreateRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     _STRU_MEETING_CREATE_RQ* rq = (_STRU_MEETING_CREATE_RQ*)data;
     _STRU_MEETING_CREATE_RS rs;
@@ -658,16 +658,13 @@ void Kernel::dealMeetingCreateRq(char* data, int len, int sockfd) {
     if (m_pUdpRelay) {
         SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, meetingCode, 0, {}};
         m_pUdpRelay->addSsrc(audioEntry);
-        printf("[Kernel] addSsrc(audio) ssrc=%u userId=%d meetingId=%d (creator)\n", rq->ssrcAudio, rq->userId, meetingCode);
         if (rq->ssrcCamera) {
             SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, meetingCode, 1, {}};
             m_pUdpRelay->addSsrc(camEntry);
-            printf("[Kernel] addSsrc(camera) ssrc=%u userId=%d (creator)\n", rq->ssrcCamera, rq->userId);
         }
         if (rq->ssrcScreen) {
             SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, meetingCode, 2, {}};
             m_pUdpRelay->addSsrc(screenEntry);
-            printf("[Kernel] addSsrc(screen) ssrc=%u userId=%d (creator)\n", rq->ssrcScreen, rq->userId);
         }
     }
 
@@ -686,14 +683,12 @@ void Kernel::dealMeetingCreateRq(char* data, int len, int sockfd) {
         if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
             clientAddr.sin_port = htons(rq->udpPort);
             m_pUdpRelay->addMemberAddr(rq->userId, meetingCode, clientAddr);
-            printf("[Kernel] registered creator UDP addr userId=%d ip=%s port=%d\n",
-                   rq->userId, inet_ntoa(clientAddr.sin_addr), rq->udpPort);
         }
     }
 }
 
 // 处理加入会议请求
-void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     _STRU_MEETING_JOIN_RQ* rq = (_STRU_MEETING_JOIN_RQ*)data;
     _STRU_MEETING_JOIN_RS rs;
@@ -797,16 +792,13 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
         if (m_pUdpRelay) {
             SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, rq->meetingId, 0, {}};
             m_pUdpRelay->addSsrc(audioEntry);
-            printf("[Kernel] addSsrc audio ssrc=%u userId=%d meetingId=%d\n", rq->ssrcAudio, rq->userId, rq->meetingId);
             if (rq->ssrcCamera) {
                 SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, rq->meetingId, 1, {}};
                 m_pUdpRelay->addSsrc(camEntry);
-                printf("[Kernel] addSsrc camera ssrc=%u userId=%d\n", rq->ssrcCamera, rq->userId);
             }
             if (rq->ssrcScreen) {
                 SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, rq->meetingId, 2, {}};
                 m_pUdpRelay->addSsrc(screenEntry);
-                printf("[Kernel] addSsrc screen ssrc=%u userId=%d\n", rq->ssrcScreen, rq->userId);
             }
         }
 
@@ -825,15 +817,13 @@ void Kernel::dealMeetingJoinRq(char* data, int len, int sockfd) {
             if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
                 clientAddr.sin_port = htons(rq->udpPort);
                 m_pUdpRelay->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
-                printf("[Kernel] registered joiner UDP addr userId=%d ip=%s port=%d\n",
-                       rq->userId, inet_ntoa(clientAddr.sin_addr), rq->udpPort);
             }
         }
     }
 }
 
 // 处理退出会议请求
-void Kernel::dealMeetingExitRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     _STRU_MEETING_EXIT_RQ* rq = (_STRU_MEETING_EXIT_RQ*)data;
 
@@ -884,7 +874,7 @@ void Kernel::dealMeetingExitRq(char* data, int len, int sockfd) {
 }
 
 // 处理结束会议请求（仅主持人）
-void Kernel::dealMeetingEndRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingEndRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     _STRU_MEETING_EXIT_RQ* rq = (_STRU_MEETING_EXIT_RQ*)data;
 
@@ -939,7 +929,7 @@ void Kernel::dealMeetingEndRq(char* data, int len, int sockfd) {
 }
 
 // 处理会议聊天请求
-void Kernel::dealMeetingChatRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingChatRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     _STRU_MEETING_CHAT_RQ* rq = (_STRU_MEETING_CHAT_RQ*)data;
 
@@ -971,7 +961,7 @@ void Kernel::dealMeetingChatRq(char* data, int len, int sockfd) {
 }
 
 // 一对一私聊：接收→查库获取发送者名→点对点转发给接收者
-void Kernel::dealUserChatRq(char* data, int len, int sockfd) {
+void Kernel::dealUserChatRq(const char* data, int len, int sockfd) {
     (void)len; (void)sockfd;
     _STRU_USER_CHAT_RQ* rq = (_STRU_USER_CHAT_RQ*)data;
 
@@ -996,7 +986,7 @@ void Kernel::dealUserChatRq(char* data, int len, int sockfd) {
     // 离线 → MVP 阶段静默丢弃，后续可加离线消息队列
 }
 
-void Kernel::dealMeetingAudioRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingAudioRq(const char* data, int len, int sockfd) {
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     // 禁言检查：被禁言者的音频包丢弃不转发
     {
@@ -1011,7 +1001,7 @@ void Kernel::dealMeetingAudioRq(char* data, int len, int sockfd) {
     broadcastToMeeting(rq->meetingId, data, len, sockfd);
 }
 
-void Kernel::dealMeetingVideoRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingVideoRq(const char* data, int len, int sockfd) {
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
     //cout << "video meetingId=" << rq->meetingId << " map_has=" << (m_mapMeetingMembers.count(rq->meetingId) ? "yes" : "no") << " count=" << (m_mapMeetingMembers.count(rq->meetingId) ? (int)m_mapMeetingMembers[rq->meetingId].size() : 0) << endl;
     broadcastToMeeting(rq->meetingId, data, len, sockfd);
@@ -1077,7 +1067,7 @@ void Kernel::handleDisconnect(int sockfd) {
 }
 
 // 处理踢人请求（仅主持人可操作）
-void Kernel::dealMeetingKickRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
     (void)len;
     _STRU_MEETING_KICK_RQ* rq = (_STRU_MEETING_KICK_RQ*)data;
     cout << __func__ << " userId=" << rq->userId << " target=" << rq->targetUserId << endl;
@@ -1153,7 +1143,7 @@ void Kernel::dealMeetingKickRq(char* data, int len, int sockfd) {
 }
 
 // 处理禁言请求（仅主持人可操作）
-void Kernel::dealMeetingMuteRq(char* data, int len, int sockfd) {
+void Kernel::dealMeetingMuteRq(const char* data, int len, int sockfd) {
     (void)len;
     _STRU_MEETING_MUTE_RQ* rq = (_STRU_MEETING_MUTE_RQ*)data;
     cout << __func__ << " userId=" << rq->userId << " target=" << rq->targetUserId
@@ -1195,7 +1185,7 @@ void Kernel::dealMeetingMuteRq(char* data, int len, int sockfd) {
 }
 
 //处理获取好友请求列表
-void Kernel::dealGetFriendRequestsRq(char* data, int len, int sockfd) {
+void Kernel::dealGetFriendRequestsRq(const char* data, int len, int sockfd) {
     (void)len;
     _STRU_GET_FRIEND_REQUESTS_RQ* rq = (_STRU_GET_FRIEND_REQUESTS_RQ*)data;
     cout << __func__ << " userId=" << rq->userId << endl;
@@ -1225,7 +1215,7 @@ void Kernel::dealGetFriendRequestsRq(char* data, int len, int sockfd) {
 }
 
 //处理好友请求操作（同意/拒绝）
-void Kernel::dealFriendRequestActionRq(char* data, int len, int sockfd) {
+void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
     (void)len;
     _STRU_FRIEND_REQUEST_ACTION_RQ* rq = (_STRU_FRIEND_REQUEST_ACTION_RQ*)data;
     cerr << "[DEAL_FR_ACTION] requestId=" << rq->requestId << " action=" << rq->action
@@ -1307,7 +1297,7 @@ void Kernel::dealFriendRequestActionRq(char* data, int len, int sockfd) {
 }
 
 // IDR 关键帧请求转发：新加入者 → 已有成员
-void Kernel::dealMeetingIdrRequest(char* data, int len, int sockfd)
+void Kernel::dealMeetingIdrRequest(const char* data, int len, int sockfd)
 {
     if (len < (int)sizeof(_STRU_MEETING_IDR_REQUEST)) return;
     auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
@@ -1321,7 +1311,7 @@ void Kernel::dealMeetingIdrRequest(char* data, int len, int sockfd)
 }
 
 // NACK 丢包重传转发：接收端 → 发送端（通过 SSRC 查找目标 userId）
-void Kernel::dealMeetingNackRq(char* data, int len, int sockfd)
+void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
 {
     if (len < (int)sizeof(_STRU_MEETING_NACK_RQ)) return;
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;

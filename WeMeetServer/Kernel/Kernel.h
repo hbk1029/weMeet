@@ -19,7 +19,7 @@ struct MemberUdpInfo {
 };
 
 class Kernel;
-typedef void (Kernel::*ProtocolHandler)(char* data, int len, int sockfd);
+typedef void (Kernel::*ProtocolHandler)(const char* data, int len, int sockfd);
 
 class Kernel {
 public:
@@ -46,34 +46,34 @@ public:
     bool startServer();
     void runServer();
     void endServer();
-    void dealData(char* data, int len, int sockfd);
+    void dealData(const char* data, int len, int sockfd);
 
-    void dealRegisterRq(char* data, int len, int sockfd);
-    void dealLoginRq(char* data, int len, int sockfd);
-    void dealAddFriendRq(char* data, int len, int sockfd);
-    void dealAddFriendRs(char* data, int len, int sockfd);
+    void dealRegisterRq(const char* data, int len, int sockfd);
+    void dealLoginRq(const char* data, int len, int sockfd);
+    void dealAddFriendRq(const char* data, int len, int sockfd);
+    void dealAddFriendRs(const char* data, int len, int sockfd);
 
     void getUserInfoAndFriendInfo(int userId);
     void getInfoById(int userId, _STRU_FRIEND_INFO* info);
     // --- 会议处理函数 ---
-    void dealMeetingCreateRq(char* data, int len, int sockfd);
-    void dealMeetingJoinRq(char* data, int len, int sockfd);
-    void dealMeetingExitRq(char* data, int len, int sockfd);
-    void dealMeetingChatRq(char* data, int len, int sockfd);
-    void dealUserChatRq(char* data, int len, int sockfd);      // 一对一私聊
-    void dealMeetingAudioRq(char* data, int len, int sockfd);
-    void dealMeetingVideoRq(char* data, int len, int sockfd);
-    void dealGetFriendRequestsRq(char* data, int len, int sockfd);
-    void dealFriendRequestActionRq(char* data, int len, int sockfd);
-    void dealMeetingEndRq(char* data, int len, int sockfd);
-    void dealMeetingKickRq(char* data, int len, int sockfd);
-    void dealMeetingMuteRq(char* data, int len, int sockfd);
-    void dealDeleteFriendRq(char* data, int len, int sockfd);
-    void dealMeetingIdrRequest(char* data, int len, int sockfd);  // IDR 关键帧请求转发
-    void dealMeetingNackRq(char* data, int len, int sockfd);     // NACK 丢包重传转发
+    void dealMeetingCreateRq(const char* data, int len, int sockfd);
+    void dealMeetingJoinRq(const char* data, int len, int sockfd);
+    void dealMeetingExitRq(const char* data, int len, int sockfd);
+    void dealMeetingChatRq(const char* data, int len, int sockfd);
+    void dealUserChatRq(const char* data, int len, int sockfd);      // 一对一私聊
+    void dealMeetingAudioRq(const char* data, int len, int sockfd);
+    void dealMeetingVideoRq(const char* data, int len, int sockfd);
+    void dealGetFriendRequestsRq(const char* data, int len, int sockfd);
+    void dealFriendRequestActionRq(const char* data, int len, int sockfd);
+    void dealMeetingEndRq(const char* data, int len, int sockfd);
+    void dealMeetingKickRq(const char* data, int len, int sockfd);
+    void dealMeetingMuteRq(const char* data, int len, int sockfd);
+    void dealDeleteFriendRq(const char* data, int len, int sockfd);
+    void dealMeetingIdrRequest(const char* data, int len, int sockfd);  // IDR 关键帧请求转发
+    void dealMeetingNackRq(const char* data, int len, int sockfd);     // NACK 丢包重传转发
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 
     int generateMeetingCode();
-    void broadcastToMeeting(int meetingCode, char* data, int len, int excludeSockfd);
+    void broadcastToMeeting(int meetingCode, const char* data, int len, int excludeSockfd);
 };

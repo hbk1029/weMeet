@@ -26,3 +26,9 @@ void TCPClientMediator::transmitData(char* data, int len, long from) {
 TCPClientMediator::TCPClientMediator() {
     m_INet = unique_ptr<TCPClient>(new TCPClient(this));
 }
+
+void TCPClientMediator::setServerAddr(const char* ip) {
+    if (auto* tcp = dynamic_cast<TCPClient*>(m_INet.get())) {
+        tcp->setServerAddr(ip);
+    }
+}

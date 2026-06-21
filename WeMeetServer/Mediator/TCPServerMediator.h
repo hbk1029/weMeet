@@ -13,8 +13,8 @@ public:
     //关闭网络
     void closeNet();
     //发送数据
-    bool sendData(char* data, int len, int sockfd);
+    bool sendData(const char* data, int len, int sockfd);
     //转发数据
-    void transmitData(char* data, int len, int sockfd);
+    void transmitData(const char* data, int len, int sockfd);
     void onClientDisconnect(int sockfd);
 };

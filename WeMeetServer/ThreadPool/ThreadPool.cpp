@@ -167,7 +167,7 @@ void* ThreadPool::tp_monitor(void* arg) {
                     add = tp->m_thread_max - alive;
                 }
                 for(int i = 0, count = 0; i < tp->m_thread_max && count < add; i++) {
-                    int err = pthread_kill(tp->m_consumer_tids[count], 0);
+                    int err = pthread_kill(tp->m_consumer_tids[i], 0);
                     //添加线程
                     if(tp->m_consumer_tids[i] == 0 || err == ESRCH) {
                         err = pthread_create(&tp->m_consumer_tids[i], NULL, &tp_worker, (void*)tp);

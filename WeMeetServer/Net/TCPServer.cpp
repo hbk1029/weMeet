@@ -6,9 +6,32 @@
 #include<unistd.h>
 #include<sys/epoll.h>
 #include<arpa/inet.h>
+#include<fstream>
 #include"../ThreadPool/ThreadPool.h"
 #include"../Kernel/Kernel.h"
 using namespace std;
+
+// 从 server.conf 读取绑定 IP，失败时返回 _DEF_SERVER_IP
+static string loadServerIP()
+{
+    ifstream file("server.conf");
+    if (file.is_open()) {
+        string ip;
+        getline(file, ip);
+        file.close();
+        if (!ip.empty()) {
+            // 去除尾部空白/回车
+            while (!ip.empty() && (ip.back() == '\r' || ip.back() == '\n' || ip.back() == ' '))
+                ip.pop_back();
+            if (!ip.empty()) {
+                cout << "[TCPServer] loaded server IP from server.conf: " << ip << endl;
+                return ip;
+            }
+        }
+    }
+    cout << "[TCPServer] server.conf not found, using default: " << _DEF_SERVER_IP << endl;
+    return string(_DEF_SERVER_IP);
+}
 
 pthread_mutex_t TCPServer::m_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -54,9 +77,8 @@ bool TCPServer::initNet() //初始化网络 (listen_fd, epoll)
     return true;
 }
 
-bool TCPServer::sendData(char* data, int len, int sockfd)
+bool TCPServer::sendData(const char* data, int len, int sockfd)
 {
-    cout << __func__ << endl;
     if(!data || len <= 0) {
         return false;
     }
@@ -96,11 +118,12 @@ int TCPServer::net_listen_create()
         return -1;
     }
     //绑定
+    string serverIP = loadServerIP();
     sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
     server_addr.sin_port = htons(_DEF_SERVER_PORT);
-    inet_pton(AF_INET, _DEF_SERVER_IP, &server_addr.sin_addr);
+    inet_pton(AF_INET, serverIP.c_str(), &server_addr.sin_addr);
     int err = bind(listen_fd, (sockaddr*)&server_addr, sizeof(server_addr));
     if(-1 == err) {
         perror("bind call error");
@@ -142,18 +165,13 @@ void TCPServer::ev_loop()
         if(ready_num > 0) {
             for(int i = 0; i < ready_num; i++) {
                 int fd = ready_events[i].data.fd;
-                uint32_t evs = ready_events[i].events;   // 取出原始事件
-
-                            // 添加调试输出（注意 hex 进制，方便识别 EPOLLOUT）
-                            cout << "epoll event: fd=" << fd << " events=0x" << hex << evs << dec << endl;
+                uint32_t evs = ready_events[i].events;
                 if(fd == m_listenfd) {
                     handle_accept();
                 }
-                else if(ready_events[i].events & EPOLLIN) {
-                    handle_read(fd);
-                }
-                else if(ready_events[i].events & EPOLLOUT) {
-                    handle_write(fd);
+                else {
+                    if (evs & EPOLLIN)  handle_read(fd);
+                    if (evs & EPOLLOUT) handle_write(fd);
                 }
             }
         }
@@ -204,7 +222,6 @@ int TCPServer::handle_write(int sockfd)
 
 void TCPServer::deal_send(int sockfd, int epfd)
 {
-    cout << __func__ << endl;
     while(1) {
         //将查找和准备数据放入锁内，并拷贝待发内容，避免在持锁期间发送
         pthread_mutex_lock(&m_lock);
@@ -288,7 +305,6 @@ void TCPServer::deal_send(int sockfd, int epfd)
 
 void TCPServer::deal_recv(int sockfd, int epfd)
 {
-    cout << __func__ << endl;
     //期望接收的包体字节数
     int& expect_len = m_recvLen[sockfd];
     vector<char>& buf = m_recvBuf[sockfd];

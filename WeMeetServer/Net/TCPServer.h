@@ -23,7 +23,7 @@ public:
     TCPServer(INetMediator* pThis);
     ~TCPServer();
     virtual bool initNet() override;
-    virtual bool sendData(char* data, int len, int sockfd) override;
+    virtual bool sendData(const char* data, int len, int sockfd) override;
     virtual void run() override;
     virtual void uninitNet() override;
 

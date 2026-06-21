@@ -13,7 +13,29 @@
 #include<QRandomGenerator>
 #include<QMessageBox>
 #include<QDebug>
+#include<QFile>
+#include<QTextStream>
+#include<QCoreApplication>
+#include<QDir>
 using namespace std;
+
+// 从 exe 同目录的 server.conf 读取服务端 IP，失败时返回 _DEF_SERVER_IP
+static QString loadServerIP()
+{
+    QString confPath = QCoreApplication::applicationDirPath() + "/server.conf";
+    QFile file(confPath);
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QTextStream in(&file);
+        QString ip = in.readLine().trimmed();
+        file.close();
+        if (!ip.isEmpty()) {
+            qDebug() << "[Kernel] loaded server IP from server.conf:" << ip;
+            return ip;
+        }
+    }
+    qDebug() << "[Kernel] server.conf not found, using default:" << _DEF_SERVER_IP;
+    return QString(_DEF_SERVER_IP);
+}
 
 void Kernel::saveAccount(const QString& tel, const QString& pass)
 {
@@ -81,6 +103,8 @@ Kernel::Kernel(QObject *parent) :
     setProtocol();
     m_pTcpMediator = new TCPClientMediator;
     m_pUdpMediator = new UDPClientMediator;
+    m_serverIP = loadServerIP();
+    dynamic_cast<TCPClientMediator*>(m_pTcpMediator)->setServerAddr(m_serverIP.toUtf8().constData());
     m_ssrcAudio  = generateSsrc();
     m_ssrcCamera = generateSsrc();
     m_ssrcScreen = generateSsrc();
@@ -224,7 +248,7 @@ void Kernel::ensureUdpReady()
 {
     if (!m_pUdpMediator || m_udpLocalPort) return;
     auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator);
-    udp->setServerAddr(_DEF_SERVER_IP, 8081);
+    udp->setServerAddr(m_serverIP.toUtf8().constData(), 8081);
     if (udp->openNet()) {
         m_udpLocalPort = udp->localPort();
     } else {

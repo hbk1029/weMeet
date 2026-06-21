@@ -18,10 +18,10 @@ void TCPServerMediator::run()
 void TCPServerMediator::closeNet() {
     m_INet->uninitNet();
 }
-bool TCPServerMediator::sendData(char* data, int len, int sockfd) {
+bool TCPServerMediator::sendData(const char* data, int len, int sockfd) {
     return m_INet->sendData(data, len, sockfd);
 }
-void TCPServerMediator::transmitData(char* data, int len, int sockfd) {
+void TCPServerMediator::transmitData(const char* data, int len, int sockfd) {
     Kernel::m_pKernel->dealData(data, len, sockfd);
 }
 void TCPServerMediator::onClientDisconnect(int sockfd) {
