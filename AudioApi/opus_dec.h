@@ -2,6 +2,7 @@
 #define OPUS_DECODER_H
 
 #include <QObject>
+#include <memory>
 
 extern "C" {
 #include <opus/opus.h>
@@ -24,11 +25,10 @@ public slots:
     void slot_decodeFec(QByteArray data, qint64 captureMs = 0);
 
 private:
-    ::OpusDecoder* m_decoder;
+    std::unique_ptr<::OpusDecoder, decltype(&opus_decoder_destroy)> m_decoder{nullptr, opus_decoder_destroy};
     int m_decCallCount = 0;
     int m_decErrCount = 0;
     int m_decCount = 0;
-    qint64 m_pendingCaptureMs = 0;  // slot_decode/slot_decodeFec 设入，emit 时带出
 };
 
 #endif // OPUS_DECODER_H

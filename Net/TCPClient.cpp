@@ -1,7 +1,8 @@
 #include "TCPClient.h"
 #include "../Mediator/TCPClientMediator.h"
 #include "def.h"
-#include <process.h>
+#include <thread>
+#include <vector>
 #include <string>
 
 bool TCPClient::initNet() {
@@ -36,11 +37,11 @@ bool TCPClient::initNet() {
 	}
 	//创建接收线程
 	m_isRunning = 1;
-	m_hand = (HANDLE)_beginthreadex(nullptr, 0, &RecvThread, this, 0, nullptr);
+	m_recvThread = std::thread(&TCPClient::recvData, this);
 	return true;
 }
 
-bool TCPClient::sendData(char* data, int len, long to) {
+bool TCPClient::sendData(const char* data, int len, long to) {
 	if (!data || len < 0) {
 		return false;
 	}
@@ -64,24 +65,22 @@ void TCPClient::recvData() {
 			// 0=服务端正常关闭连接, SOCKET_ERROR=异常断开
 			break;
 		}
-		char* recvBuf = new char[packLen];
+		std::vector<char> recvBuf(packLen);
 		//再接包内容
 		int offset = 0;
 		while (packLen > 0) {
-			nRecvNum = recv(m_sock, recvBuf + offset, packLen, 0);
+			nRecvNum = recv(m_sock, recvBuf.data() + offset, packLen, 0);
 			if (nRecvNum > 0) {
 				offset += nRecvNum;
 				packLen -= nRecvNum;
 			}
 			else {
-				delete[] recvBuf;
 				m_isRunning = 0;
 				return;
 			}
 		}
 		//成功接收, 把数据转发到中介者类
-		m_INetMedia->transmitData(recvBuf, offset, (long)m_sock);
-		delete[] recvBuf; //立即释放
+		m_INetMedia->transmitData(recvBuf.data(), offset, (long)m_sock);
 	}
 	m_isRunning = 0; //确保退出循环后标记为停止
 }
@@ -92,21 +91,14 @@ void TCPClient::uninitNet() {
 	if (m_sock != INVALID_SOCKET) {
 		shutdown(m_sock, SD_BOTH);
 	}
-	if (m_hand) {
-		WaitForSingleObject(m_hand, 3000);
-		CloseHandle(m_hand);
-		m_hand = nullptr;
+	if (m_recvThread.joinable()) {
+		m_recvThread.join();
 	}
 	if (m_sock != INVALID_SOCKET) {
 		closesocket(m_sock);
 		m_sock = INVALID_SOCKET;
 	}
 	WSACleanup();
-}
-
-unsigned __stdcall TCPClient::RecvThread(void* arg) {
-	((TCPClient*)arg)->recvData();
-	return 0;
 }
 
 void TCPClient::setServerAddr(const char* ip) {

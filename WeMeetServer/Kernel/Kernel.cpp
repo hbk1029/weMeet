@@ -1,5 +1,6 @@
 #include"Kernel.h"
 #include"Net/def.h"
+#include"Net/TCPServer.h"
 #include<list>
 #include<algorithm>
 #include<iostream>
@@ -9,13 +10,12 @@
 #include<sys/socket.h>
 #include<netinet/in.h>
 #include<arpa/inet.h>
-#include"../Mediator/TCPServerMediator.h"
 #include "bcrypt/BCrypt.hpp"
 using namespace std;
 
 Kernel* Kernel::m_pKernel = nullptr;
 
-Kernel::Kernel(): m_pMediator(nullptr), m_pUdpRelay(nullptr) {
+Kernel::Kernel() {
     m_pKernel = this;
     setProtocol();
 }
@@ -56,9 +56,12 @@ void Kernel::setProtocol() {
 }
 
 bool Kernel::startServer() {
-    //打开网络
-    m_pMediator = new TCPServerMediator;
-    if (!m_pMediator->openNet()) {
+    //创建 TCPServer，注入收包和断线回调
+    m_pTcpServer.reset(new TCPServer(
+        [this](const char* data, int len, int sockfd) { dealData(data, len, sockfd); },
+        [this](int sockfd) { handleDisconnect(sockfd); }
+    ));
+    if (!m_pTcpServer->initNet()) {
         cout << "打开TCP服务端失败" << endl;
         return false;
     }
@@ -74,7 +77,7 @@ bool Kernel::startServer() {
     }
 
     // 启动 UDP 转发器，监听 8081 端口
-    m_pUdpRelay = new UdpRelay;
+    m_pUdpRelay.reset(new UdpRelay);
     if (!m_pUdpRelay->start(8081)) {
         cerr << "Warning: UdpRelay failed to start on port 8081" << endl;
     }
@@ -84,19 +87,19 @@ bool Kernel::startServer() {
 
 void Kernel::runServer()
 {
-    if(m_pMediator) {
-        m_pMediator->run();
+    if (m_pTcpServer) {
+        m_pTcpServer->run();
     }
 }
 void Kernel::endServer() {
-    if (m_pMediator) {
-        //关闭网络
-        m_pMediator->closeNet();
-        //回收资源
-        delete m_pMediator;
-        m_pMediator = nullptr;
+    if (m_pTcpServer) {
+        m_pTcpServer->uninitNet();
+        m_pTcpServer.reset();
     }
-    //断开与数据库的连接
+    if (m_pUdpRelay) {
+        m_pUdpRelay->stop();
+        m_pUdpRelay.reset();
+    }
     m_sql.DisConnect();
 }
 
@@ -148,7 +151,7 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     if (!lstStr.empty()) {
         //电话号已存在, 返回注册的错误信息
         rs.result = _DEF_TEL_EXIST;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     //校验昵称是否被注册
@@ -160,7 +163,7 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     if (!lstStr.empty()) {
         //电话号已存在, 返回注册的错误信息
         rs.result = _DEF_NAME_EXIST;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     //加密密码
@@ -175,7 +178,7 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     }
     //注册成功
     rs.result = _DEF_REGISTER_SUCCESS;
-    m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+    m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 }
 //处理登录请求
 void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
@@ -197,7 +200,7 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
     _STRU_LOGIN_RS rs;
     if (lstStr.empty()) {
         rs.result = _DEF_TEL_NOT_EXISTS;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
     }
     //密码是否正确 (结果链表第一个)
     else {
@@ -210,7 +213,7 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
         //验证密码
         if (!BCrypt::validatePassword(rq->pass, password_hash)) {
             rs.result = _DEF_PASSWORD_ERROR;
-            m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+            m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
             return;
         }
         //密码相同, 登录成功
@@ -252,7 +255,7 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
             sprintf(sql, "update t_user set status = %d where id = %d;", _DEF_STATUS_ONLINE, userId);
             m_sql.UpdateMysql(sql);
             //发登录回复
-            m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+            m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
             //获取当前登录用户的信息以及好友的信息, 并发送给客户端
             getUserInfoAndFriendInfo(userId);
         }
@@ -283,7 +286,7 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
         //用户不存在
         rs.result = _DEF_FRIEND_NOT_EXISTS;
         //回复客户端
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     //校验是否已经是好友(避免重复添加)
@@ -291,7 +294,7 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
     //不能添加自己
     if (target_id == rq->userId) {
         rs.result = _DEF_CANNOT_ADD_SELF;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     memset(sql, 0, sizeof(sql));
@@ -305,7 +308,7 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
     if(!lstStr.empty()) {
         //已经是好友了
         rs.result = _DEF_ALREADY_FRIEND;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     //检查是否有待处理的相同请求
@@ -321,7 +324,7 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
         //有相同记录
         rs.result = _DEF_REQUEST_ALREADY_SEND;
         lstStr.pop_front();
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     //检查对方是否已经向我发过好友请求, 如果有, 直接建立好友关系
@@ -361,9 +364,9 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
         getInfoById(rq->userId, &infoA);
         getInfoById(target_id, &infoB);
         if (m_mapIdToSockfd.count(rq->userId))
-            m_pMediator->sendData((char*)&infoB, sizeof(infoB), m_mapIdToSockfd[rq->userId]);
+            m_pTcpServer->sendData((char*)&infoB, sizeof(infoB), m_mapIdToSockfd[rq->userId]);
         if (m_mapIdToSockfd.count(target_id))
-            m_pMediator->sendData((char*)&infoA, sizeof(infoA), m_mapIdToSockfd[target_id]);
+            m_pTcpServer->sendData((char*)&infoA, sizeof(infoA), m_mapIdToSockfd[target_id]);
         return;
     }
     //校验通过，插入好友请求记录
@@ -375,7 +378,7 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
     }
     //回复请求者: 请求已发送，等待对方确认
     rs.result = _DEF_REQUEST_SEND;
-    m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+    m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 
     //判断对方当前是否在线（直接查内存映射，不依赖可能陈旧的 DB status）
     if (m_mapIdToSockfd.count(target_id) > 0) {
@@ -393,7 +396,7 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
             notify.requestId = requestId;
             notify.fromId = rq->userId;
             strcpy(notify.fromName, rq->userName);
-            m_pMediator->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[target_id]);
+            m_pTcpServer->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[target_id]);
             cout << "FRIEND_REQUEST_NOTIFY sent to userId=" << target_id << endl;
         }
     } else {
@@ -434,7 +437,7 @@ void Kernel::dealDeleteFriendRq(const char* data, int len, int sockfd) {
     if (!m_sql.SelectMysql(sql, 1, lstStr) || lstStr.empty()) {
         rs.result = 1;
         if (m_mapIdToSockfd.count(rq->userId) > 0)
-            m_pMediator->sendData((char*)&rs, sizeof(rs), m_mapIdToSockfd[rq->userId]);
+            m_pTcpServer->sendData((char*)&rs, sizeof(rs), m_mapIdToSockfd[rq->userId]);
         return;
     }
     memset(sql, 0, sizeof(sql));
@@ -442,12 +445,12 @@ void Kernel::dealDeleteFriendRq(const char* data, int len, int sockfd) {
             rq->userId, rq->friendId, rq->friendId, rq->userId);
     rs.result = m_sql.UpdateMysql(sql) ? 0 : 1;
     if (m_mapIdToSockfd.count(rq->userId) > 0)
-        m_pMediator->sendData((char*)&rs, sizeof(rs), m_mapIdToSockfd[rq->userId]);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), m_mapIdToSockfd[rq->userId]);
     if (m_mapIdToSockfd.count(rq->friendId) > 0) {
         _STRU_DELETE_FRIEND_RS rs2;
         rs2.result = 0;
         rs2.friendId = rq->userId;
-        m_pMediator->sendData((char*)&rs2, sizeof(rs2), m_mapIdToSockfd[rq->friendId]);
+        m_pTcpServer->sendData((char*)&rs2, sizeof(rs2), m_mapIdToSockfd[rq->friendId]);
     }
 }
 
@@ -465,7 +468,7 @@ void Kernel::broadcastFriendStatus(int userId, int status) {
         int friendId = stoi(lstStr.front());
         lstStr.pop_front();
         if (m_mapIdToSockfd.count(friendId) > 0)
-            m_pMediator->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[friendId]);
+            m_pTcpServer->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[friendId]);
     }
 }
 
@@ -475,7 +478,7 @@ void Kernel::getUserInfoAndFriendInfo(int userId) {
     getInfoById(userId, &userInfo);
     //把用户信息发给客户端
     if (m_mapIdToSockfd.count(userId) > 0) {
-        m_pMediator->sendData((char*)&userInfo, sizeof(userInfo), m_mapIdToSockfd[userId]);
+        m_pTcpServer->sendData((char*)&userInfo, sizeof(userInfo), m_mapIdToSockfd[userId]);
     }
     else {
         cout << "map里没有这个键值:" << userId << endl;
@@ -499,10 +502,10 @@ void Kernel::getUserInfoAndFriendInfo(int userId) {
         getInfoById(friendId, &friendInfo);
         //判断是否在线, 如果在线, 需要把自己的信息发给朋友
         if (_DEF_STATUS_ONLINE == friendInfo.status) {
-            m_pMediator->sendData((char*)&userInfo, sizeof(userInfo), m_mapIdToSockfd[friendId]);
+            m_pTcpServer->sendData((char*)&userInfo, sizeof(userInfo), m_mapIdToSockfd[friendId]);
         }
         //把朋友信息发给客户端
-        m_pMediator->sendData((char*)&friendInfo, sizeof(friendInfo), m_mapIdToSockfd[userId]);
+        m_pTcpServer->sendData((char*)&friendInfo, sizeof(friendInfo), m_mapIdToSockfd[userId]);
     }
     //查询friend_request表，检查是否有未处理的请求
     memset(sql, 0, sizeof(sql));
@@ -530,7 +533,7 @@ void Kernel::getUserInfoAndFriendInfo(int userId) {
         strcpy(notify.fromName, from_name.c_str());
         //发送给客户端
         if(m_mapIdToSockfd.count(userId) > 0) {
-            m_pMediator->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[userId]);
+            m_pTcpServer->sendData((char*)&notify, sizeof(notify), m_mapIdToSockfd[userId]);
         }
     }
 }
@@ -609,7 +612,7 @@ void Kernel::broadcastToMeeting(int meetingCode, const char* data, int len, int 
         }
     }
     for (int fd : targetFds) {
-        m_pMediator->sendData(data, len, fd);
+        m_pTcpServer->sendData(data, len, fd);
     }
 }
 void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
@@ -623,7 +626,7 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
             meetingCode, rq->userId, rq->userName);
     if (!m_sql.UpdateMysql(sql)) {
         rs.result = 1;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
 
@@ -632,13 +635,13 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
             meetingCode, rq->userId, rq->userName);
     if (!m_sql.UpdateMysql(sql)) {
         rs.result = 1;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
 
     rs.meetingId = meetingCode;
     rs.result = 0;
-    m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+    m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 
     // 将创建者加入内存，并给自己发成员信息
     {
@@ -652,7 +655,7 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     memberInfo.userId = rq->userId;
     memberInfo.isCreator = 1;  // 创建者即主持人
     strcpy(memberInfo.userName, rq->userName);
-    m_pMediator->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
+    m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
 
     // 注册创建者的 SSRC 到 UdpRelay
     if (m_pUdpRelay) {
@@ -699,13 +702,13 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
     list<string> lstStr;
     if (!m_sql.SelectMysql(sql, 1, lstStr) || lstStr.empty()) {
         rs.result = 1;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     int status = stoi(lstStr.front());
     if (status != 1) {
         rs.result = 2;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
 
@@ -723,7 +726,7 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
                 rq->meetingId, rq->userId, rq->userName);
         if (!m_sql.UpdateMysql(sql)) {
             rs.result = 1;
-            m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+            m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
             return;
         }
     }
@@ -740,7 +743,7 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
             rs.isCreator = (creatorId == rq->userId);
         }
     }
-    m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+    m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 
     memset(sql, 0, sizeof(sql));
     sprintf(sql, "select user_id, user_name from t_meeting_member where meeting_id = %d;",
@@ -765,7 +768,7 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
                 memberInfo.ssrcCamera = itUdp->second.ssrcCamera;
                 memberInfo.ssrcScreen = itUdp->second.ssrcScreen;
             }
-            m_pMediator->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
+            m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
         }
     }
 
@@ -980,7 +983,7 @@ void Kernel::dealUserChatRq(const char* data, int len, int sockfd) {
 
     // 2. 检查接收者是否在线
     if (m_mapIdToSockfd.count(rq->receiverId) > 0) {
-        m_pMediator->sendData((char*)&notify, sizeof(notify),
+        m_pTcpServer->sendData((char*)&notify, sizeof(notify),
                               m_mapIdToSockfd[rq->receiverId]);
     }
     // 离线 → MVP 阶段静默丢弃，后续可加离线消息队列
@@ -1137,7 +1140,7 @@ void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
     if (m_mapIdToSockfd.count(rq->targetUserId) > 0) {
         _STRU_MEETING_KICK_NOTIFY kickNotify;
         kickNotify.meetingId = rq->meetingId;
-        m_pMediator->sendData((char*)&kickNotify, sizeof(kickNotify),
+        m_pTcpServer->sendData((char*)&kickNotify, sizeof(kickNotify),
                               m_mapIdToSockfd[rq->targetUserId]);
     }
 }
@@ -1197,7 +1200,7 @@ void Kernel::dealGetFriendRequestsRq(const char* data, int len, int sockfd) {
     list<string> lstStr;
     if (!m_sql.SelectMysql(sql, 3, lstStr)) {
         cout << "查询数据库失败:" << sql << endl;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     rs.count = 0;
@@ -1211,7 +1214,7 @@ void Kernel::dealGetFriendRequestsRq(const char* data, int len, int sockfd) {
         lstStr.pop_front();
         rs.count++;
     }
-    m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+    m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 }
 
 //处理好友请求操作（同意/拒绝）
@@ -1236,7 +1239,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
     if (!selectOk || lstStr.empty()) {
         cerr << "[DEAL_FR_ACTION] 请求不存在或已处理" << endl;
         rs.result = 1;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         return;
     }
     lstStr.pop_front();  // 跳过 id 列（已验证存在）
@@ -1252,7 +1255,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
         sprintf(sql, "update t_friend_requests set status = 2 where id = %d;", rq->requestId);
         m_sql.UpdateMysql(sql);
         rs.result = 0;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
     } else if (rq->action == _DEF_REQUEST_ACCEPT) {
         //同意：建立好友关系
         //更新请求状态
@@ -1260,7 +1263,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
         sprintf(sql, "update t_friend_requests set status = 1 where id = %d;", rq->requestId);
         if (!m_sql.UpdateMysql(sql)) {
             rs.result = 1;
-            m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+            m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
             return;
         }
         //检查是否已经是好友
@@ -1269,7 +1272,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
                 fromId, toId, toId, fromId);
         if (!m_sql.SelectMysql(sql, 1, lstStr)) {
             rs.result = 1;
-            m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+            m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
             return;
         }
         if (lstStr.empty()) {
@@ -1279,20 +1282,20 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
                     fromId, toId, toId, fromId);
             if (!m_sql.UpdateMysql(sql)) {
                 rs.result = 1;
-                m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+                m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
                 return;
             }
         }
         rs.result = 0;
-        m_pMediator->sendData((char*)&rs, sizeof(rs), sockfd);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
         //通知双方添加成功，推送好友信息
         _STRU_FRIEND_INFO infoFrom, infoTo;
         getInfoById(fromId, &infoFrom);
         getInfoById(toId, &infoTo);
         if (m_mapIdToSockfd.count(fromId))
-            m_pMediator->sendData((char*)&infoTo, sizeof(infoTo), m_mapIdToSockfd[fromId]);
+            m_pTcpServer->sendData((char*)&infoTo, sizeof(infoTo), m_mapIdToSockfd[fromId]);
         if (m_mapIdToSockfd.count(toId))
-            m_pMediator->sendData((char*)&infoFrom, sizeof(infoFrom), m_mapIdToSockfd[toId]);
+            m_pTcpServer->sendData((char*)&infoFrom, sizeof(infoFrom), m_mapIdToSockfd[toId]);
     }
 }
 
@@ -1306,7 +1309,7 @@ void Kernel::dealMeetingIdrRequest(const char* data, int len, int sockfd)
         cout << "[Kernel] IDR request forwarded: meeting=" << req->meetingId
              << " targetUserId=" << req->targetUserId
              << " videoSource=" << req->videoSource << endl;
-        m_pMediator->sendData(data, len, it->second);
+        m_pTcpServer->sendData(data, len, it->second);
     }
 }
 
@@ -1334,7 +1337,7 @@ void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
     if (targetUserId > 0) {
         auto it = m_mapIdToSockfd.find(targetUserId);
         if (it != m_mapIdToSockfd.end()) {
-            m_pMediator->sendData(data, len, it->second);
+            m_pTcpServer->sendData(data, len, it->second);
         }
     }
 }

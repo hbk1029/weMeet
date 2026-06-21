@@ -7,6 +7,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <atomic>
+#include <memory>
 
 // 抑制 GCC 8.x + FFmpeg 的 SSE 内联函数声明冲突
 #ifdef __GNUC__
@@ -69,7 +70,7 @@ private:
     bool encodeAudioFrame(const int16_t* s16Buf);  // S16→FLTP→AAC编码→MP4混流，返回false需中断外层循环
     static constexpr int kBytesPerSample = 2;       // S16 = 2字节/采样
 
-    QThread *m_pWorkerThread;
+    unique_ptr<QThread> m_pWorkerThread;
     atomic<bool> m_isRecording{false};
 
     // FFmpeg 资源

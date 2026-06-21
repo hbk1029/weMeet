@@ -9,8 +9,7 @@
 using namespace std;
 
 ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
-    m_pCaptureTimer(nullptr), m_pWorkerThread(nullptr),
-    m_pVideoEncoder(nullptr)
+    m_pCaptureTimer(nullptr), m_pWorkerThread(nullptr)
 {
     m_pCaptureTimer = new QTimer(this);
     connect(m_pCaptureTimer, &QTimer::timeout, this, &ScreenShare::slot_getScreenFrame);
@@ -19,21 +18,21 @@ ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
     m_pWorkerThread->setObjectName("ScreenEncodeThread");
 
     // 编码器无父对象，手动管理生命周期（跨线程不能有 QObject parent）
-    m_pVideoEncoder = new VideoEnc(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE,
+    m_pVideoEncoder = std::make_unique<VideoEnc>(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_BITRATE,
                                       "main", SCREEN_FRAME_RATE,
                                       "zerolatency", "superfast", nullptr);
     m_pVideoEncoder->moveToThread(m_pWorkerThread);
 
     // 抓屏帧 → 编码器（跨线程，Qt 自动 QueuedConnection）
     connect(this, &ScreenShare::sig_encodeFrame,
-            m_pVideoEncoder, &VideoEnc::slot_encode);
+            m_pVideoEncoder.get(), &VideoEnc::slot_encode);
 
     // 编码完成 → 背压 -1
-    connect(m_pVideoEncoder, &VideoEnc::sig_frameDone,
+    connect(m_pVideoEncoder.get(), &VideoEnc::sig_frameDone,
             this, &ScreenShare::slot_frameDone);
 
     // 编码输出 → 转发给外部
-    connect(m_pVideoEncoder, &VideoEnc::sig_videoFrame,
+    connect(m_pVideoEncoder.get(), &VideoEnc::sig_videoFrame,
             this, &ScreenShare::sig_videoFrame);
 
     m_pWorkerThread->start();
@@ -42,8 +41,7 @@ ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
 ScreenShare::~ScreenShare()
 {
     shutdown(3000);
-    delete m_pVideoEncoder;
-    m_pVideoEncoder = nullptr;
+    m_pVideoEncoder.reset();
 }
 
 // ========== 快速停止（主线程，非阻塞，用于按钮响应）==========
@@ -55,7 +53,7 @@ void ScreenShare::slot_stop()
 
     // 异步通知编码器排空缓冲
     if (m_pVideoEncoder) {
-        QMetaObject::invokeMethod(m_pVideoEncoder, "slot_flush",
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), "slot_flush",
                                   Qt::QueuedConnection);
     }
 }
@@ -71,7 +69,7 @@ void ScreenShare::shutdown(int timeoutMs)
 
     // 1. 排队排空编码器到 Worker 线程
     if (m_pVideoEncoder) {
-        QMetaObject::invokeMethod(m_pVideoEncoder, "slot_flush",
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), "slot_flush",
                                   Qt::QueuedConnection);
     }
 
@@ -100,7 +98,7 @@ void ScreenShare::slot_start()
     m_pendingFrames.store(0, memory_order_release);
 
     if (m_pVideoEncoder) {
-        QMetaObject::invokeMethod(m_pVideoEncoder, "resetCounters",
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), "resetCounters",
                                   Qt::QueuedConnection);
     }
     m_pCaptureTimer->start(1000 / SCREEN_FRAME_RATE);
@@ -151,7 +149,7 @@ void ScreenShare::slot_frameDone()
 void ScreenShare::slot_requestKeyFrame()
 {
     if (m_pVideoEncoder) {
-        QMetaObject::invokeMethod(m_pVideoEncoder, "slot_requestKeyFrame",
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), "slot_requestKeyFrame",
                                   Qt::QueuedConnection);
     }
 }
@@ -159,7 +157,7 @@ void ScreenShare::slot_requestKeyFrame()
 void ScreenShare::setBitrate(int bitrate)
 {
     if (m_pVideoEncoder) {
-        QMetaObject::invokeMethod(m_pVideoEncoder, "setBitrate",
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), "setBitrate",
                                   Qt::QueuedConnection, Q_ARG(int, bitrate));
     }
 }

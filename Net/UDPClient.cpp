@@ -1,7 +1,8 @@
 #include "UDPClient.h"
 #include "../Mediator/INetMediator.h"
 #include <cstring>
-#include <process.h>
+#include <thread>
+#include <vector>
 using namespace std;
 
 // 构造函数：保存中介者指针，初始化成员
@@ -47,7 +48,7 @@ bool UDPClient::initNet()
     m_localPort = ntohs(localAddr.sin_port);
 
     // 6. 启动接收线程
-    m_hand = (HANDLE)_beginthreadex(nullptr, 0, &RecvThread, this, 0, nullptr);
+    m_recvThread = std::thread(&UDPClient::recvData, this);
     m_isRunning = 1;
     return true;
 }
@@ -65,7 +66,7 @@ void UDPClient::setServerAddr(const char* ip, unsigned short port)
 
 // 发送数据：通过 UDP 发送到预设的服务器地址
 // 参数 to 未使用（UDP 无连接，目标由 setServerAddr 指定），保留以兼容 INet 接口
-bool UDPClient::sendData(char* data, int len, long to)
+bool UDPClient::sendData(const char* data, int len, long to)
 {
     Q_UNUSED(to); // UDP 无连接，忽略 to 参数
     if (!data || len <= 0 || m_sock == INVALID_SOCKET) return false;
@@ -78,19 +79,18 @@ bool UDPClient::sendData(char* data, int len, long to)
 // 接收线程主循环：阻塞等待 UDP 数据，收到后转发给中介者
 void UDPClient::recvData()
 {
-    char buf[65536]; // UDP 最大报文 64KB-头部，这里用65536覆盖边界
+    std::vector<char> buf(65536); // UDP 最大报文 64KB-头部
     while (m_isRunning) {
         sockaddr_in fromAddr{};
         int fromLen = sizeof(fromAddr);
-        int ret = recvfrom(m_sock, buf, sizeof(buf), 0,
+        int ret = recvfrom(m_sock, buf.data(), buf.size(), 0,
                            (sockaddr*)&fromAddr, &fromLen);
         if (ret == SOCKET_ERROR) {
-            // 正常关闭时 m_isRunning=0，不打印错误日志
             break;
         }
         // 转发有效数据到中介者
         if (m_INetMedia && ret > 0) {
-            m_INetMedia->transmitData(buf, ret, 0);
+            m_INetMedia->transmitData(buf.data(), ret, 0);
         }
     }
 }
@@ -106,10 +106,8 @@ void UDPClient::uninitNet()
     }
 
     // 等待接收线程结束
-    if (m_hand) {
-        WaitForSingleObject(m_hand, 3000);
-        CloseHandle(m_hand);
-        m_hand = nullptr;
+    if (m_recvThread.joinable()) {
+        m_recvThread.join();
     }
 
     // 关闭 socket
@@ -117,11 +115,4 @@ void UDPClient::uninitNet()
         closesocket(m_sock);
         m_sock = INVALID_SOCKET;
     }
-}
-
-// 静态线程入口：转发到实例的 recvData()
-unsigned __stdcall UDPClient::RecvThread(void* arg)
-{
-    ((UDPClient*)arg)->recvData();
-    return 0;
 }

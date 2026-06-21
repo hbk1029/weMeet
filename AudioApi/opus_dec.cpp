@@ -2,22 +2,16 @@
 #include "tracelog.h"
 #include <QDebug>
 
-OpusDec::OpusDec(QObject *parent) : QObject(parent), m_decoder(nullptr)
+OpusDec::OpusDec(QObject *parent) : QObject(parent)
 {
     int err;
-    m_decoder = opus_decoder_create(48000, 1, &err);
+    m_decoder.reset(opus_decoder_create(48000, 1, &err));
     if (err != OPUS_OK) {
         qDebug() << "opus_decoder_create failed:" << opus_strerror(err);
     }
 }
 
-OpusDec::~OpusDec()
-{
-    if (m_decoder) {
-        opus_decoder_destroy(m_decoder);
-        m_decoder = nullptr;
-    }
-}
+OpusDec::~OpusDec() = default;
 
 void OpusDec::slot_decode(QByteArray data, qint64 captureMs)
 {
@@ -32,7 +26,7 @@ void OpusDec::slot_decode(QByteArray data, qint64 captureMs)
     }
 
     opus_int16 decodedData[4096];
-    int frameSizeDecoded = opus_decode(m_decoder,
+    int frameSizeDecoded = opus_decode(m_decoder.get(),
                                        (const unsigned char*)data.constData(),
                                        data.size(),
                                        decodedData,
@@ -50,7 +44,6 @@ void OpusDec::slot_decode(QByteArray data, qint64 captureMs)
     if (m_decCount <= 5 || m_decCount % 100 == 0)
         TRACE("OPUS_DEC #%d opus=%dB -> pcm=%dB thread=%lu", m_decCount, data.size(), pcmLen, GetCurrentThreadId());
     QByteArray pcm(reinterpret_cast<const char*>(decodedData), pcmLen);
-    m_pendingCaptureMs = captureMs;
     Q_EMIT sig_decodedData(pcm, captureMs);
 }
 
@@ -60,7 +53,7 @@ void OpusDec::slot_decodeFec(QByteArray data, qint64 captureMs)
 
     opus_int16 decodedData[4096];
     // fec=1：从当前包中提取上一帧的低码率副本，恢复丢失帧的 PCM
-    int frameSizeDecoded = opus_decode(m_decoder,
+    int frameSizeDecoded = opus_decode(m_decoder.get(),
                                        (const unsigned char*)data.constData(),
                                        data.size(),
                                        decodedData,

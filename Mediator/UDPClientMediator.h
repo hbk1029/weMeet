@@ -8,12 +8,10 @@
 #include <deque>
 #include <functional>
 
-using namespace std;
-
 // 远端RTP流回调：收到完整帧时调用
 // captureMs: 发送端采集时间戳（ms），从 RTP ts + PT 时钟率反算，用于音视频同步
 // seq: RTP 序列号，音频用于丢包检测+FEC恢复，视频暂不使用
-typedef function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
+typedef std::function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
                       unsigned short seq)> RtpCallback;
 
 class UDPClient;
@@ -30,8 +28,8 @@ public:
     // INetMediator 接口
     bool openNet() override;
     void closeNet() override;
-    bool sendData(char* data, int len, long to) override;
-    void transmitData(char* data, int len, long from) override;
+    bool sendData(const char* data, int len, long to) override;
+    void transmitData(const char* data, int len, long from) override;
 
     // UDP 端口 & 服务端地址
     unsigned short localPort() const;
@@ -48,7 +46,7 @@ public:
     void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }
 
     // NACK 丢包检测：lossDetected(ssrc, firstLost, count)
-    using LossCallback = function<void(unsigned int ssrc, unsigned short firstLost, unsigned short count)>;
+    using LossCallback = std::function<void(unsigned int ssrc, unsigned short firstLost, unsigned short count)>;
     void setLossCallback(LossCallback cb) { m_lossCallback = move(cb); }
     void setRtpRetrans(RtpRetrans* p) { m_pRtpRetrans = p; }
 
@@ -64,7 +62,7 @@ private:
         RtpCallback onAudio;
         RtpCallback onVideo;
     };
-    map<unsigned int, SsrcHandlers> m_ssrcMap;
+    std::map<unsigned int, SsrcHandlers> m_ssrcMap;
 
     // SSRC 注册竞态缓冲：B 加入时 UDP 包先于 TCP MEMBER_INFO 到达，暂存至 SSRC 注册后处理
     struct PendingPacket {
@@ -74,7 +72,7 @@ private:
         qint64 captureMs;
         unsigned int recvTimeMs;  // 用于超时清理
     };
-    map<unsigned int, deque<PendingPacket>> m_pendingPackets;
+    std::map<unsigned int, std::deque<PendingPacket>> m_pendingPackets;
     static constexpr int kMaxPendingPerSsrc = 30;      // 每 SSRC 最多缓冲 30 个包
     static constexpr int kMaxPendingTotal = 150;        // 全 SSRC 总计上限
     static constexpr unsigned int kPendingTimeoutMs = 3000;  // 3 秒超时清理

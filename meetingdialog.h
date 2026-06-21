@@ -12,6 +12,7 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <memory>
 #include"VideoApi/video_capture.h"
 #include "AudioApi/audio_capture.h"
 #include "AudioApi/audio_playback.h"
@@ -20,8 +21,6 @@
 #include "VideoApi/opengl_render.h"
 #include "VideoApi/video_dec.h"
 #include "VideoApi/screen_share.h"
-
-using namespace std;
 
 namespace Ui {
 class MeetingDialog;
@@ -44,11 +43,11 @@ public:
     //添加成员（isCreator: 是否为会议主持人）
     void addMember(int userId, QString userName, bool isCreator = false);
     //获取音频播放对象
-    AudioPlayback* getAudioPlayback() { return m_pAudioPlay; }
+    AudioPlayback* getAudioPlayback() { return m_pAudioPlay.get(); }
     //获取视频显示对象
-    OpenGLRender* getVideoWrite() { return m_pVideoWrite; }
-    VideoDec* getVideoDecoder() { return m_pVideoDec; }
-    VideoDec* getVideoDecoderScreen() { return m_pVideoDecScreen; }  // 第二路解码器（屏幕共享）
+    OpenGLRender* getVideoWrite() { return m_pVideoWrite.get(); }
+    VideoDec* getVideoDecoder() { return m_pVideoDec.get(); }
+    VideoDec* getVideoDecoderScreen() { return m_pVideoDecScreen.get(); }  // 第二路解码器（屏幕共享）
     bool isScreenSharing() const { return m_isScreenSharing; }
     // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
     void requestCameraKeyFrame();
@@ -63,12 +62,12 @@ public:
     void setRemoteAudioSsrc(unsigned int ssrc)  { m_remoteAudioSsrc = ssrc; }
     void setRemoteCameraSsrc(unsigned int ssrc) { m_remoteCameraSsrc = ssrc; }
     void setRemoteScreenSsrc(unsigned int ssrc) { m_remoteScreenSsrc = ssrc; }
-    qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(memory_order_acquire); }
-    qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(memory_order_acquire); }
-    qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(memory_order_acquire); }
-    atomic<qint64>* audioCapturePtr()  { return &m_audioCaptureMs; }
-    atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
-    atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
+    qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
+    qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
+    qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(std::memory_order_acquire); }
+    std::atomic<qint64>* audioCapturePtr()  { return &m_audioCaptureMs; }
+    std::atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
+    std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
     // 音视频同步：获取音频播放位置（供视频帧调度）
     qint64 audioPlaybackTimeMs() const;
     // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
@@ -133,19 +132,19 @@ private:
     int m_elapsedSec;
     int m_meetingId;
     bool m_isCreator;
-    map<int, QListWidgetItem*> m_mapUserIdToItem;
-    map<int, bool> m_mapMemberIsCreator;  // userId → 是否为主持人
-    set<int> m_mutedUserIds;         // 被禁言的 userId 集合
+    std::map<int, QListWidgetItem*> m_mapUserIdToItem;
+    std::map<int, bool> m_mapMemberIsCreator;  // userId → 是否为主持人
+    std::set<int> m_mutedUserIds;         // 被禁言的 userId 集合
     int m_selectedMemberId;               // 右键点击的成员 userId
-    AudioCapture*  m_pAudioCap;
-    AudioPlayback* m_pAudioPlay;
-    OpusEnc*   m_pOpusEnc;
-    VideoCapture*  m_pVideoCap;
-    VideoDec* m_pVideoDec;   // H.264 解码 Worker 线程（远端摄像头）
-    VideoDec* m_pVideoDecScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
-    OpenGLRender* m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
-    OpenGLRender* m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
-    ScreenShare* m_pScreenShare;       // 屏幕共享采集+编码
+    std::unique_ptr<AudioCapture>  m_pAudioCap;
+    std::unique_ptr<AudioPlayback> m_pAudioPlay;
+    std::unique_ptr<OpusEnc>   m_pOpusEnc;
+    std::unique_ptr<VideoCapture>  m_pVideoCap;
+    std::unique_ptr<VideoDec> m_pVideoDec;   // H.264 解码 Worker 线程（远端摄像头）
+    std::unique_ptr<VideoDec> m_pVideoDecScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
+    std::unique_ptr<OpenGLRender> m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
+    std::unique_ptr<OpenGLRender> m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
+    std::unique_ptr<ScreenShare> m_pScreenShare;       // 屏幕共享采集+编码
     bool m_isVideoOn;
     bool m_isScreenSharing;            // 当前是否在屏幕共享模式
     bool m_hasRemoteScreen;            // 是否正在接收远端屏幕共享画面
@@ -158,16 +157,16 @@ private:
     unsigned int m_remoteAudioSsrc = 0;        // 远端音频 SSRC（RTCP 时钟映射键）
     unsigned int m_remoteCameraSsrc = 0;       // 远端摄像头 SSRC
     unsigned int m_remoteScreenSsrc = 0;       // 远端屏幕共享 SSRC
-    atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
-    atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
-    atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
+    std::atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
+    std::atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
+    std::atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
     // 视频帧暂存队列（超前帧暂存，FIFO 顺序出队，音频时钟驱动）
     struct HeldFrame {
         QImage img;
         qint64 captureMs = 0;
         qint64 heldSinceMs = 0;
     };
-    deque<HeldFrame> m_heldFrames;
+    std::deque<HeldFrame> m_heldFrames;
     static constexpr int kMaxHeldFrames = 12;
     static constexpr int kHeldTimeoutMs = 1000;
     // 音频停滞检测
@@ -184,7 +183,7 @@ private:
     static constexpr int kCameraFrameIntervalMs = 40;    // 25fps
     static constexpr int kScreenFrameIntervalMs = 50;    // 20fps
     // 录制
-    MediaRecorder* m_pMediaRecorder;  // 音视频 MP4 录制器
+    std::unique_ptr<MediaRecorder> m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器
     int m_recordSec;                   // 录制已持续秒数
     // 远端音频缓冲（按 SSRC 独立存储，录制时遍历混合）
@@ -192,10 +191,10 @@ private:
         QByteArray pcm;
         qint64 lastUpdateMs = 0;
     };
-    map<unsigned int, RemoteAudioBuf> m_remoteAudioBufs;
+    std::map<unsigned int, RemoteAudioBuf> m_remoteAudioBufs;
     static constexpr int kRemoteAudioTimeoutMs = 500;
     // 音频 DSP（AEC + 降噪 + AGC）
-    AudioDSP* m_pAudioDSP;
+    std::unique_ptr<AudioDSP> m_pAudioDSP;
     // 侧边栏展开/收起
     bool m_isSidebarVisible;
     // 画中画覆盖层定位（右上角）

@@ -1,6 +1,7 @@
 #ifndef _MYSQL_H
 #define _MYSQL_H
 #include "../Net/def.h"
+#include<mutex>
 #include <mysql/mysql.h>
 #include<list>
 #include<string>
@@ -17,7 +18,7 @@ public:
 
 private:
     MYSQL *conn;
-    pthread_mutex_t m_lock;
+    mutex m_lock;
 };
 
 

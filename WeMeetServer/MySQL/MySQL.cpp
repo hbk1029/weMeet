@@ -17,22 +17,19 @@ bool MySQL::ConnectMysql(const char* server,const char* user,const char* passwor
         return false;
     }
     mysql_set_character_set(conn,"utf8");
-    pthread_mutex_init(&m_lock, NULL);
     return true;
 }
 
 bool MySQL::SelectMysql(char* szSql, int nColumn, list<string>& lst)
 {
     MYSQL_RES* results = NULL;
-    pthread_mutex_lock(&m_lock);
+    lock_guard<mutex> lock(m_lock);
     if(mysql_query(conn,szSql)) {
         cout << "SelectMysql error: " << mysql_error(conn) << " sql: " << szSql << endl;
-        pthread_mutex_unlock(&m_lock);
         return false;
     }
     results = mysql_store_result(conn);
-    pthread_mutex_unlock(&m_lock);
-    if(NULL == results)return false;
+    if(NULL == results) return false;
     MYSQL_ROW record;
     while((record = mysql_fetch_row(results)))
     {
@@ -46,14 +43,12 @@ bool MySQL::SelectMysql(char* szSql, int nColumn, list<string>& lst)
 
 bool MySQL::UpdateMysql(char *szsql)
 {
-    if(!szsql)return false;
-    pthread_mutex_lock(&m_lock);
+    if(!szsql) return false;
+    lock_guard<mutex> lock(m_lock);
     if(mysql_query(conn,szsql)){
         cout << "UpdateMysql error: " << mysql_error(conn) << " sql: " << szsql << endl;
-        pthread_mutex_unlock(&m_lock);
         return false;
     }
-    pthread_mutex_unlock(&m_lock);
     return true;
 }
 

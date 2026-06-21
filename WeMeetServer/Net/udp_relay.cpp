@@ -111,8 +111,12 @@ void* UdpRelay::relayThread(void* arg)
         // 转发给会议中除发送者外的所有其他成员
         for (const auto& member : addrsIt->second) {
             if (member.first == senderId) continue;
-            sendto(self->m_sock, buf, len, 0,
-                   (const sockaddr*)&member.second, sizeof(sockaddr_in));
+            int sent = sendto(self->m_sock, buf, len, 0,
+                             (const sockaddr*)&member.second, sizeof(sockaddr_in));
+            if (sent < 0 && pktCount <= 5)
+                printf("[UdpRelay] sendto failed errno=%d userId=%d\n", errno, member.first);
+            else if (sent != len && pktCount <= 5)
+                printf("[UdpRelay] sendto partial %d/%d userId=%d\n", sent, len, member.first);
         }
     }
     return nullptr;

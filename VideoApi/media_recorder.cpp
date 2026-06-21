@@ -7,9 +7,9 @@
 MediaRecorder::MediaRecorder(QObject *parent)
     : QObject(parent)
 {
-    m_pWorkerThread = new QThread();
+    m_pWorkerThread = std::make_unique<QThread>();
     m_pWorkerThread->setObjectName("MediaRecorderThread");
-    moveToThread(m_pWorkerThread);
+    moveToThread(m_pWorkerThread.get());
     m_pWorkerThread->start();
 
     qDebug() << "[MediaRecorder] 已创建, worker 线程已启动";
@@ -33,8 +33,7 @@ MediaRecorder::~MediaRecorder()
         m_pWorkerThread->terminate();
         m_pWorkerThread->wait(2000);
     }
-    delete m_pWorkerThread;
-    m_pWorkerThread = nullptr;
+    m_pWorkerThread.reset();
 
     destroyAll();
     av_packet_unref(&m_pkt);

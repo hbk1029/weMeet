@@ -1,5 +1,6 @@
 #pragma once
-#include"../Mediator/INetMediator.h"
+#include<memory>
+class TCPServer;
 #include"../MySQL/MySQL.h"
 #include"../Net/udp_relay.h"
 #include<map>
@@ -23,8 +24,8 @@ typedef void (Kernel::*ProtocolHandler)(const char* data, int len, int sockfd);
 
 class Kernel {
 public:
-    INetMediator* m_pMediator;
-    UdpRelay* m_pUdpRelay;
+    unique_ptr<TCPServer> m_pTcpServer;
+    unique_ptr<UdpRelay> m_pUdpRelay;
     MySQL m_sql;
     ProtocolHandler m_protocol[_DEF_PROTOCOL_COUNT];
     map<int, int> m_mapIdToSockfd;

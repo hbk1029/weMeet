@@ -8,7 +8,7 @@
 
 UDPClientMediator::UDPClientMediator()
 {
-    m_INet = unique_ptr<UDPClient>(new UDPClient(this));
+    m_INet = std::make_unique<UDPClient>(this);
     m_pUDPClient = static_cast<UDPClient*>(m_INet.get());
 }
 
@@ -33,7 +33,7 @@ void UDPClientMediator::closeNet() {
 }
 
 // 发送 RTP 包（UDP sendto，非阻塞，直接发送）
-bool UDPClientMediator::sendData(char* data, int len, long to) {
+bool UDPClientMediator::sendData(const char* data, int len, long to) {
     bool ok = m_INet->sendData(data, len, to);
 
     // RTCP 统计：记录发送（仅 RTP 包，不记录 RTCP 包自己）
@@ -57,7 +57,7 @@ static unsigned int recvTimeMs()
 }
 
 // 收到原始 UDP 数据：RTP 解包 → 按 PT 路由到回调
-void UDPClientMediator::transmitData(char* data, int len, long from) {
+void UDPClientMediator::transmitData(const char* data, int len, long from) {
     Q_UNUSED(from);
 
     if (len < 12) return;

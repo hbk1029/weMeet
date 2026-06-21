@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QElapsedTimer>
 #include <atomic>
+#include <memory>
 #include "video_enc.h"
 
 using namespace std;
@@ -41,7 +42,7 @@ private slots:
 private:
     QTimer* m_pCaptureTimer;
     QThread* m_pWorkerThread;
-    VideoEnc* m_pVideoEncoder;
+    unique_ptr<VideoEnc> m_pVideoEncoder;
 
     atomic<bool> m_isRunning{false};
     atomic<int> m_pendingFrames{0};
