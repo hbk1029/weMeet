@@ -75,6 +75,8 @@ SOURCES += \
     logindialog.cpp \
     meetingdialog.cpp \
     recording_files_dialog.cpp \
+    chat_dialog.cpp \
+    chat_bubble_delegate.cpp \
     AudioApi/vad/webrtc_vad.c \
     AudioApi/vad/vad_core.c \
     AudioApi/vad/vad_filterbank.c \
@@ -104,6 +106,8 @@ HEADERS += \
     logindialog.h \
     meetingdialog.h \
     recording_files_dialog.h \
+    chat_dialog.h \
+    chat_bubble_delegate.h \
     AudioApi/audio_capture.h \
     AudioApi/audio_playback.h \
     AudioApi/opus_enc.h \
@@ -124,7 +128,8 @@ FORMS += \
     friendlist.ui \
     logindialog.ui \
     meetingdialog.ui \
-    recording_files_dialog.ui
+    recording_files_dialog.ui \
+    chat_dialog.ui
 
 # 复制 haarcascade XML 到输出目录
 CONFIG(release, debug|release) {

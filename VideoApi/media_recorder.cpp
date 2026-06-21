@@ -86,8 +86,8 @@ void MediaRecorder::slot_startRecording(const QString &filePath)
     m_audioBufOffset = 0;
     m_audioPts = 0;
     m_elapsedTimer.start();
-    m_vidFrameCount = m_vidSendErrCount = m_vidRecvErrCount = 0;
-    m_audioFrameCount = m_aacPktCount = m_audioSkipCount = 0;
+    m_vidSendErrCount = m_vidRecvErrCount = 0;
+    m_audioSkipCount = 0;
     m_audioSzErrCount = m_swrErrCount = m_audioSendErrCount = m_audioRecvErrCount = 0;
     m_writeErrCount = 0;
 
@@ -189,8 +189,6 @@ bool MediaRecorder::encodeAudioFrame(const int16_t* s16Buf)
     m_pAudioFrame->pts = m_audioPts;
     m_audioPts += AAC_FRAME_SAMPLES;
 
-    m_audioFrameCount++;
-
     int ret = avcodec_send_frame(m_pAudioEncCtx, m_pAudioFrame);
     if (ret < 0) {
         if (++m_audioSendErrCount <= 3)
@@ -236,15 +234,12 @@ void MediaRecorder::slot_writeVideoFrame(QImage image)
     qint64 elapsedMs = m_elapsedTimer.elapsed();
     m_pVideoFrame->pts = (elapsedMs * VIDEO_FPS + 500) / 1000;
 
-    m_vidFrameCount++;
-
     int ret = avcodec_send_frame(m_pVideoEncCtx, m_pVideoFrame);
     if (ret < 0 && ret != AVERROR(EAGAIN)) {
         if (++m_vidSendErrCount <= 3)
             qDebug() << "[MediaRecorder] 视频 send_frame 错误:" << ret;
         return;
     }
-    m_vidSendErrCount = 0;
 
     while (true) {
         av_packet_unref(&m_pkt);
@@ -255,7 +250,6 @@ void MediaRecorder::slot_writeVideoFrame(QImage image)
                 qDebug() << "[MediaRecorder] 视频 receive_packet 错误:" << ret;
             break;
         }
-        m_vidRecvErrCount = 0;
         writeEncodedPacket(&m_pkt, m_pVideoStream);
     }
 }
@@ -454,27 +448,19 @@ bool MediaRecorder::ensureVideoEncoder()
 
 void MediaRecorder::flushEncoders()
 {
-    if (m_pAudioEncCtx) {
-        avcodec_send_frame(m_pAudioEncCtx, nullptr);
+    auto flushOne = [this](AVCodecContext *enc, AVStream *stream) {
+        if (!enc) return;
+        avcodec_send_frame(enc, nullptr);
         while (true) {
             av_packet_unref(&m_pkt);
-            int ret = avcodec_receive_packet(m_pAudioEncCtx, &m_pkt);
+            int ret = avcodec_receive_packet(enc, &m_pkt);
             if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
-            if (ret >= 0) writeEncodedPacket(&m_pkt, m_pAudioStream);
+            if (ret >= 0) writeEncodedPacket(&m_pkt, stream);
             else break;
         }
-    }
-
-    if (m_pVideoEncCtx) {
-        avcodec_send_frame(m_pVideoEncCtx, nullptr);
-        while (true) {
-            av_packet_unref(&m_pkt);
-            int ret = avcodec_receive_packet(m_pVideoEncCtx, &m_pkt);
-            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
-            if (ret >= 0) writeEncodedPacket(&m_pkt, m_pVideoStream);
-            else break;
-        }
-    }
+    };
+    flushOne(m_pAudioEncCtx, m_pAudioStream);
+    flushOne(m_pVideoEncCtx, m_pVideoStream);
 }
 
 void MediaRecorder::writeEncodedPacket(AVPacket *pkt, AVStream *stream)

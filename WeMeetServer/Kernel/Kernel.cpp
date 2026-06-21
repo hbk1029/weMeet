@@ -42,6 +42,7 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_JOIN_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingJoinRq;
     m_protocol[_DEF_MEETING_EXIT_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingExitRq;
     m_protocol[_DEF_MEETING_CHAT_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingChatRq;
+    m_protocol[_DEF_USER_CHAT_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealUserChatRq;
     m_protocol[_DEF_MEETING_AUDIO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAudioRq;
     m_protocol[_DEF_MEETING_VIDEO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingVideoRq;
     m_protocol[_DEF_MEETING_END_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingEndRq;
@@ -272,9 +273,9 @@ void Kernel::dealAddFriendRq(char* data, int len, int sockfd) {
     }
     //根据昵称查找目标用户
     char sql[1024] = "";
-    sprintf(sql, "select id, status from t_user where name = '%s' or tel = '%s';", rq->friendName, rq->friendName);
+    sprintf(sql, "select id from t_user where name = '%s' or tel = '%s';", rq->friendName, rq->friendName);
     list<string> lstStr;
-    if (!m_sql.SelectMysql(sql, 2, lstStr)) {
+    if (!m_sql.SelectMysql(sql, 1, lstStr)) {
         cout << "查询数据库失败:" << sql << endl;
         return;
     }
@@ -287,7 +288,6 @@ void Kernel::dealAddFriendRq(char* data, int len, int sockfd) {
     }
     //校验是否已经是好友(避免重复添加)
     int target_id = stoi(lstStr.front()); lstStr.pop_front();
-    lstStr.pop_front();  // status 列，不再使用（改用 m_mapIdToSockfd 判断在线）
     //不能添加自己
     if (target_id == rq->userId) {
         rs.result = _DEF_CANNOT_ADD_SELF;
@@ -970,6 +970,32 @@ void Kernel::dealMeetingChatRq(char* data, int len, int sockfd) {
     broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
 }
 
+// 一对一私聊：接收→查库获取发送者名→点对点转发给接收者
+void Kernel::dealUserChatRq(char* data, int len, int sockfd) {
+    (void)len; (void)sockfd;
+    _STRU_USER_CHAT_RQ* rq = (_STRU_USER_CHAT_RQ*)data;
+
+    // 1. 查库获取发送者姓名
+    _STRU_USER_CHAT_NOTIFY notify;
+    memset(&notify, 0, sizeof(notify));
+    notify.type = _DEF_USER_CHAT_NOTIFY;
+    notify.senderId = rq->senderId;
+    char sql[256] = "";
+    sprintf(sql, "select name from t_user where id = %d;", rq->senderId);
+    list<string> lstStr;
+    if (m_sql.SelectMysql(sql, 1, lstStr) && !lstStr.empty()) {
+        strcpy(notify.senderName, lstStr.front().c_str());
+    }
+    strcpy(notify.content, rq->content);
+
+    // 2. 检查接收者是否在线
+    if (m_mapIdToSockfd.count(rq->receiverId) > 0) {
+        m_pMediator->sendData((char*)&notify, sizeof(notify),
+                              m_mapIdToSockfd[rq->receiverId]);
+    }
+    // 离线 → MVP 阶段静默丢弃，后续可加离线消息队列
+}
+
 void Kernel::dealMeetingAudioRq(char* data, int len, int sockfd) {
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     // 禁言检查：被禁言者的音频包丢弃不转发
@@ -1086,6 +1112,16 @@ void Kernel::dealMeetingKickRq(char* data, int len, int sockfd) {
         if (m_mapMutedUsers.count(rq->meetingId) > 0) {
             m_mapMutedUsers[rq->meetingId].erase(rq->targetUserId);
         }
+        // 清理被踢用户的 UDP/SSRC 路由（与 dealMeetingExitRq 一致）
+        if (m_mapMemberUdp.count(rq->meetingId) > 0) {
+            m_mapMemberUdp[rq->meetingId].erase(rq->targetUserId);
+            if (m_mapMemberUdp[rq->meetingId].empty()) {
+                m_mapMemberUdp.erase(rq->meetingId);
+            }
+        }
+    }
+    if (m_pUdpRelay) {
+        m_pUdpRelay->removeUserFromMeeting(rq->targetUserId, rq->meetingId);
     }
 
     // 获取被踢者用户名

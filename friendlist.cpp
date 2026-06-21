@@ -26,6 +26,14 @@ FriendList::FriendList(QWidget *parent)
     // 好友列表右键菜单（auto-connect 绑定 on_lw_friendList_customContextMenuRequested）
     ui->lw_friendList->setContextMenuPolicy(Qt::CustomContextMenu);
 
+    // 双击好友打开聊天窗口
+    connect(ui->lw_friendList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (!item) return;
+        QWidget* w = ui->lw_friendList->itemWidget(item);
+        FriendItem* fi = qobject_cast<FriendItem*>(w);
+        if (fi) Q_EMIT sig_openChat(fi->getFriendId(), fi->getFriendName());
+    });
+
     // 会议历史列表点击
     connect(ui->lw_meetingHistory, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (item) {

@@ -52,9 +52,6 @@
 #define _DEF_ADD_FRIEND_SUCCESS     (5)
 #define _DEF_REQUEST_REFUSE         (6)  //对方拒绝了你的好友请求
 
-//聊天回复
-#define _DEF_SEND_SUCCESS           (0)
-#define _DEF_SEND_FAIL              (1)
 //在线状态
 #define _DEF_STATUS_OFFLINE         (0)
 #define _DEF_STATUS_ONLINE          (1)
@@ -77,12 +74,10 @@ typedef int packType;
 #define _DEF_ADD_FRIEND_RQ          (_DEF_PROTOCOL_BASE + 5)
 //添加好友回复
 #define _DEF_ADD_FRIEND_RS          (_DEF_PROTOCOL_BASE + 6)
-//聊天请求
-#define _DEF_CHAT_RQ                (_DEF_PROTOCOL_BASE + 7)
-//聊天回复
-#define _DEF_CHAT_RS                (_DEF_PROTOCOL_BASE + 8)
-//下线请求
-#define _DEF_OFFLINE_RQ             (_DEF_PROTOCOL_BASE + 9)
+//私聊请求
+#define _DEF_USER_CHAT_RQ           (_DEF_PROTOCOL_BASE + 7)
+//私聊通知
+#define _DEF_USER_CHAT_NOTIFY       (_DEF_PROTOCOL_BASE + 8)
 //用户信息
 #define _DEF_FRIEND_INFO            (_DEF_PROTOCOL_BASE + 10)
 //好友请求通知
@@ -130,7 +125,7 @@ typedef int packType;
 //NACK 丢包重传请求（接收端 → 发送端，要求重发丢失的 RTP 包）
 #define _DEF_MEETING_NACK_RQ        (_DEF_PROTOCOL_BASE + 38)
 //结构体宏的个数
-#define _DEF_PROTOCOL_COUNT         (45)
+#define _DEF_PROTOCOL_COUNT         (41)
 
 //结构体声明
 //注册请求
@@ -192,31 +187,27 @@ typedef struct _STRU_ADD_FRIEND_RS {
 
     }
 }_STRU_ADD_FRIEND_RS;
-//聊天请求
-typedef struct _STRU_CHAT_RQ {
+//私聊请求
+typedef struct _STRU_USER_CHAT_RQ {
     packType type;
-    int userId;
-    int friendId;
+    int senderId;
+    int receiverId;
     char content[_DEF_CONTENT_LENGTH];
-    _STRU_CHAT_RQ() : type(_DEF_CHAT_RQ), userId(0), friendId(0) {
+    _STRU_USER_CHAT_RQ() : type(_DEF_USER_CHAT_RQ), senderId(0), receiverId(0) {
         memset(content, 0, _DEF_CONTENT_LENGTH);
     }
-}_STRU_CHAT_RQ;
-//聊天回复
-typedef struct _STRU_CHAT_RS {
+}_STRU_USER_CHAT_RQ;
+//私聊通知
+typedef struct _STRU_USER_CHAT_NOTIFY {
     packType type;
-    int result;
-    int friendId;
-    _STRU_CHAT_RS() : type(_DEF_CHAT_RS), result(_DEF_SEND_FAIL), friendId(0) {
+    int senderId;
+    char senderName[_DEF_MAX_LENGTH];
+    char content[_DEF_CONTENT_LENGTH];
+    _STRU_USER_CHAT_NOTIFY() : type(_DEF_USER_CHAT_NOTIFY), senderId(0) {
+        memset(senderName, 0, _DEF_MAX_LENGTH);
+        memset(content, 0, _DEF_CONTENT_LENGTH);
     }
-}_STRU_CHAT_RS;
-//下线请求
-typedef struct _STRU_OFFLINE_RQ {
-    packType type;
-    int userId;
-    _STRU_OFFLINE_RQ() : type(_DEF_OFFLINE_RQ), userId(0) {
-    }
-}_STRU_OFFLINE_RQ;
+}_STRU_USER_CHAT_NOTIFY;
 //用户信息
 typedef struct _STRU_FRIEND_INFO {
     packType type;

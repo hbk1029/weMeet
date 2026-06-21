@@ -97,17 +97,12 @@ void* UdpRelay::relayThread(void* arg)
         int meetingId = it->second.meetingId;
         int senderId = it->second.userId;
 
-        // 更新发送端的实际地址，并自动学习新成员的地址（在当前锁内直接操作）
+        // 更新发送端的实际地址（用于 NAT rebinding 后地址变更）
         it->second.clientAddr = fromAddr;
         {
             auto& v = self->m_meetingAddrs[meetingId];
-            bool found = false;
             for (auto& m : v) {
-                if (m.first == senderId) { m.second = fromAddr; found = true; break; }
-            }
-            if (!found) {
-                v.push_back({senderId, fromAddr});
-                printf("[UdpRelay] auto-learned address for userId=%d meetingId=%d\n", senderId, meetingId);
+                if (m.first == senderId) { m.second = fromAddr; break; }
             }
         }
 

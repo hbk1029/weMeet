@@ -43,6 +43,7 @@ signals:
     void sig_meetingJoinHistory(QString meetingId);
     void sig_deleteFriend(int friendId);
     void sig_showFriendRequests();
+    void sig_openChat(int friendId, const QString& friendName);  // 双击好友打开聊天
     void sig_logout();                  // 退出登录
     void sig_switchAccount(QString tel); // 切换账号
 

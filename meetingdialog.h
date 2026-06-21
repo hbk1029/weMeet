@@ -121,7 +121,7 @@ private slots:
     //音频混合：本地 + 所有远端 PCM → MediaRecorder（信号直连）
     void mixAudioFrames(QByteArray localPcm);
     //视频录制入口：仅当录制中且仅一路源通过互斥条件（消除多源帧交错）
-    void recordVideoFrame(QImage img);
+    void recordVideoFrame(QImage img, bool isScreenSource = false);
     //成员列表右键菜单
     void slot_memberListContextMenu(const QPoint& pos);
     void slot_kickAction();
@@ -205,6 +205,7 @@ private:
     void initVideoPipe();
     void initMeetingLayout();
     // 音视频同步：以音频播放位置为主时钟，视频帧对齐渲染
+    bool isAudioStalled(qint64 audioPos);   // 音频播放位置连续不变→判定音频停滞
     bool syncCameraFrame(QImage& img, qint64& captureMs);
     bool syncScreenFrame(QImage img, qint64 captureMs);
     static constexpr int kSyncWindowMs = 200;         // 摄像头 ±200ms

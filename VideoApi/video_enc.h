@@ -73,7 +73,6 @@ private:
     // 可重置计数器（避免 static 导致启停后状态残留）
     int m_sendErrCount = 0;
     int m_recvErrCount = 0;
-    int m_encodedFrameCount = 0;
 };
 
 #endif // USE_H264

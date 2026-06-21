@@ -95,8 +95,8 @@ private:
     int m_audioBufOffset = 0;   // 读游标，避免频繁 remove(0,n) 搬运数据
 
     // 日志计数器（成员变量替代 static，多次录制可重置）
-    int m_vidFrameCount = 0, m_vidSendErrCount = 0, m_vidRecvErrCount = 0;
-    int m_audioFrameCount = 0, m_aacPktCount = 0, m_audioSkipCount = 0;
+    int m_vidSendErrCount = 0, m_vidRecvErrCount = 0;
+    int m_audioSkipCount = 0;
     int m_audioSzErrCount = 0, m_swrErrCount = 0, m_audioSendErrCount = 0, m_audioRecvErrCount = 0;
     int m_writeErrCount = 0;
 

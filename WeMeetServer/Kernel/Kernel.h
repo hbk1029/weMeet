@@ -60,6 +60,7 @@ public:
     void dealMeetingJoinRq(char* data, int len, int sockfd);
     void dealMeetingExitRq(char* data, int len, int sockfd);
     void dealMeetingChatRq(char* data, int len, int sockfd);
+    void dealUserChatRq(char* data, int len, int sockfd);      // 一对一私聊
     void dealMeetingAudioRq(char* data, int len, int sockfd);
     void dealMeetingVideoRq(char* data, int len, int sockfd);
     void dealGetFriendRequestsRq(char* data, int len, int sockfd);

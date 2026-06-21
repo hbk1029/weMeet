@@ -83,11 +83,7 @@ Kernel::Kernel(QObject *parent) :
     m_pUdpMediator = new UDPClientMediator;
     m_ssrcAudio  = generateSsrc();
     m_ssrcCamera = generateSsrc();
-    while (m_ssrcCamera == m_ssrcAudio)
-        m_ssrcCamera = (m_ssrcCamera + 1) & 0x3FFFFFFF;
     m_ssrcScreen = generateSsrc();
-    while (m_ssrcScreen == m_ssrcAudio || m_ssrcScreen == m_ssrcCamera)
-        m_ssrcScreen = (m_ssrcScreen + 1) & 0x3FFFFFFF;
     m_pLoginDlg = new LoginDialog;
     m_pFriendList = new FriendList;
     m_pLoginDlg->show();
@@ -104,6 +100,7 @@ Kernel::Kernel(QObject *parent) :
     connect(m_pFriendList, &FriendList::sig_showFriendRequests, this, &Kernel::slot_showFriendRequests);
     connect(m_pFriendList, &FriendList::sig_logout, this, &Kernel::slot_logout);
     connect(m_pFriendList, &FriendList::sig_switchAccount, this, &Kernel::slot_switchAccount);
+    connect(m_pFriendList, &FriendList::sig_openChat, this, &Kernel::slot_openChat);
     connect(this, &Kernel::sig_friendRequestCountChanged, m_pFriendList, &FriendList::updateFriendRequestBadge);
     connect(this, &Kernel::sig_showMeetingDialog, this, [this](int meetingId, bool isCreator) {
         if (!m_pMeetingDlg) {
@@ -146,6 +143,9 @@ void Kernel::resetLogCounters() {
     m_videoRecvCount = 0;
     m_videoSkipCount = 0;
     m_rtcpTickCount  = 0;
+    m_audioSeq       = 0;
+    m_camSeq         = 0;
+    m_screenSeq      = 0;
 }
 
 // ---- RTCP 自适应码率 ----
@@ -421,6 +421,7 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_JOIN_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingJoinNotify;
     m_protocol[_DEF_MEETING_EXIT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingExitNotify;
     m_protocol[_DEF_MEETING_CHAT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingChatNotify;
+    m_protocol[_DEF_USER_CHAT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealUserChatNotify;
     m_protocol[_DEF_MEETING_MEMBER_INFO - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMemberInfo;
     m_protocol[_DEF_MEETING_AUDIO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAudioNotify;
     m_protocol[_DEF_MEETING_VIDEO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingVideoNotify;
@@ -964,6 +965,47 @@ void Kernel::slot_meetingChat(QString content) {
     m_pTcpMediator->sendData((char*)&rq, sizeof(rq), 0);
 }
 
+//打开私聊窗口（双击通讯录好友）
+void Kernel::slot_openChat(int friendId, const QString& friendName)
+{
+    if (m_userChatDlgs.contains(friendId)) {
+        m_userChatDlgs[friendId]->raise();
+        m_userChatDlgs[friendId]->activateWindow();
+        return;
+    }
+    ChatDialog* dlg = new ChatDialog(friendId, friendName);
+    connect(dlg, &ChatDialog::sig_sendMessage, this, &Kernel::slot_sendUserChat);
+    connect(dlg, &QDialog::finished, this, [this, friendId]() {
+        m_userChatDlgs.remove(friendId);
+    });
+    m_userChatDlgs[friendId] = dlg;
+    dlg->show();
+}
+
+//发送私聊消息
+void Kernel::slot_sendUserChat(int friendId, const QString& content)
+{
+    _STRU_USER_CHAT_RQ rq;
+    rq.senderId = m_myId;
+    rq.receiverId = friendId;
+    strcpy(rq.content, content.toStdString().c_str());
+    m_pTcpMediator->sendData((char*)&rq, sizeof(rq), 0);
+}
+
+//处理私聊通知（服务端转发来的消息）
+void Kernel::dealUserChatNotify(char* data, int len, long from)
+{
+    Q_UNUSED(len); Q_UNUSED(from);
+    _STRU_USER_CHAT_NOTIFY* notify = (_STRU_USER_CHAT_NOTIFY*)data;
+    if (!m_userChatDlgs.contains(notify->senderId)) {
+        // 对方主动发消息过来，自动打开聊天窗口
+        slot_openChat(notify->senderId, QString::fromUtf8(notify->senderName));
+    }
+    m_userChatDlgs[notify->senderId]->appendMessage(
+        QString::fromUtf8(notify->senderName),
+        QString::fromUtf8(notify->content));
+}
+
 bool Kernel::sendRtpPacket(const QByteArray& data, unsigned int ssrc, unsigned char pt,
                             unsigned short& seq, unsigned int ts)
 {
@@ -987,10 +1029,9 @@ void Kernel::slot_meetingAudio(QByteArray data) {
     int len = data.size();
     if (m_currentMeetingId == 0 || len <= 0) return;
 
-    static unsigned short audioSeq = 0;
     qint64 captureMs = m_pMeetingDlg ? m_pMeetingDlg->audioCaptureMs() : 0;
     unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
-    if (sendRtpPacket(data, m_ssrcAudio, PT_OPUS, audioSeq, audioTs)) return;
+    if (sendRtpPacket(data, m_ssrcAudio, PT_OPUS, m_audioSeq, audioTs)) return;
 
     _STRU_MEETING_AUDIO_RQ rq;
     rq.userId = m_myId;
@@ -1035,8 +1076,7 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
     unsigned int ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
     unsigned char pt   = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
 
-    static unsigned short camSeq = 0, screenSeq = 0;
-    unsigned short& seq = (videoSource == STREAM_SCREEN) ? screenSeq : camSeq;
+    unsigned short& seq = (videoSource == STREAM_SCREEN) ? m_screenSeq : m_camSeq;
     qint64 captureMs = m_pMeetingDlg
         ? (videoSource == STREAM_SCREEN
             ? m_pMeetingDlg->screenCaptureMs()

@@ -128,7 +128,6 @@ void VideoEnc::resetCounters()
 {
     m_sendErrCount = 0;
     m_recvErrCount = 0;
-    m_encodedFrameCount = 0;
 }
 
 void VideoEnc::slot_flush()
@@ -215,8 +214,6 @@ void VideoEnc::slot_encode(QImage img)
         return;
     }
     if (ret != 0) return;  // 所有重试均失败
-    // 发送成功后归零错误计数器，避免累计触发永久静默
-    m_sendErrCount = 0;
 
     // 收取编码包（一个输入帧可能产生多个输出包）
     AVPacket pkt = {};
@@ -231,11 +228,6 @@ void VideoEnc::slot_encode(QImage img)
                 qWarning() << "[H264] receive_packet error:" << ret;
             break;
         }
-        // 成功收到包后归零接收错误计数器
-        m_recvErrCount = 0;
-
-        m_encodedFrameCount++;
-
         Q_EMIT sig_videoFrame(QByteArray(reinterpret_cast<const char*>(pkt.data), pkt.size));
         av_packet_unref(&pkt);
     }

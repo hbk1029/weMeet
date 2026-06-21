@@ -11,8 +11,10 @@
 #include<memory>
 #include<QObject>
 #include<QTimer>
+#include<QMap>
 #include"meetingdialog.h"
 #include"addfrienddialog.h"
+#include"chat_dialog.h"
 
 using namespace std;
 
@@ -56,6 +58,8 @@ public:
     void dealMeetingExitNotify(char* data, int len, long from);
     //处理会议聊天通知
     void dealMeetingChatNotify(char* data, int len, long from);
+    //处理私聊通知
+    void dealUserChatNotify(char* data, int len, long from);
     //处理会议成员信息
     void dealMeetingMemberInfo(char* data, int len, long from);
     //处理被踢通知
@@ -106,15 +110,19 @@ private:
     QString m_name;
     QString m_myTel;              // 当前登录手机号（切换账号时保存用）
     MeetingDialog* m_pMeetingDlg;
+    QMap<int, ChatDialog*> m_userChatDlgs;  // 私聊窗口管理 key=friendId
     int m_currentMeetingId;
     QList<_STRU_FRIEND_REQUEST_ITEM> m_pendingRequests; //待处理好友请求列表
 
-    // 可重置日志计数器（避免 static 导致启停后日志静默）
+    // 可重置计数器（避免 static 导致启停后状态残留）
     int m_dispCount      = 0;  // slot_dealData 分派计数
     int m_rtcpTickCount = 0;  // RTCP 定时器计数
     int m_audioRecvCount = 0;  // dealMeetingAudioNotify 接收计数
     int m_videoRecvCount = 0;  // dealMeetingVideoNotify 接收计数
     int m_videoSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
+    unsigned short m_audioSeq = 0;   // RTP 音频序列号（跨会议重置）
+    unsigned short m_camSeq   = 0;   // RTP 摄像头序列号
+    unsigned short m_screenSeq = 0;  // RTP 屏幕共享序列号
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void doLogoutCleanup();  // 登出公共清理：关窗口/清数据/重建网络
@@ -143,6 +151,8 @@ public slots:
     void slot_meetingExit();
     void slot_meetingEnd();
     void slot_meetingChat(QString content);
+    void slot_openChat(int friendId, const QString& friendName);     // 打开私聊窗口
+    void slot_sendUserChat(int friendId, const QString& content);    // 发送私聊消息
     void slot_meetingAudio(QByteArray data);
     void slot_meetingVideo(QByteArray data, int videoSource = 0);
     void slot_deleteFriend(int friendId);

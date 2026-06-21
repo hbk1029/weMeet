@@ -280,29 +280,11 @@ void MeetingDialog::initVideoPipe()
     m_pVideoWrite = new OpenGLRender(ui->wdg_videoArea);
     m_pVideoWriteLocal = new OpenGLRender(ui->wdg_videoArea);
 
-    // 远端摄像头解码 → 音频同步 → 帧间隔控制 → 渲染
+    // 远端摄像头解码 → 音频同步 → 节拍器统一渲染
     connect(m_pVideoDec, &VideoDec::sig_decodedFrame, this,
             [this](QImage img, qint64 captureMs) {
         if (!syncCameraFrame(img, captureMs)) return;
-        // 渲染节拍：距上次渲染不足 40ms 则暂存，等定时器按 25fps 均匀释放
-        qint64 now = m_renderClock.elapsed();
-        if (m_lastCameraRenderMs > 0 && (now - m_lastCameraRenderMs) < kCameraFrameIntervalMs) {
-            m_pendingCameraImg = img;
-            return;
-        }
-        m_lastCameraRenderMs = now;
-        m_pendingCameraImg = QImage();
-        if (m_hasRemoteScreen) {
-            if (m_pVideoWriteLocal) {
-                m_pVideoWriteLocal->setVisible(true);
-                m_pVideoWriteLocal->slot_updateFrame(img);
-                updateVideoLayout();
-            }
-        } else {
-            if (m_pVideoWriteLocal) m_pVideoWriteLocal->setVisible(false);
-            if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(img);
-            if (!m_isScreenSharing) recordVideoFrame(img);
-        }
+        m_pendingCameraImg = img;
     });
 
     // 远端屏幕共享解码 → 音频同步 → 帧间隔控制 → 渲染
@@ -319,13 +301,12 @@ void MeetingDialog::initVideoPipe()
         m_lastScreenRenderMs = now;
         m_pendingScreenImg = QImage();
         if (!m_hasRemoteScreen) {
-            m_remoteScreenStopped = false;
             m_pVideoWriteLocal->setVisible(true);
             m_pVideoWriteLocal->raise();
             m_hasRemoteScreen = true;
         }
-        if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(img);
-        if (!m_isScreenSharing) recordVideoFrame(img);
+        m_pVideoWrite->slot_updateFrame(img);
+        recordVideoFrame(img, true);  // 屏幕共享源
     });
 
     m_isVideoOn = false;
@@ -348,7 +329,7 @@ void MeetingDialog::initVideoPipe()
             m_pVideoWrite, &OpenGLRender::slot_updateFrame);
     connect(m_pScreenShare, &ScreenShare::sig_localPreviewFrame, this,
             [this](QImage img) {
-        if (m_isScreenSharing) recordVideoFrame(img);
+        recordVideoFrame(img, true);  // 本地屏幕共享源
     });
 
     // 本地摄像头预览 → 画中画（QImage 直通，绕过 H.264 色度丢失）
@@ -410,6 +391,18 @@ static bool audioSyncDiff(RtcpManager* pRtcp, unsigned int audioSsrc, unsigned i
     return false;
 }
 
+bool MeetingDialog::isAudioStalled(qint64 audioPos)
+{
+    if (audioPos == m_lastAudioPos) {
+        if (++m_audioStallFrames >= kAudioStallMax)
+            return true;
+    } else {
+        m_audioStallFrames = 0;
+        m_lastAudioPos = audioPos;
+    }
+    return false;
+}
+
 bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
 {
     if (captureMs == 0)
@@ -419,13 +412,8 @@ bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
     if (audioPos == 0)
         return true;
 
-    if (audioPos == m_lastAudioPos) {
-        if (++m_audioStallFrames >= kAudioStallMax)
-            return true;
-    } else {
-        m_audioStallFrames = 0;
-        m_lastAudioPos = audioPos;
-    }
+    if (isAudioStalled(audioPos))
+        return true;
 
     qint64 bufDelay = m_pAudioPlay ? m_pAudioPlay->bufferedDelayMs() : 0;
     qint64 diff, lo, hi;
@@ -487,12 +475,7 @@ bool MeetingDialog::syncScreenFrame(QImage img, qint64 captureMs)
     qint64 audioPos = audioPlaybackTimeMs();
     if (audioPos == 0) return true;
 
-    if (audioPos == m_lastAudioPos) {
-        if (++m_audioStallFrames >= kAudioStallMax) return true;
-    } else {
-        m_audioStallFrames = 0;
-        m_lastAudioPos = audioPos;
-    }
+    if (isAudioStalled(audioPos)) return true;
 
     qint64 bufDelay = m_pAudioPlay ? m_pAudioPlay->bufferedDelayMs() : 0;
     qint64 diff, lo, hi;
@@ -513,15 +496,13 @@ void MeetingDialog::slot_renderTick()
         QImage frame = m_pendingCameraImg;
         m_pendingCameraImg = QImage();
         if (m_hasRemoteScreen) {
-            if (m_pVideoWriteLocal) {
-                m_pVideoWriteLocal->setVisible(true);
-                m_pVideoWriteLocal->slot_updateFrame(frame);
-                updateVideoLayout();
-            }
+            m_pVideoWriteLocal->setVisible(true);
+            m_pVideoWriteLocal->slot_updateFrame(frame);
+            updateVideoLayout();
         } else {
-            if (m_pVideoWriteLocal) m_pVideoWriteLocal->setVisible(false);
-            if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(frame);
-            if (!m_isScreenSharing) recordVideoFrame(frame);
+            m_pVideoWriteLocal->setVisible(false);
+            m_pVideoWrite->slot_updateFrame(frame);
+            recordVideoFrame(frame);
         }
     }
 
@@ -530,8 +511,8 @@ void MeetingDialog::slot_renderTick()
         m_lastScreenRenderMs = now;
         QImage frame = m_pendingScreenImg;
         m_pendingScreenImg = QImage();
-        if (m_pVideoWrite) m_pVideoWrite->slot_updateFrame(frame);
-        if (!m_isScreenSharing) recordVideoFrame(frame);
+        m_pVideoWrite->slot_updateFrame(frame);
+        recordVideoFrame(frame, true);  // 屏幕暂存帧
     }
 }
 
@@ -729,7 +710,7 @@ void MeetingDialog::on_pb_exit_clicked()
 {
     m_pTimer->stop();
     // 正在录制则自动停止
-    if (m_pMediaRecorder && m_pMediaRecorder->isRecording()) {
+    if (m_pMediaRecorder->isRecording()) {
         m_pMediaRecorder->stopRecording();
         m_pRecordTimer->stop();
         ui->lb_recordTimer->setText("");
@@ -893,7 +874,7 @@ void MeetingDialog::slot_recordTimerTick()
 // 音频混合：本地 + 所有远端 → MediaRecorder（信号直连，数据由参数传入）
 void MeetingDialog::mixAudioFrames(QByteArray localPcm)
 {
-    if (!m_pMediaRecorder || !m_pMediaRecorder->isRecording()) return;
+    if (!m_pMediaRecorder->isRecording()) return;
 
     const int frameSize = 1920;
     const int frameSamples = frameSize / 2;
@@ -928,10 +909,11 @@ void MeetingDialog::mixAudioFrames(QByteArray localPcm)
     m_pMediaRecorder->writeAudioFrame(mixed);
 }
 
-// 录制视频帧（仅当录制中，互斥条件由调用方保证）
-void MeetingDialog::recordVideoFrame(QImage img)
+// 录制视频帧，isScreenSource 区分来源，内部按"共享时录屏幕、否则录摄像头"策略过滤
+void MeetingDialog::recordVideoFrame(QImage img, bool isScreenSource)
 {
-    if (m_pMediaRecorder && m_pMediaRecorder->isRecording())
+    if (m_isScreenSharing != isScreenSource) return;
+    if (m_pMediaRecorder->isRecording())
         m_pMediaRecorder->writeVideoFrame(img);
 }
 
