@@ -20,6 +20,7 @@ public:
     unordered_map<int, vector<char>> m_recvBuf;
     unordered_map<int, int> m_recvLen;
     set<int> m_sendingFds;
+    set<int> m_readingFds;  // 防止同一 socket 的 deal_recv 被提交两次
 
 public:
     TCPServer(function<void(const char*, int, int)> recvCallback,

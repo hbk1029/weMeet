@@ -152,8 +152,13 @@ void TCPServer::ev_loop()
                     handle_accept();
                 }
                 else {
-                    if (evs & EPOLLIN)  handle_read(fd);
-                    if (evs & EPOLLOUT) handle_write(fd);
+                    // ⚠️ 必须用 else-if：EPOLLIN|EPOLLOUT 同时置位时，
+                    // 独立 if 会导致 deal_recv 和 deal_send 在不同线程并发操作同一 socket 的
+                    // m_recvBuf/m_recvLen → 缓冲区损坏 → invalid pack_len → free() 崩溃
+                    if (evs & EPOLLIN)
+                        handle_read(fd);
+                    else if (evs & EPOLLOUT)
+                        handle_write(fd);
                 }
             }
         }
@@ -181,6 +186,13 @@ int TCPServer::handle_accept()
 
 int TCPServer::handle_read(int sockfd)
 {
+    {
+        lock_guard<mutex> lock(m_lock);
+        if (m_readingFds.find(sockfd) != m_readingFds.end()) {
+            return 0;
+        }
+        m_readingFds.insert(sockfd);
+    }
     Task task(sockfd, m_epfd, [this](int fd, int ep) { deal_recv(fd, ep); });
     m_pThreadPool->tp_submit(task);
     return 0;
@@ -284,6 +296,7 @@ void TCPServer::deal_recv(int sockfd, int epfd)
             {
                 lock_guard<mutex> lock(m_lock);
                 m_sendBuf.erase(sockfd);
+                m_readingFds.erase(sockfd);
             }
             close(sockfd);
             epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
@@ -293,6 +306,7 @@ void TCPServer::deal_recv(int sockfd, int epfd)
             if (errno == EAGAIN) {
                 {
                     lock_guard<mutex> lock(m_lock);
+                    m_readingFds.erase(sockfd);
                     update_event(sockfd, epfd);
                 }
                 return;
@@ -303,6 +317,7 @@ void TCPServer::deal_recv(int sockfd, int epfd)
                 {
                     lock_guard<mutex> lock(m_lock);
                     m_sendBuf.erase(sockfd);
+                    m_readingFds.erase(sockfd);
                 }
                 close(sockfd);
                 epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
@@ -322,6 +337,7 @@ void TCPServer::deal_recv(int sockfd, int epfd)
                         lock_guard<mutex> lock(m_lock);
                         m_recvLen.erase(sockfd);
                         m_recvBuf.erase(sockfd);
+                        m_readingFds.erase(sockfd);
                     }
                     m_disCallback(sockfd);
                     close(sockfd);
