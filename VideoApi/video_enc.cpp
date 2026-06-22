@@ -134,20 +134,15 @@ void VideoEnc::slot_flush()
 {
     if (!m_pCodecCtx) return;
 
-    // 送入 nullptr 帧触发 FFmpeg 内部排空
-    int ret = avcodec_send_frame(m_pCodecCtx, nullptr);
-    if (ret < 0 && ret != AVERROR_EOF) {
-        qWarning() << "[H264] flush send_frame error:" << ret;
-        return;
-    }
-
-    // 收取所有残留编码包
+    // 收取缓冲中的已编码包（不发送 nullptr，避免编码器进入 EOF 终止状态）
     AVPacket pkt = {};
     while (avcodec_receive_packet(m_pCodecCtx, &pkt) == 0) {
         Q_EMIT sig_videoFrame(QByteArray(reinterpret_cast<const char*>(pkt.data), pkt.size));
         av_packet_unref(&pkt);
     }
     av_packet_unref(&pkt);
+    // 软复位编码器内部状态（清理参考帧，但不进入 EOF），确保下一帧可继续编码
+    avcodec_flush_buffers(m_pCodecCtx);
 }
 
 // RAII 守卫：slot_encode 任何退出路径都自动 emit sig_frameDone（零遗漏）

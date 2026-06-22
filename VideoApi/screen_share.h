@@ -31,6 +31,7 @@ public slots:
     void slot_requestKeyFrame();                    // 强制下一帧为 IDR
     void slot_frameDone();                       // 编码器一帧完成 → 背压计数 -1
     void setBitrate(int bitrate);                   // 动态调整码率（RTCP 自适应，跨线程安全）
+    VideoEnc* encoder() const { return m_pVideoEncoder.get(); }
     // 音视频同步：设置采集时间戳写入位置
     void setCaptureClock(atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
         m_pCaptureMs = pCaptureMs; m_pClock = pClock;

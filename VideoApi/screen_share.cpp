@@ -100,6 +100,8 @@ void ScreenShare::slot_start()
     if (m_pVideoEncoder) {
         QMetaObject::invokeMethod(m_pVideoEncoder.get(), "resetCounters",
                                   Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), "slot_requestKeyFrame",
+                                  Qt::QueuedConnection);  // 强制 IDR，让远端重置的解码器能初始化
     }
     m_pCaptureTimer->start(1000 / SCREEN_FRAME_RATE);
 }
