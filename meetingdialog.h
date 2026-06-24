@@ -181,7 +181,7 @@ private:
     QImage m_pendingCameraImg;     // 暂存：到达太早的帧，等定时器释放
     QImage m_pendingScreenImg;
     static constexpr int kCameraFrameIntervalMs = 40;    // 25fps
-    static constexpr int kScreenFrameIntervalMs = 50;    // 20fps
+    static constexpr int kScreenFrameIntervalMs = 40;    // 25fps
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;  // 音视频 MP4 录制器
     QTimer* m_pRecordTimer;           // 录制时长计时器

@@ -38,7 +38,8 @@ public:
     ~MediaRecorder();
 
     // 主线程调用，QueuedConnection 转发到 Worker 线程
-    void startRecording(const QString &filePath);
+    // width/height/fps: 根据当前视频源动态指定（屏幕共享用 1280×720，摄像头用 640×480）
+    void startRecording(const QString &filePath, int width, int height, int fps);
     void stopRecording();
     bool isRecording() const { return m_isRecording.load(); }
 
@@ -54,7 +55,7 @@ signals:
     void sig_recordingError(const QString &error);
 
 private slots:
-    void slot_startRecording(const QString &filePath);
+    void slot_startRecording(const QString &filePath, int width, int height, int fps);
     void slot_stopRecording();
     void slot_writeAudioFrame(QByteArray pcmData);
     void slot_writeVideoFrame(QImage image);
@@ -106,10 +107,14 @@ private:
     static constexpr int AUDIO_FRAME_SAMPLES = 960;   // 输入帧大小 20ms@48kHz（外部接口）
     static constexpr int AAC_FRAME_SAMPLES = 1024;     // AAC 编码器原生帧大小
     static constexpr int AUDIO_BITRATE = 192000;
-    static constexpr int VIDEO_WIDTH = 1280;
-    static constexpr int VIDEO_HEIGHT = 720;
-    static constexpr int VIDEO_FPS = 20;
+    static constexpr int VIDEO_WIDTH = 960;
+    static constexpr int VIDEO_HEIGHT = 540;
+    static constexpr int VIDEO_FPS = 25;
     static constexpr int VIDEO_BITRATE = 5000000;
+    // 动态分辨率（录制启动时根据视频源设定，覆盖上面默认值）
+    int m_recWidth = VIDEO_WIDTH;
+    int m_recHeight = VIDEO_HEIGHT;
+    int m_recFps = VIDEO_FPS;
 };
 
 #endif // MEDIA_RECORDER_H

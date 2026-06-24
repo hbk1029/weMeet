@@ -136,7 +136,7 @@ void VideoCapture::slot_openCamera()
     // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
     if (m_pVideoEncoder) m_pVideoEncoder->slot_requestKeyFrame();
     if (m_pCaptureTimer) m_pCaptureTimer->start(20);   // 20ms 高频采集（不编码）
-    if (m_pEncodeTimer)  m_pEncodeTimer->start(40);    // 40ms 固定节拍编码 → 25fps
+    if (m_pEncodeTimer)  m_pEncodeTimer->start(38);    // 38ms 补偿 Qt 定时器抖动 → 稳定 25fps
 }
 
 void VideoCapture::slot_closeCamera()

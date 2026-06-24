@@ -5,11 +5,11 @@
 
 // ---- 视频编码参数 ----
 #define FRAME_RATE (25)          // 摄像头帧率
-#define SCREEN_FRAME_RATE (20)   // 屏幕共享帧率
+#define SCREEN_FRAME_RATE (25)   // 屏幕共享帧率
 #define SCREEN_WIDTH (1280)      // 屏幕共享采集宽度
 #define SCREEN_HEIGHT (720)      // 屏幕共享采集高度
 #define CAMERA_BITRATE  (5000000)   // 摄像头 5Mbps（640×480 @25fps）
-#define SCREEN_BITRATE  (4000000)   // 屏幕共享 4Mbps（1280×720 @20fps）
+#define SCREEN_BITRATE  (5000000)   // 屏幕共享 5Mbps（1280×720 @25fps）
 
 #ifdef USE_H264
 

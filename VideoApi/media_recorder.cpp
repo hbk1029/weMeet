@@ -41,11 +41,14 @@ MediaRecorder::~MediaRecorder()
 
 // ─── 公开接口（主线程调用，QueuedConnection 转发）─────────────────
 
-void MediaRecorder::startRecording(const QString &filePath)
+void MediaRecorder::startRecording(const QString &filePath, int width, int height, int fps)
 {
     QMetaObject::invokeMethod(this, "slot_startRecording",
                               Qt::QueuedConnection,
-                              Q_ARG(QString, filePath));
+                              Q_ARG(QString, filePath),
+                              Q_ARG(int, width),
+                              Q_ARG(int, height),
+                              Q_ARG(int, fps));
 }
 
 void MediaRecorder::stopRecording()
@@ -70,14 +73,20 @@ void MediaRecorder::writeVideoFrame(const QImage &image)
 
 // ─── Worker 线程槽 ────────────────────────────────────────────
 
-void MediaRecorder::slot_startRecording(const QString &filePath)
+void MediaRecorder::slot_startRecording(const QString &filePath, int width, int height, int fps)
 {
-    qDebug() << "[MediaRecorder] slot_startRecording path=" << filePath;
+    qDebug() << "[MediaRecorder] slot_startRecording path=" << filePath
+             << "resolution=" << width << "x" << height << "@" << fps;
 
     if (m_isRecording.load()) {
         qDebug() << "[MediaRecorder] 已在录制中, 忽略";
         return;
     }
+
+    // 动态分辨率：根据当前视频源设定
+    m_recWidth = width;
+    m_recHeight = height;
+    m_recFps = fps;
 
     // 重置状态和计数器
     m_filePath = filePath;
@@ -220,18 +229,18 @@ void MediaRecorder::slot_writeVideoFrame(QImage image)
     QImage src = image;
     if (src.format() != QImage::Format_RGB32)
         src = src.convertToFormat(QImage::Format_RGB32);
-    if (src.width() != VIDEO_WIDTH || src.height() != VIDEO_HEIGHT)
-        src = src.scaled(VIDEO_WIDTH, VIDEO_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (src.width() != m_recWidth || src.height() != m_recHeight)
+        src = src.scaled(m_recWidth, m_recHeight, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
     const uint8_t *srcData[1] = { src.constBits() };
     int srcStride[1] = { (int)src.bytesPerLine() };
 
-    sws_scale(m_pSwsCtx, srcData, srcStride, 0, VIDEO_HEIGHT,
+    sws_scale(m_pSwsCtx, srcData, srcStride, 0, m_recHeight,
               m_pVideoFrame->data, m_pVideoFrame->linesize);
 
     // 视频 PTS：用 QElapsedTimer 单调时钟，四舍五入
     qint64 elapsedMs = m_elapsedTimer.elapsed();
-    m_pVideoFrame->pts = (elapsedMs * VIDEO_FPS + 500) / 1000;
+    m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
 
     int ret = avcodec_send_frame(m_pVideoEncCtx, m_pVideoFrame);
     if (ret < 0 && ret != AVERROR(EAGAIN)) {
@@ -278,7 +287,7 @@ bool MediaRecorder::initMuxer(const QString &filePath)
         m_pVideoStream = avformat_new_stream(m_pFmtCtx, videoCodec);
         if (m_pVideoStream) {
             m_pVideoStream->id = m_pFmtCtx->nb_streams - 1;
-            m_pVideoStream->time_base = (AVRational){1, VIDEO_FPS};
+            m_pVideoStream->time_base = (AVRational){1, m_recFps};
         }
     }
 
@@ -391,11 +400,11 @@ bool MediaRecorder::ensureVideoEncoder()
     if (!m_pVideoEncCtx) return false;
 
     m_pVideoEncCtx->bit_rate = VIDEO_BITRATE;
-    m_pVideoEncCtx->width = VIDEO_WIDTH;
-    m_pVideoEncCtx->height = VIDEO_HEIGHT;
+    m_pVideoEncCtx->width = m_recWidth;
+    m_pVideoEncCtx->height = m_recHeight;
     m_pVideoEncCtx->pix_fmt = AV_PIX_FMT_YUV420P;
-    m_pVideoEncCtx->time_base = (AVRational){1, VIDEO_FPS};
-    m_pVideoEncCtx->gop_size = 12;
+    m_pVideoEncCtx->time_base = (AVRational){1, m_recFps};
+    m_pVideoEncCtx->gop_size = m_recFps;
     m_pVideoEncCtx->max_b_frames = 0;
     m_pVideoEncCtx->thread_count = 0;
 
@@ -419,26 +428,26 @@ bool MediaRecorder::ensureVideoEncoder()
     m_pVideoFrame = av_frame_alloc();
     if (!m_pVideoFrame) return false;
     m_pVideoFrame->format = AV_PIX_FMT_YUV420P;
-    m_pVideoFrame->width = VIDEO_WIDTH;
-    m_pVideoFrame->height = VIDEO_HEIGHT;
+    m_pVideoFrame->width = m_recWidth;
+    m_pVideoFrame->height = m_recHeight;
 
-    int frameSize = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, VIDEO_WIDTH, VIDEO_HEIGHT, 1);
+    int frameSize = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, m_recWidth, m_recHeight, 1);
     m_pVideoFrameBuf = (uint8_t*)av_malloc(frameSize);
     if (!m_pVideoFrameBuf) return false;
 
     av_image_fill_arrays(m_pVideoFrame->data, m_pVideoFrame->linesize,
                          m_pVideoFrameBuf, AV_PIX_FMT_YUV420P,
-                         VIDEO_WIDTH, VIDEO_HEIGHT, 1);
+                         m_recWidth, m_recHeight, 1);
 
-    m_pSwsCtx = sws_getContext(VIDEO_WIDTH, VIDEO_HEIGHT, AV_PIX_FMT_BGRA,
-                               VIDEO_WIDTH, VIDEO_HEIGHT, AV_PIX_FMT_YUV420P,
+    m_pSwsCtx = sws_getContext(m_recWidth, m_recHeight, AV_PIX_FMT_BGRA,
+                               m_recWidth, m_recHeight, AV_PIX_FMT_YUV420P,
                                SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!m_pSwsCtx) {
         qDebug() << "[MediaRecorder] sws_getContext 失败";
         return false;
     }
 
-    qDebug() << "[MediaRecorder] H.264 编码器就绪: " << VIDEO_WIDTH << "x" << VIDEO_HEIGHT
+    qDebug() << "[MediaRecorder] H.264 编码器就绪: " << m_recWidth << "x" << m_recHeight
              << " " << VIDEO_BITRATE/1000 << "kbps fast";
     return true;
 }
