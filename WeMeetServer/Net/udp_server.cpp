@@ -1,4 +1,4 @@
-#include "udp_relay.h"
+﻿#include "udp_server.h"
 #include <iostream>
 #include <cstring>
 #include <algorithm>
@@ -7,11 +7,11 @@
 #include <arpa/inet.h>
 using namespace std;
 
-UdpRelay::UdpRelay() : m_sock(-1), m_running(false), m_thread(0), m_port(0) {}
+UDPServer::UDPServer() : m_sock(-1), m_running(false), m_thread(0), m_port(0) {}
 
-UdpRelay::~UdpRelay() { stop(); }
+UDPServer::~UDPServer() { stop(); }
 
-bool UdpRelay::start(unsigned short port)
+bool UDPServer::initNet(unsigned short port)
 {
     m_sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (m_sock < 0) { perror("UdpRelay socket"); return false; }
@@ -32,12 +32,12 @@ bool UdpRelay::start(unsigned short port)
 
     m_port = port;
     m_running = true;
-    pthread_create(&m_thread, nullptr, &UdpRelay::relayThread, this);
+    pthread_create(&m_thread, nullptr, &UDPServer::recvThread, this);
     cout << "UdpRelay: listening on port " << port << endl;
     return true;
 }
 
-void UdpRelay::stop()
+void UDPServer::uninitNet()
 {
     m_running = false;
     if (m_sock >= 0) {
@@ -51,7 +51,7 @@ void UdpRelay::stop()
     }
 }
 
-void* UdpRelay::relayThread(void* arg)
+void* UDPServer::recvThread(void* arg)
 {
     auto* self = static_cast<UdpRelay*>(arg);
     char buf[65536];
@@ -92,7 +92,7 @@ void* UdpRelay::relayThread(void* arg)
             auto it = self->m_ssrcTable.find(ssrc);
             if (it == self->m_ssrcTable.end()) {
                 if (pktCount <= 5)
-                    printf("[UdpRelay] ssrc=%u NOT FOUND tableSize=%zu\n", ssrc, self->m_ssrcTable.size());
+                    printf("[UDPServer] ssrc=%u NOT FOUND tableSize=%zu\n", ssrc, self->m_ssrcTable.size());
                 continue;
             }
 
@@ -119,25 +119,25 @@ void* UdpRelay::relayThread(void* arg)
             int sent = sendto(self->m_sock, buf, len, 0,
                              (const sockaddr*)&target.second, sizeof(sockaddr_in));
             if (sent < 0 && pktCount <= 5)
-                printf("[UdpRelay] sendto failed errno=%d userId=%d\n", errno, target.first);
+                printf("[UDPServer] sendto failed errno=%d userId=%d\n", errno, target.first);
             else if (sent != len && pktCount <= 5)
-                printf("[UdpRelay] sendto partial %d/%d userId=%d\n", sent, len, target.first);
+                printf("[UDPServer] sendto partial %d/%d userId=%d\n", sent, len, target.first);
         }
     }
     return nullptr;
 }
 
-void UdpRelay::addSsrc(const SsrcEntry& entry) {
+void UDPServer::addSsrc(const SsrcEntry& entry) {
     lock_guard<mutex> lock(m_mutex);
     m_ssrcTable[entry.ssrc] = entry;
 }
 
-void UdpRelay::removeSsrc(unsigned int ssrc) {
+void UDPServer::removeSsrc(unsigned int ssrc) {
     lock_guard<mutex> lock(m_mutex);
     m_ssrcTable.erase(ssrc);
 }
 
-void UdpRelay::removeUserFromMeeting(int userId, int meetingId) {
+void UDPServer::removeUserFromMeeting(int userId, int meetingId) {
     lock_guard<mutex> lock(m_mutex);
     // 移除该用户在该会议中的所有 SSRC 路由
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
@@ -155,7 +155,7 @@ void UdpRelay::removeUserFromMeeting(int userId, int meetingId) {
     }
 }
 
-void UdpRelay::clearMeeting(int meetingId) {
+void UDPServer::clearMeeting(int meetingId) {
     lock_guard<mutex> lock(m_mutex);
     // 移除该会议的所有 SSRC 路由
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {

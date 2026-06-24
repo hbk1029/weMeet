@@ -26,7 +26,7 @@ TCPClientMediator::TCPClientMediator() {
 }
 
 void TCPClientMediator::setServerAddr(const char* ip, unsigned short port) {
-    if (auto* tcp = dynamic_cast<TCPClient*>(m_INet.get())) {
+    if (auto* tcp = static_cast<TCPClient*>( m_INet.get())) {
         tcp->setServerAddr(ip, port);
     }
 }

@@ -15,6 +15,10 @@ UDPClient::UDPClient(INetMediator* mediator)
 // 初始化 UDP socket：创建、设置选项、绑定随机端口、启动接收线程
 bool UDPClient::initNet()
 {
+    WORD version = MAKEWORD(2, 2);
+    WSADATA data = {};
+    if (WSAStartup(version, &data) != 0) return false;
+
     // 1. 创建 UDP socket
     m_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (m_sock == INVALID_SOCKET) {
@@ -112,4 +116,5 @@ void UDPClient::uninitNet()
         closesocket(m_sock);
         m_sock = INVALID_SOCKET;
     }
+    WSACleanup();
 }

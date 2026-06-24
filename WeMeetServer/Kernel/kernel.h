@@ -25,7 +25,7 @@ typedef void (Kernel::*ProtocolHandler)(const char* data, int len, int sockfd);
 class Kernel {
 public:
     unique_ptr<TCPServer> m_pTcpServer;
-    unique_ptr<UdpRelay> m_pUdpRelay;
+    unique_ptr<UDPServer> m_pUdpServer;
     MySQL m_sql;
     ProtocolHandler m_protocol[_DEF_PROTOCOL_COUNT];
     map<int, int> m_mapIdToSockfd;

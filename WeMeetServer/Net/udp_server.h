@@ -1,5 +1,5 @@
-#ifndef UDP_RELAY_H
-#define UDP_RELAY_H
+﻿#pragma once
+
 
 #include <map>
 #include <vector>
@@ -21,16 +21,16 @@ struct SsrcEntry {
 // UdpRelay：基于 SSRC 路由表的 UDP 纯转发器
 // - 接收客户端 RTP 包，解析 SSRC，查表后转发给同会议的其他成员
 // - 服务器不编码/解码媒体，仅 recvfrom→sendto 纯转发
-class UdpRelay
+class UDPServer
 {
 public:
-    UdpRelay();
-    ~UdpRelay();
+    UDPServer();
+    ~UDPServer();
 
     // 启动 UDP 监听，绑定指定端口，创建转发线程
-    bool start(unsigned short port);
+    bool initNet(unsigned short port);
     // 停止转发，关闭 socket，等待线程退出
-    void stop();
+    void uninitNet();
 
     // 添加一条 SSRC 路由（客户端开始推流时调用）
     void addSsrc(const SsrcEntry& entry);

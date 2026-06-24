@@ -10,19 +10,6 @@ using namespace std;
 
 class TCPServer {
 public:
-    int m_listenfd;
-    int m_epfd;
-    unique_ptr<ThreadPool> m_pThreadPool;
-    function<void(const char*, int, int)> m_recvCallback;
-    function<void(int)> m_disCallback;
-    mutex m_lock;
-    unordered_map<int, vector<char>> m_sendBuf;
-    unordered_map<int, vector<char>> m_recvBuf;
-    unordered_map<int, size_t> m_recvLen;
-    set<int> m_sendingFds;
-    set<int> m_readingFds;  // 防止同一 socket 的 deal_recv 被提交两次
-
-public:
     TCPServer(function<void(const char*, int, int)> recvCallback,
               function<void(int)> disCallback);
     ~TCPServer();
@@ -42,4 +29,17 @@ public:
     void deal_recv(int sockfd, int epfd);
     void deal_send(int sockfd, int epfd);
     void update_event(int sockfd, int epfd);
+
+private:
+    int m_listenfd = -1;
+    int m_epfd = -1;
+    unique_ptr<ThreadPool> m_pThreadPool;
+    function<void(const char*, int, int)> m_recvCallback;
+    function<void(int)> m_disCallback;
+    mutex m_lock;
+    unordered_map<int, vector<char>> m_sendBuf;
+    unordered_map<int, vector<char>> m_recvBuf;
+    unordered_map<int, size_t> m_recvLen;
+    set<int> m_sendingFds;
+    set<int> m_readingFds;  // 防止同一 socket 的 deal_recv 被提交两次
 };

@@ -5,7 +5,7 @@ CONFIG -= qt
 
 SOURCES += \
     Net/tcp_server.cpp \
-    Net/udp_relay.cpp \
+    Net/udp_server.cpp \
     MySQL/mysql.cpp \
     Kernel/kernel.cpp \
     Task/task.cpp \
@@ -15,7 +15,7 @@ SOURCES += \
 HEADERS += \
     Net/def.h \
     Net/tcp_server.h \
-    Net/udp_relay.h \
+    Net/udp_server.h \
     MySQL/mysql.h \
     Kernel/kernel.h \
     Task/task.h \

@@ -42,6 +42,7 @@ TCPServer::TCPServer(function<void(const char*, int, int)> recvCallback,
 
 TCPServer::~TCPServer()
 {
+    uninitNet();
 }
 
 bool TCPServer::initNet()
@@ -142,7 +143,7 @@ int TCPServer::ep_init(int listen_fd)
 void TCPServer::ev_loop()
 {
     epoll_event ready_events[_DEF_EPOLL_SIZE];
-    while(!m_pThreadPool->m_thread_shutdown) {
+    while(!m_pThreadPool->isShutdown()) {
         int ready_num = epoll_wait(m_epfd, ready_events, _DEF_EPOLL_SIZE, 1000);
         if(ready_num > 0) {
             for(int i = 0; i < ready_num; i++) {
