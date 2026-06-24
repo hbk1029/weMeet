@@ -37,7 +37,7 @@ AudioCapture::AudioCapture(QObject *parent)
         || obtainedSpec.channels != 1 || obtainedSpec.format != AUDIO_S16LSB) {
         qWarning() << "[AUDIO_IN] SDL 协商参数与预期不符: expected 48000/S16/1/960"
                    << "got" << obtainedSpec.freq << "/" << obtainedSpec.format
-                   << "/" << (int)obtainedSpec.channels << "/" << obtainedSpec.samples;
+                   << "/" << static_cast<int>(obtainedSpec.channels) << "/" << obtainedSpec.samples;
     }
 }
 

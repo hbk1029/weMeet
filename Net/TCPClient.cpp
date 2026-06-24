@@ -80,7 +80,7 @@ void TCPClient::recvData() {
 			}
 		}
 		//成功接收, 把数据转发到中介者类
-		m_INetMedia->transmitData(recvBuf.data(), offset, (long)m_sock);
+		m_INetMedia->transmitData(recvBuf.data(), offset);
 	}
 	m_isRunning = 0; //确保退出循环后标记为停止
 }

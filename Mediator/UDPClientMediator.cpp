@@ -9,17 +9,18 @@
 UDPClientMediator::UDPClientMediator()
 {
     m_INet = std::make_unique<UDPClient>(this);
-    m_pUDPClient = static_cast<UDPClient*>(m_INet.get());
 }
 
 UDPClientMediator::~UDPClientMediator() { closeNet(); }
 
 unsigned short UDPClientMediator::localPort() const {
-    return m_pUDPClient ? m_pUDPClient->localPort() : 0;
+    auto* udp = static_cast<UDPClient*>(m_INet.get());
+    return udp ? udp->localPort() : 0;
 }
 
 void UDPClientMediator::setServerAddr(const char* ip, unsigned short port) {
-    if (m_pUDPClient) m_pUDPClient->setServerAddr(ip, port);
+    auto* udp = static_cast<UDPClient*>(m_INet.get());
+    if (udp) udp->setServerAddr(ip, port);
 }
 
 bool UDPClientMediator::openNet() {
@@ -37,11 +38,11 @@ bool UDPClientMediator::sendData(const char* data, int len, long to) {
     bool ok = m_INet->sendData(data, len, to);
 
     // RTCP 统计：记录发送（仅 RTP 包，不记录 RTCP 包自己）
-    if (ok && m_pRtcpManager && len >= 12 && !isRtcpPacket(reinterpret_cast<const unsigned char*>(data), len)) {
-        unsigned int ssrc = readRtpSsrc(reinterpret_cast<const unsigned char*>(data), len);
-        unsigned int ts   = readRtpTs(reinterpret_cast<const unsigned char*>(data), len);
-        if (ssrc > 0) {
-            m_pRtcpManager->recordSent(ssrc, len, ts);
+    const auto* raw = reinterpret_cast<const unsigned char*>(data);
+    if (ok && m_pRtcpManager && len >= 12 && !RtpPacketer::isRtcp(raw, len)) {
+        RtpHeader hdr = RtpPacketer::readHeader(raw, len);
+        if (hdr.ssrc > 0) {
+            m_pRtcpManager->recordSent(hdr.ssrc, len, hdr.timestamp);
         }
     }
     return ok;
@@ -56,78 +57,87 @@ static unsigned int recvTimeMs()
     return static_cast<unsigned int>(ms);
 }
 
-// 收到原始 UDP 数据：RTP 解包 → 按 PT 路由到回调
-void UDPClientMediator::transmitData(const char* data, int len, long from) {
-    Q_UNUSED(from);
+// === 跨线程安全设计 ===
+// 收包线程：仅拷贝 + 排队，不碰任何业务状态
+// 主线程：  处理全部 RTP/RTCP 逻辑。两个线程之间只有 Qt 事件队列传递数据，零共享状态、零锁。
+//
+// 收包线程 (transmitData)           主线程 (processUdpPacket)
+// ─────────────────────            ──────────────────────────
+// recvfrom → 拷贝数据 →              解包 → 统计 → 丢包检测
+// invokeMethod(排队) ──────→           → 按 SSRC 路由回调
+// 立即返回                             → 音频/视频解码排队
 
+void UDPClientMediator::transmitData(const char* data, int len) {
     if (len < 12) return;
 
-    const unsigned char* raw = reinterpret_cast<const unsigned char*>(data);
+    // 收包线程捕获到达时刻（RTCP 抖动计算需要尽量靠近 recvfrom）
     unsigned int nowMs = recvTimeMs();
 
+    // 拷贝数据 + 排队到主线程。主线程处理所有业务逻辑
+    QMetaObject::invokeMethod(this, "processUdpPacket", Qt::QueuedConnection,
+                              Q_ARG(QByteArray, QByteArray(data, len)),
+                              Q_ARG(uint, nowMs));
+}
+
+void UDPClientMediator::processUdpPacket(QByteArray data, uint recvMs) {
+    const unsigned char* raw = reinterpret_cast<const unsigned char*>(data.constData());
+    int len = data.size();
+
     // RTCP 包 → 交给 RtcpManager 处理
-    if (isRtcpPacket(raw, len)) {
+    if (RtpPacketer::isRtcp(raw, len)) {
         if (m_pRtcpManager) {
-            m_pRtcpManager->handleRtcp(raw, len, nowMs);
+            m_pRtcpManager->handleRtcp(raw, len, recvMs);
         }
         return;
     }
 
+    // 一次解析 RTP 包头（统计和丢包检测共用，后续 unpack 内部也会复用）
+    RtpHeader hdr = RtpPacketer::readHeader(raw, len);
+
+    // 接收端统计
+    if (m_pRtcpManager && hdr.ssrc > 0) {
+        m_pRtcpManager->recordReceived(hdr.ssrc, hdr.seq, len, hdr.timestamp, recvMs, hdr.pt);
+    }
+
+    // 视频丢包检测
+    unsigned short firstLost = 0, count = 0;
+    if (m_pRtpRetrans && m_lossCallback && hdr.ssrc > 0 && hdr.pt != PT_OPUS
+        && m_pRtpRetrans->checkLoss(hdr.ssrc, hdr.seq, firstLost, count)) {
+        m_lossCallback(hdr.ssrc, firstLost, count);
+    }
+
     // RTP 解包 → 按 PT 路由
-    RtpPacket pkt = m_packeter.unpack(raw, len);
-
-    // 接收端统计（无论分片是否收齐，都记录原始包的序号/大小）
-    if (m_pRtcpManager) {
-        unsigned int ssrc = readRtpSsrc(raw, len);
-        unsigned short seq = readRtpSeq(raw, len);
-        unsigned int ts = readRtpTs(raw, len);
-        unsigned char pt = readRtpPt(raw, len);
-        if (ssrc > 0) {
-            m_pRtcpManager->recordReceived(ssrc, seq, len, ts, nowMs, pt);
-        }
-    }
-
-    // 视频丢包检测：检测到丢包 → 向发送端请求 IDR（比 NACK 碎片重传更可靠）
-    if (m_pRtpRetrans && m_lossCallback) {
-        unsigned int ssrc = readRtpSsrc(raw, len);
-        unsigned char pt = readRtpPt(raw, len);
-        unsigned short seq = readRtpSeq(raw, len);
-        unsigned short firstLost = 0, count = 0;
-        if (ssrc > 0 && pt != PT_OPUS
-            && m_pRtpRetrans->checkLoss(ssrc, seq, firstLost, count)) {
-            m_lossCallback(ssrc, firstLost, count);
-        }
-    }
+    RtpPacket pkt = RtpPacketer::unpack(raw, len, m_fuABuffers);
 
     if (pkt.payload.isEmpty()) return;  // FU-A 分片尚未收齐
 
     // 反算采集时间戳 ms（发送端统一用 captureMs*rate 生成 RTP ts）
-    unsigned int rtpTs = pkt.timestamp;
+    unsigned int rtpTs = pkt.header.timestamp;
     qint64 captureMs = 0;
-    if (pkt.pt == PT_OPUS)
+    if (pkt.header.pt == PT_OPUS)
         captureMs = rtpTs / 48;        // 48000Hz 时钟
-    else if (pkt.pt == PT_H264 || pkt.pt == PT_SCREEN)
+    else if (pkt.header.pt == PT_H264 || pkt.header.pt == PT_SCREEN)
         captureMs = rtpTs / 90;        // 90000Hz 时钟
 
     ++m_recvCount;
 
-    auto it = m_ssrcMap.find(pkt.ssrc);
+    auto it = m_ssrcMap.find(pkt.header.ssrc);
     if (it == m_ssrcMap.end()) {
-        // SSRC 未注册：缓冲等待（修复 B 加入时 UDP 包先于 TCP MEMBER_INFO 到达的竞态）
-        auto& q = m_pendingPackets[pkt.ssrc];
-        if ((int)q.size() < kMaxPendingPerSsrc && m_pendingTotal < kMaxPendingTotal) {
-            q.push_back({pkt.payload, pkt.pt, pkt.seq, captureMs, nowMs});
+        // SSRC 未注册：缓冲等待（B 加入时 UDP 包先于 TCP MEMBER_INFO 到达）
+        auto& q = m_pendingPackets[pkt.header.ssrc];
+        if (q.size() < kMaxPendingPerSsrc && m_pendingTotal < kMaxPendingTotal) {
+            q.push_back({pkt.payload, pkt.header.pt, pkt.header.seq, captureMs, recvMs});
             ++m_pendingTotal;
             if (m_recvCount <= 5)
-                TRACE("UDP_RECV ssrc=%u pt=%d buffered (q=%d/total=%d)", pkt.ssrc, pkt.pt, (int)q.size(), m_pendingTotal);
+                TRACE("UDP_RECV ssrc=%u pt=%d buffered (q=%zu/total=%zu)", pkt.header.ssrc, pkt.header.pt, q.size(), m_pendingTotal);
         }
         return;
     }
 
-    if (pkt.pt == PT_OPUS && it->second.onAudio) {
-        it->second.onAudio(pkt.ssrc, pkt.payload, captureMs, pkt.seq);
-    } else if ((pkt.pt == PT_H264 || pkt.pt == PT_SCREEN) && it->second.onVideo) {
-        it->second.onVideo(pkt.ssrc, pkt.payload, captureMs, pkt.seq);
+    if (pkt.header.pt == PT_OPUS && it->second.onAudio) {
+        it->second.onAudio(pkt.header.ssrc, pkt.payload, captureMs, pkt.header.seq);
+    } else if ((pkt.header.pt == PT_H264 || pkt.header.pt == PT_SCREEN) && it->second.onVideo) {
+        it->second.onVideo(pkt.header.ssrc, pkt.payload, captureMs, pkt.header.seq);
     }
 }
 
@@ -168,7 +178,7 @@ void UDPClientMediator::registerSsrc(unsigned int ssrc, RtpCallback audioCb, Rtp
 
 void UDPClientMediator::unregisterSsrc(unsigned int ssrc) {
     m_ssrcMap.erase(ssrc);
-    m_packeter.cleanSsrc(ssrc);
+    m_fuABuffers.erase(ssrc);
     // 清理该 SSRC 的待处理缓冲
     auto pit = m_pendingPackets.find(ssrc);
     if (pit != m_pendingPackets.end()) {

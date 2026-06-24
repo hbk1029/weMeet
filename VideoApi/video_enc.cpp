@@ -175,7 +175,7 @@ void VideoEnc::slot_encode(QImage img)
 
     // sws_scale：QImage.constBits() 直接作为 RGB 输入源，省掉了原先的 cvtColor BGR→RGB
     const uint8_t* srcData[1] = { img.constBits() };
-    int srcStride[1] = { (int)img.bytesPerLine() };
+    int srcStride[1] = { img.bytesPerLine() };
 
     sws_scale(m_pSwsCtx, srcData, srcStride, 0, m_height,
               m_pVideoFrame->data, m_pVideoFrame->linesize);

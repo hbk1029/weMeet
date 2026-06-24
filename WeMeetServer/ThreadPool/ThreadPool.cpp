@@ -122,7 +122,7 @@ void ThreadPool::monitorLoop() {
             lock.unlock();
 
             printf("info [alive %d] [busy %d] [idle %d] [B/A %.2f%%] [A/M %.2f%%]\n",
-                   alive, busy, idle, (double)busy / alive * 100, (double)alive / m_thread_max * 100);
+                   alive, busy, idle, static_cast<double>(busy) / alive * 100, static_cast<double>(alive) / m_thread_max * 100);
 
             // 扩容
             if (task_count >= idle || busy > 0.7 * alive) {

@@ -90,7 +90,7 @@ void UDPClient::recvData()
         }
         // 转发有效数据到中介者
         if (m_INetMedia && ret > 0) {
-            m_INetMedia->transmitData(buf.data(), ret, 0);
+            m_INetMedia->transmitData(buf.data(), ret);
         }
     }
 }

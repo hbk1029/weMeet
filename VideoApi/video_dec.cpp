@@ -132,7 +132,7 @@ void VideoDec::processQueue()
             // YUV → RGB32
             QImage rgbImage(width, height, QImage::Format_RGB32);
             uint8_t* dstData[1] = { rgbImage.bits() };
-            int dstLinesize[1] = { (int)rgbImage.bytesPerLine() };
+            int dstLinesize[1] = { rgbImage.bytesPerLine() };
 
             sws_scale(m_pSwsCtx,
                       m_pDecFrame->data, m_pDecFrame->linesize,

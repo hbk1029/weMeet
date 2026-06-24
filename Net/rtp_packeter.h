@@ -11,44 +11,52 @@ enum RtpPT : unsigned char {
     PT_SCREEN = 98
 };
 
-// 一个 RTP 包（解包后返回）
-struct RtpPacket {
-    unsigned int ssrc;
+// 解析后的 RTP 包头（不含载荷）
+struct RtpHeader {
+    bool     marker;
     unsigned char  pt;
     unsigned short seq;
     unsigned int timestamp;
-    bool     marker;
+    unsigned int ssrc;
+};
+
+// 一个 RTP 包（解包后返回）
+struct RtpPacket {
+    RtpHeader header;
     QByteArray payload;
 };
 
-// RTP 封包/解包 + FU-A 分片/重组
+// FU-A 分片重组缓冲（一个 SSRC 对应一个）
+struct FuABuffer {
+    QList<QByteArray> fragments;
+    unsigned short startSeq = 0;
+};
+
+// RTP 封包/解包 — 纯静态工具类
 class RtpPacketer
 {
 public:
-    // 封包：输入编码payload，输出1个或多个RTP包（H.264 > MTU时FU-A分片）
+    // 一次解析 RTP 包头全部字段（大小端转换在此统一处理）
+    static RtpHeader readHeader(const unsigned char* data, int len);
+
+    // 封包：编码负载 → RTP 包列表（H.264 > MTU 时 FU-A 分片）
     static QList<QByteArray> pack(
         const unsigned char* payload, int payloadLen,
-        unsigned int ssrc, unsigned char pt,
+        unsigned char pt,
         unsigned short& seq, unsigned int timestamp,
-        unsigned short mtu = 1400);  // 标准MTU避免IP分片：6分片→1包，有效丢包率82%→25%
+        unsigned int ssrc,
+        unsigned short mtu = 1400);
 
-    // 解包：输入原始UDP数据，输出完整帧（FU-A收齐后返回）
-    RtpPacket unpack(const unsigned char* data, int len);
+    // 解包：原始 UDP 数据 → 完整编码帧（FU-A 分片由调用方的 fuABuffers 重组）
+    static RtpPacket unpack(const unsigned char* data, int len,
+                            map<unsigned int, FuABuffer>& fuABuffers);
 
-    // 清理指定SSRC的分片缓冲（远端退出时调用）
-    void cleanSsrc(unsigned int ssrc);
+    // RTP/RTCP 判别：PT 200-204 为 RTCP
+    static bool isRtcp(const unsigned char* data, int len) {
+        return len >= 2 && (data[1] & 0x7F) >= 200 && (data[1] & 0x7F) <= 204;
+    }
 
-private:
-    struct FuABuffer {
-        QList<QByteArray> fragments;
-        unsigned short startSeq = 0;
-    };
-    map<unsigned int, FuABuffer> m_fuABuffers;
-
-    static void writeRtpHeader(unsigned char* buf, unsigned char pt, bool marker,
-                               unsigned short seq, unsigned int timestamp, unsigned int ssrc);
-    static void readRtpHeader(const unsigned char* buf, unsigned char& pt, bool& marker,
-                              unsigned short& seq, unsigned int& timestamp, unsigned int& ssrc);
+    RtpPacketer() = delete;
 
     static constexpr int RTP_HEADER_SIZE = 12;
 };

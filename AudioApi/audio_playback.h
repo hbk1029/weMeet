@@ -81,7 +81,7 @@ private:
     // FEC 统计计数器
     int m_fecRecovered = 0;   // 成功恢复的丢包帧数
     int m_silenceInserted = 0; // 无法恢复时插入的静音帧数
-    static constexpr int kMaxQueueSize = 15;
+    static constexpr size_t kMaxQueueSize = 15;
     static constexpr int kPreBufTarget = 5;
     static constexpr int kFrameSizeBytes = 960 * sizeof(int16_t);
     static constexpr int kFrameDurationMs = 20;

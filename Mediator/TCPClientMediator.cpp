@@ -19,8 +19,8 @@ bool TCPClientMediator::sendData(const char* data, int len, long to) {
     return m_INet->sendData(data, len, to);
 }
 //转发数据
-void TCPClientMediator::transmitData(const char* data, int len, long from) {
-    Q_EMIT sig_dealData(data, len, from);
+void TCPClientMediator::transmitData(const char* data, int len) {
+    Q_EMIT sig_dealData(data, len);
 }
 
 TCPClientMediator::TCPClientMediator() {

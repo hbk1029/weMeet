@@ -462,7 +462,7 @@ bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
 
     // ④ 超前 → 暂存
     if (diff > hi) {
-        while ((int)m_heldFrames.size() >= kMaxHeldFrames)
+        while (m_heldFrames.size() >= kMaxHeldFrames)
             m_heldFrames.pop_front();
         HeldFrame hf;
         hf.img = img;
@@ -936,9 +936,9 @@ void MeetingDialog::mixAudioFrames(QByteArray localPcm)
     int16_t *mixedPtr = reinterpret_cast<int16_t*>(mixed.data());
 
     for (int i = 0; i < frameSamples; i++) {
-        double sum = localPtr ? (double)localPtr[i] : 0.0;
-        for (int r = 0; r < remoteCount; r++) sum += (double)remotePtrs[r][i];
-        mixedPtr[i] = (int16_t)(tanh(sum / 32768.0) * 32767.0);
+        double sum = localPtr ? static_cast<double>(localPtr[i]) : 0.0;
+        for (int r = 0; r < remoteCount; r++) sum += static_cast<double>(remotePtrs[r][i]);
+        mixedPtr[i] = static_cast<int16_t>(tanh(sum / 32768.0) * 32767.0);
     }
 
     m_pMediaRecorder->writeAudioFrame(mixed);

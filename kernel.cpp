@@ -192,14 +192,14 @@ void Kernel::initRtcpManager()
         m_pRtcpManager->registerLocalStream(m_ssrcAudio, RTCP_STREAM_CAMERA, 0);  // 音频不调码率
 
     // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
-    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
-    udp->setRtcpManager(m_pRtcpManager.get());
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    mediator->setRtcpManager(m_pRtcpManager.get());
 
     // 视频丢包检测 → 向发送端请求 IDR（比 NACK 分片重传更可靠，尤其 FU-A 帧）
     m_pRtpRetrans.reset(new RtpRetrans());
     m_pRtpRetrans->setUdpMediator(m_pUdpMediator.get());
-    udp->setRtpRetrans(m_pRtpRetrans.get());
-    udp->setLossCallback([this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
+    mediator->setRtpRetrans(m_pRtpRetrans.get());
+    mediator->setLossCallback([this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
         // 查找丢失 SSRC 对应的 userId
         auto it = m_ssrcToUserId.find(ssrc);
         if (it == m_ssrcToUserId.end() || !m_pTcpMediator) return;
@@ -235,8 +235,8 @@ void Kernel::cleanupRtcp()
     }
     //从UDPClientMediator移除RTCP管理器
     if (m_pUdpMediator) {
-        auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
-        udp->setRtcpManager(nullptr);
+        auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+        mediator->setRtcpManager(nullptr);
     }
     if (m_pRtcpManager) {
         if (m_pMeetingDlg) m_pMeetingDlg->setRtcpManager(nullptr);
@@ -247,11 +247,11 @@ void Kernel::cleanupRtcp()
 void Kernel::ensureUdpReady()
 {
     if (!m_pUdpMediator || m_udpLocalPort) return;
-    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    udp->setServerAddr(serverAddrUtf8.constData(), 8081);
-    if (udp->openNet()) {
-        m_udpLocalPort = udp->localPort();
+    mediator->setServerAddr(serverAddrUtf8.constData(), 8081);
+    if (mediator->openNet()) {
+        m_udpLocalPort = mediator->localPort();
     } else {
         qDebug() << "[Kernel] UDP openNet failed, audio/video will use TCP fallback";
     }
@@ -261,7 +261,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
                                  unsigned int ssrcScreen, unsigned int userId)
 {
     if (!m_pUdpMediator || !m_pMeetingDlg || !ssrcAudio) return;
-    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
 
     m_ssrcToUserId[ssrcAudio]  = userId;
     m_ssrcToUserId[ssrcCamera] = userId;
@@ -278,7 +278,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
             m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(payload, captureMs, ssrc, seq);
         }
     };
-    udp->registerSsrc(ssrcAudio, audioCb, nullptr);
+    mediator->registerSsrc(ssrcAudio, audioCb, nullptr);
 
     if (ssrcCamera) {
         auto camCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
@@ -291,7 +291,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
                 }
             }
         };
-        udp->registerSsrc(ssrcCamera, nullptr, camCb);
+        mediator->registerSsrc(ssrcCamera, nullptr, camCb);
         // 注册后重置解码器，确保首帧为关键帧
         if (m_pMeetingDlg) {
             VideoDec* dec = m_pMeetingDlg->getVideoDecoder();
@@ -318,7 +318,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
                 }
             }
         };
-        udp->registerSsrc(ssrcScreen, nullptr, screenCb);
+        mediator->registerSsrc(ssrcScreen, nullptr, screenCb);
         // 注册后重置解码器，确保首帧为关键帧
         if (m_pMeetingDlg) {
             VideoDec* dec = m_pMeetingDlg->getVideoDecoderScreen();
@@ -336,10 +336,10 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     }
 }
 
-void Kernel::dealMeetingIdrRequest(const char* data, int len, long from)
+void Kernel::dealMeetingIdrRequest(const char* data, int len)
 {
-    Q_UNUSED(from);
-    if (len < (int)sizeof(_STRU_MEETING_IDR_REQUEST)) return;
+
+    if (len < static_cast<int>(sizeof(_STRU_MEETING_IDR_REQUEST))) return;
     auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
     if (!m_pMeetingDlg) return;
     if (req->videoSource == 0) {
@@ -366,20 +366,20 @@ void Kernel::sendNack(unsigned int ssrc, unsigned short firstLost, unsigned shor
 }
 
 // NACK 丢包重传请求处理：收到对端 NACK，从环形缓冲查包并重发
-void Kernel::dealMeetingNackRq(const char* data, int len, long from)
+void Kernel::dealMeetingNackRq(const char* data, int len)
 {
-    Q_UNUSED(from);
-    if (len < (int)sizeof(_STRU_MEETING_NACK_RQ)) return;
+
+    if (len < static_cast<int>(sizeof(_STRU_MEETING_NACK_RQ))) return;
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;
 
     if (!m_pRtpRetrans || !m_pUdpMediator) return;
-    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
 
     for (unsigned short i = 0; i < nack->count; i++) {
         unsigned short lostSeq = nack->firstLostSeq + i;
         QByteArray pkt = m_pRtpRetrans->findPacket(nack->ssrc, lostSeq);
         if (!pkt.isEmpty()) {
-            udp->sendData(pkt.constData(), pkt.size(), 0);
+            mediator->sendData(pkt.constData(), pkt.size(), 0);
             TRACE("NACK_RESEND ssrc=%u seq=%u len=%d", nack->ssrc, lostSeq, pkt.size());
         }
     }
@@ -395,11 +395,11 @@ void Kernel::slot_rtcpTick()
         return;
     }
 
-    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
 
     // RTCP 发送回调：直接通过 UDP 发出
-    RtcpSendFunc sendFunc = [udp](const unsigned char* data, int len) {
-        udp->sendData(reinterpret_cast<const char*>(data), len, 0);
+    RtcpSendFunc sendFunc = [mediator](const unsigned char* data, int len) {
+        mediator->sendData(reinterpret_cast<const char*>(data), len, 0);
     };
 
     // 1. 发送 SR（每个本地 SSRC）
@@ -479,7 +479,7 @@ unsigned int Kernel::generateSsrc() {
 }
 
 //处理注册回复
-void Kernel::dealRegisterRs(const char* data, int len, long from) {
+void Kernel::dealRegisterRs(const char* data, int len) {
     qDebug()<<__func__;
     //拆包
     _STRU_REGISTER_RS* rs = (_STRU_REGISTER_RS*)data;
@@ -499,7 +499,7 @@ void Kernel::dealRegisterRs(const char* data, int len, long from) {
     }
 }
 //处理登录回复
-void Kernel::dealLoginRs(const char* data, int len, long from) {
+void Kernel::dealLoginRs(const char* data, int len) {
     qDebug()<<__func__;
     //拆包
     _STRU_LOGIN_RS* rs = (_STRU_LOGIN_RS*)data;
@@ -532,7 +532,7 @@ void Kernel::dealLoginRs(const char* data, int len, long from) {
     }
 }
 //处理用户信息
-void Kernel::dealFriendInfo(const char* data, int len, long from) {
+void Kernel::dealFriendInfo(const char* data, int len) {
     qDebug()<<__func__;
     //拆包
     _STRU_FRIEND_INFO* info = (_STRU_FRIEND_INFO*)data;
@@ -563,7 +563,7 @@ void Kernel::dealFriendInfo(const char* data, int len, long from) {
     }
 }
 //处理添加好友回复
-void Kernel::dealAddFriendRs(const char* data, int len, long from) {
+void Kernel::dealAddFriendRs(const char* data, int len) {
     qDebug()<<__func__;
     _STRU_ADD_FRIEND_RS* rs = (_STRU_ADD_FRIEND_RS*)data;
     switch (rs->result) {
@@ -593,7 +593,7 @@ void Kernel::dealAddFriendRs(const char* data, int len, long from) {
     }
 }
 
-void Kernel::dealFriendRequestNotify(const char* data, int len, long from) {
+void Kernel::dealFriendRequestNotify(const char* data, int len) {
     _STRU_FRIEND_REQUEST_NOTIFY* notify = (_STRU_FRIEND_REQUEST_NOTIFY*)data;
     TRACE("FRIEND_REQUEST_NOTIFY recv requestId=%d fromId=%d fromName=%s",
           notify->requestId, notify->fromId, notify->fromName);
@@ -708,7 +708,7 @@ void Kernel::slot_switchAccount(QString tel)
     slot_loginData(tel, pass);
 }
 
-void Kernel::slot_dealData(const char* data, int len, long from)
+void Kernel::slot_dealData(const char* data, int len)
 {
     packType type = *(int*)data;
     // 仅对高频类型（音频/视频）抽样记录，避免日志爆炸
@@ -721,7 +721,7 @@ void Kernel::slot_dealData(const char* data, int len, long from)
     if(index >= 0 && index < _DEF_PROTOCOL_COUNT){
         ProtocolHandler handler = m_protocol[index];
         if(handler){
-            (this->*handler)(data, len, from);
+            (this->*handler)(data, len);
         }
     }
 }
@@ -769,7 +769,7 @@ void Kernel::slot_addFriendItem()
 }
 
 //处理创建会议回复
-void Kernel::dealMeetingCreateRs(const char* data, int len, long from) {
+void Kernel::dealMeetingCreateRs(const char* data, int len) {
     qDebug()<<__func__;
     _STRU_MEETING_CREATE_RS* rs = (_STRU_MEETING_CREATE_RS*)data;
     if (rs->result == 0) {
@@ -784,7 +784,7 @@ void Kernel::dealMeetingCreateRs(const char* data, int len, long from) {
 }
 
 //处理加入会议回复
-void Kernel::dealMeetingJoinRs(const char* data, int len, long from) {
+void Kernel::dealMeetingJoinRs(const char* data, int len) {
     qDebug()<<__func__;
     _STRU_MEETING_JOIN_RS* rs = (_STRU_MEETING_JOIN_RS*)data;
     if (rs->result == 0) {
@@ -803,8 +803,8 @@ void Kernel::dealMeetingJoinRs(const char* data, int len, long from) {
 }
 
 //处理新成员加入通知
-void Kernel::dealMeetingJoinNotify(const char* data, int len, long from) {
-    Q_UNUSED(len); Q_UNUSED(from);
+void Kernel::dealMeetingJoinNotify(const char* data, int len) {
+    Q_UNUSED(len);
     _STRU_MEETING_JOIN_NOTIFY* notify = (_STRU_MEETING_JOIN_NOTIFY*)data;
     TRACE("JOIN_NOTIFY userId=%d userName=%s dlg=%d", notify->userId, notify->userName, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg) {
@@ -819,7 +819,7 @@ void Kernel::dealMeetingJoinNotify(const char* data, int len, long from) {
 }
 
 //处理成员退出通知
-void Kernel::dealMeetingExitNotify(const char* data, int len, long from) {
+void Kernel::dealMeetingExitNotify(const char* data, int len) {
     qDebug()<<__func__;
     _STRU_MEETING_EXIT_NOTIFY* notify = (_STRU_MEETING_EXIT_NOTIFY*)data;
     if (!m_pMeetingDlg) return;
@@ -837,12 +837,12 @@ void Kernel::dealMeetingExitNotify(const char* data, int len, long from) {
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
         // 清理远端 RTP 流
         if (m_pUdpMediator && notify->userId > 0) {
-            auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+            auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
             for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
                 if (it->second == notify->userId) {
                     // 同时清理 RTCP 远端统计
                     if (m_pRtcpManager) m_pRtcpManager->unregisterRemoteStream(it->first);
-                    udp->unregisterSsrc(it->first);
+                    mediator->unregisterSsrc(it->first);
                     it = m_ssrcToUserId.erase(it);
                 } else {
                     ++it;
@@ -853,8 +853,8 @@ void Kernel::dealMeetingExitNotify(const char* data, int len, long from) {
 }
 
 //处理会议聊天通知
-void Kernel::dealMeetingChatNotify(const char* data, int len, long from) {
-    Q_UNUSED(len); Q_UNUSED(from);
+void Kernel::dealMeetingChatNotify(const char* data, int len) {
+    Q_UNUSED(len);
     _STRU_MEETING_CHAT_NOTIFY* notify = (_STRU_MEETING_CHAT_NOTIFY*)data;
     TRACE("CHAT_NOTIFY userId=%d userName=%s content=%s dlg=%d", notify->userId, notify->userName, notify->content, (m_pMeetingDlg!=nullptr));
     if (m_pMeetingDlg) {
@@ -863,8 +863,8 @@ void Kernel::dealMeetingChatNotify(const char* data, int len, long from) {
 }
 
 //处理会议成员信息
-void Kernel::dealMeetingMemberInfo(const char* data, int len, long from) {
-    Q_UNUSED(len); Q_UNUSED(from);
+void Kernel::dealMeetingMemberInfo(const char* data, int len) {
+    Q_UNUSED(len);
     _STRU_MEETING_MEMBER_INFO* info = (_STRU_MEETING_MEMBER_INFO*)data;
     TRACE("MEMBER_INFO userId=%d userName=%s isCreator=%d ssrcAudio=%u dlg=%d",
           info->userId, info->userName, info->isCreator, info->ssrcAudio, (m_pMeetingDlg!=nullptr));
@@ -1017,9 +1017,9 @@ void Kernel::slot_sendUserChat(int friendId, const QString& content)
 }
 
 //处理私聊通知（服务端转发来的消息）
-void Kernel::dealUserChatNotify(const char* data, int len, long from)
+void Kernel::dealUserChatNotify(const char* data, int len)
 {
-    Q_UNUSED(len); Q_UNUSED(from);
+    Q_UNUSED(len);
     _STRU_USER_CHAT_NOTIFY* notify = (_STRU_USER_CHAT_NOTIFY*)data;
     if (!m_userChatDlgs.contains(notify->senderId)) {
         // 对方主动发消息过来，自动打开聊天窗口
@@ -1030,18 +1030,18 @@ void Kernel::dealUserChatNotify(const char* data, int len, long from)
         QString::fromUtf8(notify->content));
 }
 
-bool Kernel::sendRtpPacket(const QByteArray& data, unsigned int ssrc, unsigned char pt,
-                            unsigned short& seq, unsigned int ts)
+bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,
+                            unsigned short& seq, unsigned int ts, unsigned int ssrc)
 {
     if (!m_pUdpMediator || m_udpLocalPort == 0) return false;
-    auto* udp = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
     unsigned short startSeq = seq;
     QList<QByteArray> pkts = RtpPacketer::pack(
         reinterpret_cast<const unsigned char*>(data.constData()), data.size(),
-        ssrc, pt, seq, ts);
+        pt, seq, ts, ssrc);
     for (int i = 0; i < pkts.size(); i++) {
         const auto& pkt = pkts[i];
-        udp->sendData(pkt.constData(), pkt.size(), 0);
+        mediator->sendData(pkt.constData(), pkt.size(), 0);
         if (m_pRtpRetrans) {
             m_pRtpRetrans->storePacket(ssrc, startSeq + i, pkt);
         }
@@ -1055,21 +1055,21 @@ void Kernel::slot_meetingAudio(QByteArray data) {
 
     qint64 captureMs = m_pMeetingDlg ? m_pMeetingDlg->audioCaptureMs() : 0;
     unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
-    if (sendRtpPacket(data, m_ssrcAudio, PT_OPUS, m_audioSeq, audioTs)) return;
+    if (sendRtpPacket(data, PT_OPUS, m_audioSeq, audioTs, m_ssrcAudio)) return;
 
     _STRU_MEETING_AUDIO_RQ rq;
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     rq.dataLen = len;
-    if (len > (int)sizeof(rq.data)) return;
+    if (len > static_cast<int>(sizeof(rq.data))) return;
     memcpy(rq.data, data.constData(), len);
-    int sendLen = (int)(sizeof(rq) - sizeof(rq.data) + len);
+    int sendLen = static_cast<int>(sizeof(rq) - sizeof(rq.data) + len);
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sendLen, 0);
 }
 
 //处理会议音频接收
-void Kernel::dealMeetingAudioNotify(const char* data, int len, long from) {
-    Q_UNUSED(from);
+void Kernel::dealMeetingAudioNotify(const char* data, int len) {
+
     _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
     m_audioRecvCount++;
     if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback() && rq->dataLen > 0) {
@@ -1107,7 +1107,7 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
             : m_pMeetingDlg->cameraCaptureMs())
         : 0;
     unsigned int ts = static_cast<unsigned int>(captureMs * 90);
-    if (sendRtpPacket(data, ssrc, pt, seq, ts)) return;
+    if (sendRtpPacket(data, pt, seq, ts, ssrc)) return;
 
     // 降级：走 TCP
     int len = data.size();
@@ -1126,9 +1126,9 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
 }
 
 //处理会议视频接收（根据 videoSource 分流到不同解码器）
-void Kernel::dealMeetingVideoNotify(const char* data, int len, long from)
+void Kernel::dealMeetingVideoNotify(const char* data, int len)
 {
-    Q_UNUSED(from);
+
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
     if (!m_pMeetingDlg) return;
     m_videoRecvCount++;
@@ -1158,9 +1158,9 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len, long from)
 }
 
 //处理删除好友回复
-void Kernel::dealDeleteFriendRs(const char* data, int len, long from) {
+void Kernel::dealDeleteFriendRs(const char* data, int len) {
     Q_UNUSED(len);
-    Q_UNUSED(from);
+
     qDebug()<<__func__;
     _STRU_DELETE_FRIEND_RS* rs = (_STRU_DELETE_FRIEND_RS*)data;
     if (rs->result == 0) {
@@ -1175,9 +1175,9 @@ void Kernel::dealDeleteFriendRs(const char* data, int len, long from) {
 }
 
 //处理好友状态推送
-void Kernel::dealFriendStatusNotify(const char* data, int len, long from) {
+void Kernel::dealFriendStatusNotify(const char* data, int len) {
     Q_UNUSED(len);
-    Q_UNUSED(from);
+
     _STRU_FRIEND_STATUS_NOTIFY* notify = (_STRU_FRIEND_STATUS_NOTIFY*)data;
     if (m_mapIdToFriendItem.count(notify->userId) > 0) {
         FriendItem* item = m_mapIdToFriendItem[notify->userId];
@@ -1204,9 +1204,9 @@ void Kernel::slot_fetchPendingRequests() {
 }
 
 //处理获取好友请求列表回复
-void Kernel::dealGetFriendRequestsRs(const char* data, int len, long from) {
+void Kernel::dealGetFriendRequestsRs(const char* data, int len) {
     Q_UNUSED(len);
-    Q_UNUSED(from);
+
     qDebug() << __func__;
     _STRU_GET_FRIEND_REQUESTS_RS* rs = (_STRU_GET_FRIEND_REQUESTS_RS*)data;
     m_pendingRequests.clear();
@@ -1217,9 +1217,9 @@ void Kernel::dealGetFriendRequestsRs(const char* data, int len, long from) {
 }
 
 //处理好友请求操作回复
-void Kernel::dealFriendRequestActionRs(const char* data, int len, long from) {
+void Kernel::dealFriendRequestActionRs(const char* data, int len) {
     Q_UNUSED(len);
-    Q_UNUSED(from);
+
     qDebug() << __func__;
     _STRU_FRIEND_REQUEST_ACTION_RS* rs = (_STRU_FRIEND_REQUEST_ACTION_RS*)data;
     if (rs->result == 0) {
@@ -1302,8 +1302,8 @@ void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
 }
 
 // ---- 处理被踢通知 ----
-void Kernel::dealMeetingKickNotify(const char* data, int len, long from) {
-    Q_UNUSED(len); Q_UNUSED(from);
+void Kernel::dealMeetingKickNotify(const char* data, int len) {
+    Q_UNUSED(len);
     _STRU_MEETING_KICK_NOTIFY* notify = (_STRU_MEETING_KICK_NOTIFY*)data;
     Q_UNUSED(notify);
     qDebug() << __func__ << "meetingId=" << notify->meetingId;
@@ -1318,8 +1318,8 @@ void Kernel::dealMeetingKickNotify(const char* data, int len, long from) {
 }
 
 // ---- 处理禁言通知 ----
-void Kernel::dealMeetingMuteNotify(const char* data, int len, long from) {
-    Q_UNUSED(len); Q_UNUSED(from);
+void Kernel::dealMeetingMuteNotify(const char* data, int len) {
+    Q_UNUSED(len);
     _STRU_MEETING_MUTE_NOTIFY* notify = (_STRU_MEETING_MUTE_NOTIFY*)data;
     TRACE("MUTE_NOTIFY meetingId=%d userId=%d isMuted=%d myId=%d dlg=%d",
           notify->meetingId, notify->userId, notify->isMuted, m_myId, m_pMeetingDlg != nullptr);
@@ -1334,8 +1334,8 @@ void Kernel::dealMeetingMuteNotify(const char* data, int len, long from) {
 }
 
 // ---- 处理被其他登录踢下线通知 ----
-void Kernel::dealForceLogoutNotify(const char* data, int len, long from) {
-    Q_UNUSED(data); Q_UNUSED(len); Q_UNUSED(from);
+void Kernel::dealForceLogoutNotify(const char* data, int len) {
+    Q_UNUSED(data); Q_UNUSED(len);
     TRACE("FORCE_LOGOUT_NOTIFY received, returning to login");
     // 用 singleShot 延迟执行：避免在协议分发回调中嵌套事件循环导致崩溃
     QTimer::singleShot(0, this, [this]() {

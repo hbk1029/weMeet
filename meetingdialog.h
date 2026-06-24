@@ -167,7 +167,7 @@ private:
         qint64 heldSinceMs = 0;
     };
     std::deque<HeldFrame> m_heldFrames;
-    static constexpr int kMaxHeldFrames = 12;
+    static constexpr size_t kMaxHeldFrames = 12;
     static constexpr int kHeldTimeoutMs = 1000;
     // 音频停滞检测
     qint64 m_lastAudioPos = 0;

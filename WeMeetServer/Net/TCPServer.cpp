@@ -235,7 +235,7 @@ void TCPServer::deal_send(int sockfd, int epfd)
             lock_guard<mutex> lock(m_lock);
             auto it = m_sendBuf.find(sockfd);
             if (it != m_sendBuf.end()) {
-                if(send_len == (int)buf.size()) {
+                if(send_len == static_cast<int>(buf.size())) {
                     if (it->second.size() == buf.size()) {
                         m_sendBuf.erase(it);
                     } else {
@@ -351,7 +351,7 @@ void TCPServer::deal_recv(int sockfd, int epfd)
                 expect_len = pack_len;
                 buf.erase(buf.begin(), buf.begin() + sizeof(int));
             }
-            if(expect_len > 0 && buf.size() >= (size_t)expect_len) {
+            if(expect_len > 0 && buf.size() >= expect_len) {
                 int pack_len = expect_len;
                 m_recvCallback(buf.data(), pack_len, sockfd);
                 buf.erase(buf.begin(), buf.begin() + pack_len);

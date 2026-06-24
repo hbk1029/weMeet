@@ -16,12 +16,12 @@ public:
 	//发送数据
 	virtual bool sendData(const char* data, int len, long to) = 0;
 	//转发数据
-    virtual void transmitData(const char* data, int len, long from) = 0;
+    virtual void transmitData(const char* data, int len) = 0;
 
 protected:
     std::unique_ptr<INet> m_INet;
 
 signals:
     //发送数据的信号
-    void sig_dealData(const char* data, int len, long from);
+    void sig_dealData(const char* data, int len);
 };

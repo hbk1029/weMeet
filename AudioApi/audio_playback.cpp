@@ -35,14 +35,14 @@ AudioPlayback::AudioPlayback(QObject *parent)
         return;
     }
     qDebug() << "[AUDIO_OUT] 设备已打开: freq=" << obtainedSpec.freq
-             << "channels=" << (int)obtainedSpec.channels
+             << "channels=" << static_cast<int>(obtainedSpec.channels)
              << "samples=" << obtainedSpec.samples
              << "format=" << obtainedSpec.format;
     if (obtainedSpec.samples != 960 || obtainedSpec.freq != 48000
         || obtainedSpec.channels != 1 || obtainedSpec.format != AUDIO_S16LSB) {
         qWarning() << "[AUDIO_OUT] SDL 协商参数与预期不符: expected 48000/S16/1/960"
                    << "got" << obtainedSpec.freq << "/" << obtainedSpec.format
-                   << "/" << (int)obtainedSpec.channels << "/" << obtainedSpec.samples;
+                   << "/" << static_cast<int>(obtainedSpec.channels) << "/" << obtainedSpec.samples;
     }
 
     // 创建 Opus 解码器，解码后 PCM 直接入队播放
@@ -72,7 +72,7 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
     int qsz = 0;
     {
         lock_guard<mutex> lck(audio->m_mutex);
-        qsz = (int)audio->m_playbackQueue.size();
+        qsz = static_cast<int>(audio->m_playbackQueue.size());
 
         // 预缓冲阶段：缓冲不足时不播放，用静音填充避免爆破音
         if (!audio->m_isBuffered) {
@@ -189,7 +189,7 @@ void AudioPlayback::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned 
     m_rxCount++;
     if (m_rxCount <= 3 || m_rxCount % 100 == 0) {
         int qsz;
-        { lock_guard<mutex> lck(m_mutex); qsz = (int)m_playbackQueue.size(); }
+        { lock_guard<mutex> lck(m_mutex); qsz = static_cast<int>(m_playbackQueue.size()); }
         TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld ssrc=%u seq=%u gap=%d thread=%lu",
               m_rxCount, data.size(), qsz, captureMs, ssrc, seq, gap, GetCurrentThreadId());
     }
@@ -204,7 +204,7 @@ void AudioPlayback::slot_playAudioFrame(QByteArray recvBuffer, qint64 captureMs)
     if (!m_running) return;
     lock_guard<mutex> lck(m_mutex);
     // 队列无上限会导致延迟持续累积，超过阈值丢弃最旧帧
-    while ((int)m_playbackQueue.size() >= kMaxQueueSize) {
+    while (m_playbackQueue.size() >= kMaxQueueSize) {
         m_playbackQueue.pop_front();
     }
     AudioFrame frame;
@@ -216,7 +216,7 @@ void AudioPlayback::slot_playAudioFrame(QByteArray recvBuffer, qint64 captureMs)
     m_enqCount++;
     if (m_enqCount <= 5 || m_enqCount % 100 == 0)
         TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld ssrc=%u isOpen=%d",
-              m_enqCount, (int)m_playbackQueue.size(), captureMs, m_pendingSsrc, (int)m_running);
+              m_enqCount, static_cast<int>(m_playbackQueue.size()), captureMs, m_pendingSsrc, (m_running ? 1 : 0));
     // 通知 MeetingDialog：远端解码 PCM + SSRC → 录制多路混音
     Q_EMIT sig_remotePcmForMix(recvBuffer, m_pendingSsrc, captureMs);
 }

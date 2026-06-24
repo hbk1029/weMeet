@@ -17,7 +17,7 @@
 #include"chat_dialog.h"
 
 class Kernel;
-typedef void (Kernel::*ProtocolHandler)(const char* data, int len, long from);
+typedef void (Kernel::*ProtocolHandler)(const char* data, int len);
 
 class Kernel : public QObject
 {
@@ -33,47 +33,47 @@ public:
     //初始化数组
     void setProtocol();
     //处理注册回复
-    void dealRegisterRs(const char* data, int len, long from);
+    void dealRegisterRs(const char* data, int len);
     //处理登录回复
-    void dealLoginRs(const char* data, int len, long from);
+    void dealLoginRs(const char* data, int len);
     //处理用户信息
-    void dealFriendInfo(const char* data, int len, long from);
+    void dealFriendInfo(const char* data, int len);
     //处理添加好友回复
-    void dealAddFriendRs(const char* data, int len, long from);
+    void dealAddFriendRs(const char* data, int len);
     //处理好友请求通知
-    void dealFriendRequestNotify(const char* data, int len, long from);
+    void dealFriendRequestNotify(const char* data, int len);
     //处理音频帧接收
-    void dealMeetingAudioNotify(const char* data, int len, long from);
+    void dealMeetingAudioNotify(const char* data, int len);
     //处理视频帧接收
-    void dealMeetingVideoNotify(const char* data, int len, long from);
+    void dealMeetingVideoNotify(const char* data, int len);
     //处理创建会议回复
-    void dealMeetingCreateRs(const char* data, int len, long from);
+    void dealMeetingCreateRs(const char* data, int len);
     //处理加入会议回复
-    void dealMeetingJoinRs(const char* data, int len, long from);
+    void dealMeetingJoinRs(const char* data, int len);
     //处理新成员加入通知
-    void dealMeetingJoinNotify(const char* data, int len, long from);
+    void dealMeetingJoinNotify(const char* data, int len);
     //处理成员退出通知
-    void dealMeetingExitNotify(const char* data, int len, long from);
+    void dealMeetingExitNotify(const char* data, int len);
     //处理会议聊天通知
-    void dealMeetingChatNotify(const char* data, int len, long from);
+    void dealMeetingChatNotify(const char* data, int len);
     //处理私聊通知
-    void dealUserChatNotify(const char* data, int len, long from);
+    void dealUserChatNotify(const char* data, int len);
     //处理会议成员信息
-    void dealMeetingMemberInfo(const char* data, int len, long from);
+    void dealMeetingMemberInfo(const char* data, int len);
     //处理被踢通知
-    void dealMeetingKickNotify(const char* data, int len, long from);
+    void dealMeetingKickNotify(const char* data, int len);
     //处理禁言通知
-    void dealMeetingMuteNotify(const char* data, int len, long from);
+    void dealMeetingMuteNotify(const char* data, int len);
     //处理被其他登录踢下线通知
-    void dealForceLogoutNotify(const char* data, int len, long from);
+    void dealForceLogoutNotify(const char* data, int len);
     //处理删除好友回复
-    void dealDeleteFriendRs(const char* data, int len, long from);
+    void dealDeleteFriendRs(const char* data, int len);
     //处理好友状态推送
-    void dealFriendStatusNotify(const char* data, int len, long from);
+    void dealFriendStatusNotify(const char* data, int len);
     //处理获取好友请求列表回复
-    void dealGetFriendRequestsRs(const char* data, int len, long from);
+    void dealGetFriendRequestsRs(const char* data, int len);
     //处理好友请求操作回复
-    void dealFriendRequestActionRs(const char* data, int len, long from);
+    void dealFriendRequestActionRs(const char* data, int len);
 signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
@@ -131,17 +131,17 @@ private:
     void cleanupRtcp();           // 退出/结束会议时清理 RTCP
     void ensureUdpReady();
     void sendJoinMeetingRequest(int meetingCode);
-    bool sendRtpPacket(const QByteArray& data, unsigned int ssrc, unsigned char pt,
-                       unsigned short& seq, unsigned int ts);  // RTP 封包+UDP发送，失败返回false需TCP降级
+    bool sendRtpPacket(const QByteArray& data, unsigned char pt,
+                       unsigned short& seq, unsigned int ts, unsigned int ssrc);
     void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);
-    void dealMeetingIdrRequest(const char* data, int len, long from);  // IDR 关键帧请求处理
-    void dealMeetingNackRq(const char* data, int len, long from);     // NACK 丢包重传处理
+    void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
+    void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
     void sendNack(unsigned int ssrc, unsigned short firstLost, unsigned short count);  // 发送 NACK 请求
 
 
 public slots:
     void slot_closeProcess();
-    void slot_dealData(const char* data, int len, long from);
+    void slot_dealData(const char* data, int len);
     void slot_registerData(QString name, QString tel, QString pass);
     void slot_loginData(QString tel, QString pass);
     void slot_addFriendItem();

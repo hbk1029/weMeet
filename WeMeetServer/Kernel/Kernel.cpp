@@ -1009,7 +1009,7 @@ void Kernel::dealMeetingAudioRq(const char* data, int len, int sockfd) {
 
 void Kernel::dealMeetingVideoRq(const char* data, int len, int sockfd) {
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
-    //cout << "video meetingId=" << rq->meetingId << " map_has=" << (m_mapMeetingMembers.count(rq->meetingId) ? "yes" : "no") << " count=" << (m_mapMeetingMembers.count(rq->meetingId) ? (int)m_mapMeetingMembers[rq->meetingId].size() : 0) << endl;
+    //cout << "video meetingId=" << rq->meetingId << " map_has=" << (m_mapMeetingMembers.count(rq->meetingId) ? "yes" : "no") << " count=" << (m_mapMeetingMembers.count(rq->meetingId) ? static_cast<int>(m_mapMeetingMembers[rq->meetingId].size()) : 0) << endl;
     broadcastToMeeting(rq->meetingId, data, len, sockfd);
 }
 
@@ -1305,7 +1305,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
 // IDR 关键帧请求转发：新加入者 → 已有成员
 void Kernel::dealMeetingIdrRequest(const char* data, int len, int sockfd)
 {
-    if (len < (int)sizeof(_STRU_MEETING_IDR_REQUEST)) return;
+    if (len < static_cast<int>(sizeof(_STRU_MEETING_IDR_REQUEST))) return;
     lock_guard<mutex> lock(m_mutex);
     auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
     auto it = m_mapIdToSockfd.find(req->targetUserId);
@@ -1320,7 +1320,7 @@ void Kernel::dealMeetingIdrRequest(const char* data, int len, int sockfd)
 // NACK 丢包重传转发：接收端 → 发送端（通过 SSRC 查找目标 userId）
 void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
 {
-    if (len < (int)sizeof(_STRU_MEETING_NACK_RQ)) return;
+    if (len < static_cast<int>(sizeof(_STRU_MEETING_NACK_RQ))) return;
     lock_guard<mutex> lock(m_mutex);
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;
 

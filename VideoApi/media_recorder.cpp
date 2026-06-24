@@ -20,7 +20,7 @@ MediaRecorder::MediaRecorder(QObject *parent)
 
 MediaRecorder::~MediaRecorder()
 {
-    qDebug() << "[MediaRecorder] 析构, isRecording=" << (int)m_isRecording.load();
+    qDebug() << "[MediaRecorder] 析构, isRecording=" << (m_isRecording.load() ? 1 : 0);
 
     if (m_isRecording.load()) {
         QMetaObject::invokeMethod(this, "slot_stopRecording",
@@ -150,7 +150,7 @@ void MediaRecorder::slot_writeAudioFrame(QByteArray pcmData)
     if (!m_isRecording.load() || !m_pAudioEncCtx || !m_pAudioFrame) {
         if (++m_audioSkipCount <= 5)
             TRACE("MEDIA_REC 音频跳过 #%d isRec=%d enc=%p frame=%p",
-                  m_audioSkipCount, (int)m_isRecording.load(),
+                  m_audioSkipCount, m_isRecording.load() ? 1 : 0,
                   (void*)m_pAudioEncCtx, (void*)m_pAudioFrame);
         return;
     }
@@ -233,7 +233,7 @@ void MediaRecorder::slot_writeVideoFrame(QImage image)
         src = src.scaled(m_recWidth, m_recHeight, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
     const uint8_t *srcData[1] = { src.constBits() };
-    int srcStride[1] = { (int)src.bytesPerLine() };
+    int srcStride[1] = { src.bytesPerLine() };
 
     sws_scale(m_pSwsCtx, srcData, srcStride, 0, m_recHeight,
               m_pVideoFrame->data, m_pVideoFrame->linesize);
