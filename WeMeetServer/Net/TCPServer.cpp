@@ -286,7 +286,7 @@ void TCPServer::deal_send(int sockfd, int epfd)
 
 void TCPServer::deal_recv(int sockfd, int epfd)
 {
-    int& expect_len = m_recvLen[sockfd];
+    size_t& expect_len = m_recvLen[sockfd];
     vector<char>& buf = m_recvBuf[sockfd];
     while (1) {
         char tmp[_DEF_BUFFER_SIZE];

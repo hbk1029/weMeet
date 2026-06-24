@@ -68,7 +68,7 @@ bool Kernel::startServer() {
     //连接服务器
     char host[] = _DEF_DB_IP;
     char user[] = _DEF_DB_USER;
-    char pass[] = _DEF_DB_PWD;
+    const char* pass = _DEF_DB_PWD;
     char db[] = _DEF_DB_NAME;
 
     if (!m_sql.ConnectMysql(host, user, pass, db)) {
