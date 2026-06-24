@@ -32,7 +32,7 @@ public:
 
     // UDP 端口 & 服务端地址
     unsigned short localPort() const;
-    void setServerAddr(const char* ip, unsigned short port);
+    void setServerAddr(const char* ip, unsigned short port) override;
 
     // RTP 回调注册：每个 SSRC 注册音频+视频回调，pt 字段自动路由
     void registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb);

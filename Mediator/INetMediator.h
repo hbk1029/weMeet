@@ -15,6 +15,8 @@ public:
 	virtual void closeNet() = 0;
 	//发送数据
 	virtual bool sendData(const char* data, int len) = 0;
+	//设置服务端地址
+	virtual void setServerAddr(const char* ip, unsigned short port) = 0;
 	//转发数据
     virtual void transmitData(const char* data, int len) = 0;
 

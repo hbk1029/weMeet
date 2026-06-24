@@ -104,7 +104,7 @@ Kernel::Kernel(QObject *parent) :
     m_pUdpMediator = std::make_unique<UDPClientMediator>();
     m_serverIP = loadServerIP();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    dynamic_cast<TCPClientMediator*>(m_pTcpMediator.get())->setServerAddr(serverAddrUtf8.constData(), _DEF_SERVER_PORT);
+    m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), _DEF_SERVER_PORT);
     m_ssrcAudio  = generateSsrc();
     m_ssrcCamera = generateSsrc();
     m_ssrcScreen = generateSsrc();

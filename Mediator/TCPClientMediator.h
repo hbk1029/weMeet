@@ -16,5 +16,5 @@ public:
     //转发数据
     void transmitData(const char* data, int len) override;
     //设置服务端 IP（覆盖 _DEF_SERVER_IP）
-    void setServerAddr(const char* ip, unsigned short port);
+    void setServerAddr(const char* ip, unsigned short port) override;
 };
