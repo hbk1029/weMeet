@@ -45,7 +45,7 @@ QPushButton:hover { background: #D3D4D9; }</string>
    </item>
    <item>
     <widget class="QTableWidget" name="tw_files">
-     <property name="selectionMode"><enum>QAbstractItemView::SingleSelection</enum></property>
+     <property name="selectionMode"><enum>QAbstractItemView::ExtendedSelection</enum></property>
      <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
      <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
      <property name="showGrid"><bool>false</bool></property>
@@ -66,6 +66,13 @@ QHeaderView::section { background: #F5F6FA; border: none; border-bottom: 1px sol
      <column>
       <property name="text"><string>时间</string></property>
      </column>
+    </widget>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="cb_selectAll">
+     <property name="text"><string>全选</string></property>
+     <property name="enabled"><bool>true</bool></property>
+     <property name="styleSheet"><string>QCheckBox { font-size: 13px; color: #666; font-family: Microsoft YaHei; spacing: 6px; }</string></property>
     </widget>
    </item>
    <item>

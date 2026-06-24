@@ -19,10 +19,12 @@ public:
 private slots:
     void slot_refresh();
     void slot_playFile();
-    void slot_deleteFile();
+    void slot_deleteSelected();
+    void slot_selectAll(bool checked);
     void slot_contextMenu(const QPoint& pos);
 
 private:
+    int selectedCount() const;
     Ui::RecordingFilesDialog* ui;
     QString m_recordsDir;
 };
