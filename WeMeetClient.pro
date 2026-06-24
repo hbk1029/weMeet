@@ -75,6 +75,7 @@ SOURCES += \
     logindialog.cpp \
     meetingdialog.cpp \
     recording_files_dialog.cpp \
+    stats_collector.cpp \
     chat_dialog.cpp \
     chat_bubble_delegate.cpp \
     AudioApi/vad/webrtc_vad.c \
@@ -118,7 +119,8 @@ HEADERS += \
     VideoApi/opengl_render.h \
     VideoApi/video_enc.h \
     VideoApi/screen_share.h \
-    VideoApi/media_recorder.h
+    VideoApi/media_recorder.h \
+    stats_collector.h
 
 FORMS += \
     addfrienddialog.ui \

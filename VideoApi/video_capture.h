@@ -33,7 +33,8 @@ signals:
     void sig_localPreviewFrame(QImage img);  // 本地预览，绕过 H.264 色度丢失
 
 public slots:
-    void slot_getVideoFrame();  // 定时采集 → 人脸检测 → 萌拍 → 编码 → 发射信号
+    void slot_getVideoFrame();  // 采集定时器(20ms高频)：抓帧→人脸检测→萌拍→存m_latestFrame→发射预览
+    void slot_encodeTick();     // 编码定时器(40ms节拍)：取最新帧→H.264编码→发射视频帧
     void slot_openCamera();       // 打开摄像头
     void slot_closeCamera();      // 关闭摄像头
     // 网络层丢帧后触发：强制下一帧为 IDR，修复接收端参考链断裂
@@ -54,7 +55,9 @@ private slots:
     void slot_startTimerInThread();  // 在 Worker 线程中启动定时器
 
 private:
-    QTimer *m_pCaptureTimer;
+    QTimer *m_pCaptureTimer;   // 采集定时器 20ms（高频抓帧）
+    QTimer *m_pEncodeTimer;    // 编码定时器 40ms（固定节拍 25fps）
+    QImage m_latestFrame;      // 采集→编码 解耦缓冲（只存最新帧）
     cv::VideoCapture m_cap;
 
     //人脸检测 & 萌拍
@@ -72,9 +75,6 @@ private:
     atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;
 
-    // 帧率控制
-    QElapsedTimer m_encodeTimer;
-    static constexpr int kFrameIntervalMs = 1000 / FRAME_RATE;  // 25fps → 40ms
 };
 
 #endif // VIDEO_CAPTURE_H

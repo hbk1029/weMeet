@@ -218,7 +218,7 @@ void AudioPlayback::slot_playAudioFrame(QByteArray recvBuffer, qint64 captureMs)
         TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld ssrc=%u isOpen=%d",
               m_enqCount, (int)m_playbackQueue.size(), captureMs, m_pendingSsrc, (int)m_running);
     // 通知 MeetingDialog：远端解码 PCM + SSRC → 录制多路混音
-    Q_EMIT sig_remotePcmForMix(recvBuffer, m_pendingSsrc);
+    Q_EMIT sig_remotePcmForMix(recvBuffer, m_pendingSsrc, captureMs);
 }
 
 #endif // USE_SDL2

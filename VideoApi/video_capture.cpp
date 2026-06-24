@@ -21,6 +21,8 @@ VideoCapture::VideoCapture(QObject *parent) : QObject(parent),
             this, &VideoCapture::sig_videoFrame);
 #endif
 
+    m_pEncodeTimer = nullptr;  // slot_startTimerInThread 中创建
+
     // 将采集编码全部移到 Worker 线程，主线程仅处理 UI 信号
     m_pWorkerThread = new QThread(this);
     m_pWorkerThread->setObjectName("VideoCaptureThread");
@@ -34,6 +36,9 @@ VideoCapture::~VideoCapture()
     if (m_pCaptureTimer) {
         m_pCaptureTimer->stop();
     }
+    if (m_pEncodeTimer) {
+        m_pEncodeTimer->stop();
+    }
     if (m_pWorkerThread) {
         m_pWorkerThread->quit();
         m_pWorkerThread->wait(3000);
@@ -45,6 +50,11 @@ void VideoCapture::slot_startTimerInThread()
     // 在 Worker 线程中创建定时器，确保定时器事件在正确线程触发
     m_pCaptureTimer = new QTimer(this);
     connect(m_pCaptureTimer, &QTimer::timeout, this, &VideoCapture::slot_getVideoFrame);
+
+    // 编码定时器：固定节拍 40ms(25fps)，独立于采集，业界标准做法
+    m_pEncodeTimer = new QTimer(this);
+    m_pEncodeTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_pEncodeTimer, &QTimer::timeout, this, &VideoCapture::slot_encodeTick);
 }
 
 //摄像头采集 → 人脸检测 → 萌拍 → H.264编码 → 发射信号（全部在 Worker 线程）
@@ -101,13 +111,16 @@ void VideoCapture::slot_getVideoFrame()
     }
     Q_EMIT sig_localPreviewFrame(localImg);
 
-    // 帧率控制：距上次编码不足 kFrameIntervalMs(40ms) 则跳过，保证 25fps 均匀输出
-    if (!m_encodeTimer.isValid() || m_encodeTimer.elapsed() >= kFrameIntervalMs) {
-        if (!m_encodeTimer.isValid()) m_encodeTimer.start();
-        else m_encodeTimer.restart();
-        m_pVideoEncoder->slot_encode(localImg);
-        m_frameCount++;
-    }
+    // 采集→编码解耦：存入最新帧，由编码定时器独立节拍消费
+    m_latestFrame = localImg;
+}
+
+// 编码定时器回调：固定 40ms 节拍消费最新采集帧 → H.264 编码 → 发射视频帧
+void VideoCapture::slot_encodeTick()
+{
+    if (m_latestFrame.isNull()) return;
+    m_pVideoEncoder->slot_encode(m_latestFrame);
+    m_frameCount++;
 }
 
 void VideoCapture::slot_openCamera()
@@ -122,12 +135,14 @@ void VideoCapture::slot_openCamera()
     FaceDetector::FaceDetectInit();
     // 强制下一帧为 IDR，确保切换源后解码器能立即同步 SPS/PPS
     if (m_pVideoEncoder) m_pVideoEncoder->slot_requestKeyFrame();
-    if (m_pCaptureTimer) m_pCaptureTimer->start(20);  // 50fps 高频采集，编码器内部限 15fps
+    if (m_pCaptureTimer) m_pCaptureTimer->start(20);   // 20ms 高频采集（不编码）
+    if (m_pEncodeTimer)  m_pEncodeTimer->start(40);    // 40ms 固定节拍编码 → 25fps
 }
 
 void VideoCapture::slot_closeCamera()
 {
     if (m_pCaptureTimer) m_pCaptureTimer->stop();
+    if (m_pEncodeTimer)  m_pEncodeTimer->stop();
     if (m_cap.isOpened()) {
         m_cap.release();
     }

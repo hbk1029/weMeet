@@ -52,7 +52,7 @@ public:
 
 signals:
     // 远端解码 PCM → MeetingDialog 录制混音（携带 SSRC 区分多路说话者）
-    void sig_remotePcmForMix(QByteArray pcm, unsigned int ssrc);
+    void sig_remotePcmForMix(QByteArray pcm, unsigned int ssrc, qint64 captureMs);
 
 public slots:
     // captureMs 由信号携带（消除 m_pendingCaptureMs 竞态），音视频同步+录制混音

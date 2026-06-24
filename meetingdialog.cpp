@@ -5,6 +5,7 @@
 #include "Net/rtcp_manager.h"
 #include "tracelog.h"
 #include "qt_utils.h"
+#include "stats_collector.h"
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDebug>
@@ -181,6 +182,13 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     initAudioPipe();
     initVideoPipe();
     initMeetingLayout();
+
+    if (StatsCollector::isEnabled()) {
+        QString path = QString("C:/temp/stats_%1_%2.jsonl")
+            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"))
+            .arg(QCoreApplication::applicationPid());
+        StatsCollector::instance()->startSession(path);
+    }
 }
 
 void MeetingDialog::initAudioPipe()
@@ -220,7 +228,7 @@ void MeetingDialog::initAudioPipe()
             this, &MeetingDialog::mixAudioFrames);
     if (m_pAudioPlay) {
         connect(m_pAudioPlay.get(), &AudioPlayback::sig_remotePcmForMix, this,
-                [this](QByteArray data, unsigned int ssrc) {
+                [this](QByteArray data, unsigned int ssrc, qint64 /*captureMs*/) {
             auto& buf = m_remoteAudioBufs[ssrc];
             buf.pcm = data;
             buf.lastUpdateMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
@@ -228,6 +236,14 @@ void MeetingDialog::initAudioPipe()
     }
     // 入会即开采集（保障录制有音频），静音按钮仅控制网络上报
     m_pAudioCap->start();
+
+    // ──── StatsCollector 接线 ────
+    if (StatsCollector::isEnabled()) {
+        connect(this, &MeetingDialog::sig_meetingAudio,
+                StatsCollector::instance(), &StatsCollector::onAudioSent);
+        connect(m_pAudioPlay.get(), &AudioPlayback::sig_remotePcmForMix,
+                StatsCollector::instance(), &StatsCollector::onAudioRecv);
+    }
 }
 
 void MeetingDialog::initVideoPipe()
@@ -308,6 +324,16 @@ void MeetingDialog::initVideoPipe()
     // 本地摄像头预览 → 画中画（QImage 直通，绕过 H.264 色度丢失）
     connect(m_pVideoCap.get(), &VideoCapture::sig_localPreviewFrame,
             m_pVideoWriteLocal.get(), &OpenGLRender::slot_updateFrame);
+
+    // ──── StatsCollector 接线 ────
+    if (StatsCollector::isEnabled()) {
+        connect(this, &MeetingDialog::sig_videoFrame,
+                StatsCollector::instance(), &StatsCollector::onVideoSent);
+        connect(m_pVideoDec.get(), &VideoDec::sig_decodedFrame,
+                StatsCollector::instance(), &StatsCollector::onCameraFrameRecv);
+        connect(m_pVideoDecScreen.get(), &VideoDec::sig_decodedFrame,
+                StatsCollector::instance(), &StatsCollector::onScreenFrameRecv);
+    }
 
 }
 
@@ -690,6 +716,7 @@ void MeetingDialog::on_pb_send_clicked()
 void MeetingDialog::on_pb_exit_clicked()
 {
     m_pTimer->stop();
+    if (StatsCollector::isEnabled()) StatsCollector::instance()->stopSession();
     // 正在录制则自动停止
     if (m_pMediaRecorder->isRecording()) {
         m_pMediaRecorder->stopRecording();
