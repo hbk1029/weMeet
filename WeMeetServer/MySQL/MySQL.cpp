@@ -38,6 +38,7 @@ bool MySQL::SelectMysql(char* szSql, int nColumn, list<string>& lst)
             lst.push_back( record[i] );
         }
     }
+    mysql_free_result(results);
     return true;
 }
 
@@ -50,6 +51,15 @@ bool MySQL::UpdateMysql(char *szsql)
         return false;
     }
     return true;
+}
+
+string MySQL::Escape(const string& input)
+{
+    if (input.empty()) return "";
+    string out(input.size() * 2 + 1, '\0');
+    mysql_real_escape_string(conn, &out[0], input.c_str(), input.size());
+    out.resize(strlen(out.c_str()));
+    return out;
 }
 
 void MySQL::DisConnect()

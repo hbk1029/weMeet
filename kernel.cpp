@@ -997,6 +997,7 @@ void Kernel::slot_openChat(int friendId, const QString& friendName)
         return;
     }
     ChatDialog* dlg = new ChatDialog(friendId, friendName);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
     connect(dlg, &ChatDialog::sig_sendMessage, this, &Kernel::slot_sendUserChat);
     connect(dlg, &QDialog::finished, this, [this, friendId]() {
         m_userChatDlgs.remove(friendId);

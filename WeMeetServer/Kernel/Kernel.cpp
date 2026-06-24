@@ -141,7 +141,7 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     //校验电话号是否被注册
     _STRU_REGISTER_RS rs;
     char sql[1024] = "";
-    sprintf(sql, "select tel from t_user where tel = '%s';", rq->tel);
+    sprintf(sql, "select tel from t_user where tel = '%s';", m_sql.Escape(rq->tel).c_str());
     list<string> lstStr;
     if (!m_sql.SelectMysql(sql, 1, lstStr)) {
         cout << "查询数据库失败" << sql << endl;
@@ -155,7 +155,7 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
         return;
     }
     //校验昵称是否被注册
-    sprintf(sql, "select name from t_user where name = '%s';", rq->name);
+    sprintf(sql, "select name from t_user where name = '%s';", m_sql.Escape(rq->name).c_str());
     if (!m_sql.SelectMysql(sql, 1, lstStr)) {
         cout << "查询数据库失败" << sql << endl;
         return;
@@ -170,7 +170,7 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     string password_hash = BCrypt::generateHash(rq->pass, 12);
     //把注册数据插入数据库
     sprintf(sql, "insert into t_user (name, tel, password_hash, iconid, feeling) values ('%s', '%s', '%s', '8', '好好学习');",
-        rq->name, rq->tel, password_hash.c_str());
+        m_sql.Escape(rq->name).c_str(), m_sql.Escape(rq->tel).c_str(), password_hash.c_str());
     if (!m_sql.UpdateMysql(sql)) {
         //原因: 没连接数据库, 或者sql语句错误
         cout << "插入数据库失败:" << sql << endl;
@@ -189,7 +189,7 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
     //校验
     //电话号是否存在
     char sql[1024] = "";
-    sprintf(sql, "select password_hash, id, name from t_user where tel = '%s';", rq->tel);
+    sprintf(sql, "select password_hash, id, name from t_user where tel = '%s';", m_sql.Escape(rq->tel).c_str());
     list<string> lstStr;
     if (!m_sql.SelectMysql(sql, 3, lstStr)) {
         //没连接数据库或有语法错误
@@ -265,6 +265,7 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
 }
 
 void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
+    lock_guard<mutex> lock(m_mutex);
     _STRU_ADD_FRIEND_RQ* rq = (_STRU_ADD_FRIEND_RQ*)data;
     cout << rq->userId << " " << rq->userName << " " << rq->friendName << endl;
     _STRU_ADD_FRIEND_RS rs;
@@ -276,7 +277,8 @@ void Kernel::dealAddFriendRq(const char* data, int len, int sockfd) {
     }
     //根据昵称查找目标用户
     char sql[1024] = "";
-    sprintf(sql, "select id from t_user where name = '%s' or tel = '%s';", rq->friendName, rq->friendName);
+    sprintf(sql, "select id from t_user where name = '%s' or tel = '%s';",
+            m_sql.Escape(rq->friendName).c_str(), m_sql.Escape(rq->friendName).c_str());
     list<string> lstStr;
     if (!m_sql.SelectMysql(sql, 1, lstStr)) {
         cout << "查询数据库失败:" << sql << endl;
@@ -623,7 +625,7 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     int meetingCode = generateMeetingCode();
     char sql[512] = "";
     sprintf(sql, "insert into t_meeting (meeting_code, creator_id, creator_name) values (%d, %d, '%s');",
-            meetingCode, rq->userId, rq->userName);
+            meetingCode, rq->userId, m_sql.Escape(rq->userName).c_str());
     if (!m_sql.UpdateMysql(sql)) {
         rs.result = 1;
         m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
@@ -632,7 +634,7 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
 
     memset(sql, 0, sizeof(sql));
     sprintf(sql, "insert into t_meeting_member (meeting_id, user_id, user_name) values (%d, %d, '%s');",
-            meetingCode, rq->userId, rq->userName);
+            meetingCode, rq->userId, m_sql.Escape(rq->userName).c_str());
     if (!m_sql.UpdateMysql(sql)) {
         rs.result = 1;
         m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
@@ -723,7 +725,7 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
     else {
         memset(sql, 0, sizeof(sql));
         sprintf(sql, "insert into t_meeting_member (meeting_id, user_id, user_name) values (%d, %d, '%s');",
-                rq->meetingId, rq->userId, rq->userName);
+                rq->meetingId, rq->userId, m_sql.Escape(rq->userName).c_str());
         if (!m_sql.UpdateMysql(sql)) {
             rs.result = 1;
             m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
@@ -965,6 +967,7 @@ void Kernel::dealMeetingChatRq(const char* data, int len, int sockfd) {
 
 // 一对一私聊：接收→查库获取发送者名→点对点转发给接收者
 void Kernel::dealUserChatRq(const char* data, int len, int sockfd) {
+    lock_guard<mutex> lock(m_mutex);
     (void)len; (void)sockfd;
     _STRU_USER_CHAT_RQ* rq = (_STRU_USER_CHAT_RQ*)data;
 
@@ -1303,6 +1306,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
 void Kernel::dealMeetingIdrRequest(const char* data, int len, int sockfd)
 {
     if (len < (int)sizeof(_STRU_MEETING_IDR_REQUEST)) return;
+    lock_guard<mutex> lock(m_mutex);
     auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
     auto it = m_mapIdToSockfd.find(req->targetUserId);
     if (it != m_mapIdToSockfd.end()) {
@@ -1317,6 +1321,7 @@ void Kernel::dealMeetingIdrRequest(const char* data, int len, int sockfd)
 void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
 {
     if (len < (int)sizeof(_STRU_MEETING_NACK_RQ)) return;
+    lock_guard<mutex> lock(m_mutex);
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;
 
     // 在 m_mapMemberUdp 中查找 SSRC 对应的 userId

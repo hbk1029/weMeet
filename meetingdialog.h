@@ -178,6 +178,7 @@ private:
     QElapsedTimer m_renderClock;
     qint64 m_lastCameraRenderMs = 0;
     qint64 m_lastScreenRenderMs = 0;
+    qint64 m_lastLocalRecMs = 0;     // 本地预览录制限速（替代 static 局部变量）
     QImage m_pendingCameraImg;     // 暂存：到达太早的帧，等定时器释放
     QImage m_pendingScreenImg;
     static constexpr int kCameraFrameIntervalMs = 40;    // 25fps

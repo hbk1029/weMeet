@@ -143,7 +143,7 @@ void TCPServer::ev_loop()
 {
     epoll_event ready_events[_DEF_EPOLL_SIZE];
     while(!m_pThreadPool->m_thread_shutdown) {
-        int ready_num = epoll_wait(m_epfd, ready_events, _DEF_EPOLL_SIZE, -1);
+        int ready_num = epoll_wait(m_epfd, ready_events, _DEF_EPOLL_SIZE, 1000);
         if(ready_num > 0) {
             for(int i = 0; i < ready_num; i++) {
                 int fd = ready_events[i].data.fd;
@@ -180,7 +180,11 @@ int TCPServer::handle_accept()
     struct epoll_event ev;
     ev.events = EPOLLIN | EPOLLET | EPOLLONESHOT;
     ev.data.fd = client_fd;
-    epoll_ctl(m_epfd, EPOLL_CTL_ADD, client_fd, &ev);
+    if(epoll_ctl(m_epfd, EPOLL_CTL_ADD, client_fd, &ev) == -1) {
+        perror("epoll_ctl EPOLL_CTL_ADD error");
+        close(client_fd);
+        return -1;
+    }
     return 0;
 }
 

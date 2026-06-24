@@ -327,10 +327,9 @@ void MeetingDialog::initVideoPipe()
     // 本地摄像头预览 → 录制器（仅无远端流时启用，限 25fps 防 PTS 冲突）
     connect(m_pVideoCap.get(), &VideoCapture::sig_localPreviewFrame, this,
             [this](QImage img) {
-        static qint64 s_lastRecMs = 0;
         qint64 now = m_renderClock.elapsed();
-        if (now - s_lastRecMs < 38) return;  // ~25fps 节拍
-        s_lastRecMs = now;
+        if (now - m_lastLocalRecMs < 38) return;  // ~25fps 节拍
+        m_lastLocalRecMs = now;
         // 有远端摄像头或屏幕共享时不录本地预览（远端路径已覆盖）
         bool hasRemoteVideo = !m_pendingCameraImg.isNull() || m_hasRemoteScreen;
         if (!hasRemoteVideo) recordVideoFrame(img, false);

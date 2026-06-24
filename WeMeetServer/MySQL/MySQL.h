@@ -15,6 +15,8 @@ public:
     bool SelectMysql(char* szSql,int nColumn,list<string>& lst);
     bool UpdateMysql(char *szsql);
     void DisConnect();
+    // SQL 注入防护：转义用户输入中的特殊字符（' " \ 等）
+    string Escape(const string& input);
 
 private:
     MYSQL *conn;

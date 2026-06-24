@@ -5,7 +5,7 @@
 #define _DEF_DB_NAME                ("wechat_db")
 #define _DEF_DB_IP                  ("localhost")
 #define _DEF_DB_USER                ("root")
-#define _DEF_DB_PWD                 ("Hbk_20041029")
+#define _DEF_DB_PWD                 ( getenv("WEMEET_DB_PWD") ? getenv("WEMEET_DB_PWD") : "Hbk_20041029" )
 /*--------------------------------------*/
 
 //缓冲区大小
