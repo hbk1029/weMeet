@@ -1,4 +1,4 @@
-#include "myfacedetect.h"
+﻿#include "face_detect.h"
 #include "opencv2/objdetect.hpp"
 #include "opencv2/imgproc.hpp"
 #include <QCoreApplication>

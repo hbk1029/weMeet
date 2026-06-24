@@ -1,4 +1,4 @@
-﻿#include "logindialog.h"
+﻿#include "login_dialog.h"
 #include "kernel.h"
 #include "tracelog.h"
 #include "stats_collector.h"

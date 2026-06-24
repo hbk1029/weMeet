@@ -1,5 +1,5 @@
-﻿#include "UDPClient.h"
-#include "../Mediator/INetMediator.h"
+﻿#include "udp_client.h"
+#include "../Mediator/inet_mediator.h"
 #include <cstring>
 #include <thread>
 #include <vector>

@@ -1,11 +1,11 @@
-#ifndef FRIENDLIST_H
+﻿#ifndef FRIENDLIST_H
 #define FRIENDLIST_H
 
 #include <QWidget>
 #include <QListWidget>
 #include <QPushButton>
 #include <QLabel>
-#include "frienditem.h"
+#include "friend_item.h"
 #include <QList>
 #include <QStackedWidget>
 

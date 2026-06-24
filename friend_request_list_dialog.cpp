@@ -1,5 +1,5 @@
-#include "friendrequestlistdialog.h"
-#include "ui_friendrequestlistdialog.h"
+﻿#include "friend_request_list_dialog.h"
+#include "ui_friend_request_list_dialog.h"
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>

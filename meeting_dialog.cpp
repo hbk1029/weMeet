@@ -1,5 +1,5 @@
-#include "meetingdialog.h"
-#include "ui_meetingdialog.h"
+﻿#include "meeting_dialog.h"
+#include "ui_meeting_dialog.h"
 #include "recording_files_dialog.h"
 #include "Net/def.h"
 #include "Net/rtcp_manager.h"

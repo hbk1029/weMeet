@@ -1,5 +1,5 @@
-﻿#include "UDPClientMediator.h"
-#include "../Net/UDPClient.h"
+﻿#include "udp_client_mediator.h"
+#include "../Net/udp_client.h"
 #include "../Net/rtcp_manager.h"
 #include "../Net/rtp_retrans.h"
 #include "../tracelog.h"

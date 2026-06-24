@@ -1,4 +1,4 @@
- #include"TCPServer.h"
+﻿ #include"tcp_server.h"
 #include"def.h"
 #include<iostream>
 #include<cstring>
@@ -7,7 +7,7 @@
 #include<sys/epoll.h>
 #include<arpa/inet.h>
 #include<fstream>
-#include"../ThreadPool/ThreadPool.h"
+#include"../ThreadPool/thread_pool.h"
 using namespace std;
 
 // 从 server.conf 读取绑定 IP，失败时返回 _DEF_SERVER_IP

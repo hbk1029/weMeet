@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "INet.h"
+#include "inet.h"
 #include <string>
 
 // UDP 客户端网络层：绑定随机端口，与服务器进行 UDP 收发

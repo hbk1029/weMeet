@@ -56,24 +56,24 @@ SOURCES += \
     VideoApi/video_enc.cpp \
     VideoApi/screen_share.cpp \
     VideoApi/media_recorder.cpp \
-    Mediator/INetMediator.cpp \
-    Mediator/TCPClientMediator.cpp \
-    Net/TCPClient.cpp \
-    Net/UDPClient.cpp \
+    Mediator/inet_mediator.cpp \
+    Mediator/tcp_client_mediator.cpp \
+    Net/tcp_client.cpp \
+    Net/udp_client.cpp \
     Net/rtp_packeter.cpp \
     Net/rtcp_manager.cpp \
     Net/rtp_retrans.cpp \
-    Mediator/UDPClientMediator.cpp \
-    addfrienddialog.cpp \
-    friendrequestdialog.cpp \
-    friendrequestlistdialog.cpp \
-    myfacedetect.cpp \
-    frienditem.cpp \
-    friendlist.cpp \
+    Mediator/udp_client_mediator.cpp \
+    add_friend_dialog.cpp \
+    friend_request_dialog.cpp \
+    friend_request_list_dialog.cpp \
+    face_detect.cpp \
+    friend_item.cpp \
+    friend_list.cpp \
     kernel.cpp \
     main.cpp \
-    logindialog.cpp \
-    meetingdialog.cpp \
+    login_dialog.cpp \
+    meeting_dialog.cpp \
     recording_files_dialog.cpp \
     stats_collector.cpp \
     chat_dialog.cpp \
@@ -87,25 +87,25 @@ SOURCES += \
 
 HEADERS += \
     tracelog.h \
-    Mediator/INetMediator.h \
-    Mediator/TCPClientMediator.h \
-    Net/INet.h \
-    Net/TCPClient.h \
-    Net/UDPClient.h \
+    Mediator/inet_mediator.h \
+    Mediator/tcp_client_mediator.h \
+    Net/inet.h \
+    Net/tcp_client.h \
+    Net/udp_client.h \
     Net/rtp_packeter.h \
     Net/rtcp_manager.h \
     Net/rtp_retrans.h \
-    Mediator/UDPClientMediator.h \
+    Mediator/udp_client_mediator.h \
     Net/def.h \
-    addfrienddialog.h \
-    friendrequestdialog.h \
-    friendrequestlistdialog.h \
-    myfacedetect.h \
-    frienditem.h \
-    friendlist.h \
+    add_friend_dialog.h \
+    friend_request_dialog.h \
+    friend_request_list_dialog.h \
+    face_detect.h \
+    friend_item.h \
+    friend_list.h \
     kernel.h \
-    logindialog.h \
-    meetingdialog.h \
+    login_dialog.h \
+    meeting_dialog.h \
     recording_files_dialog.h \
     chat_dialog.h \
     chat_bubble_delegate.h \
@@ -123,13 +123,13 @@ HEADERS += \
     stats_collector.h
 
 FORMS += \
-    addfrienddialog.ui \
-    friendrequestdialog.ui \
-    friendrequestlistdialog.ui \
-    frienditem.ui \
-    friendlist.ui \
-    logindialog.ui \
-    meetingdialog.ui \
+    add_friend_dialog.ui \
+    friend_request_dialog.ui \
+    friend_request_list_dialog.ui \
+    friend_item.ui \
+    friend_list.ui \
+    login_dialog.ui \
+    meeting_dialog.ui \
     recording_files_dialog.ui \
     chat_dialog.ui
 

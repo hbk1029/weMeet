@@ -1,7 +1,7 @@
 ﻿#ifndef UDP_CLIENT_MEDIATOR_H
 #define UDP_CLIENT_MEDIATOR_H
 
-#include "INetMediator.h"
+#include "inet_mediator.h"
 #include "../Net/rtp_packeter.h"
 #include "../Net/byte_order.h"
 #include <map>

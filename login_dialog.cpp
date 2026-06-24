@@ -1,5 +1,5 @@
-#include "logindialog.h"
-#include "ui_logindialog.h"
+﻿#include "login_dialog.h"
+#include "ui_login_dialog.h"
 #include "qt_utils.h"
 #include <QMessageBox>
 #include <QDebug>

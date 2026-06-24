@@ -1,10 +1,10 @@
 ﻿#include "kernel.h"
 #include "tracelog.h"
 #include"./Net/def.h"
-#include"./Mediator/TCPClientMediator.h"
-#include"./Mediator/UDPClientMediator.h"
+#include"./Mediator/tcp_client_mediator.h"
+#include"./Mediator/udp_client_mediator.h"
 #include"./Net/rtp_packeter.h"
-#include"friendrequestlistdialog.h"
+#include"friend_request_list_dialog.h"
 #include"VideoApi/video_enc.h"
 #include"VideoApi/video_dec.h"
 #include<QSettings>
@@ -249,7 +249,7 @@ void Kernel::ensureUdpReady()
     if (!m_pUdpMediator || m_udpLocalPort) return;
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    mediator->setServerAddr(serverAddrUtf8.constData(), 8081);
+    mediator->setServerAddr(serverAddrUtf8.constData(), _DEF_UDP_RELAY_PORT);
     if (mediator->openNet()) {
         m_udpLocalPort = mediator->localPort();
     } else {

@@ -1,5 +1,5 @@
-#include "friendrequestdialog.h"
-#include "ui_friendrequestdialog.h"
+﻿#include "friend_request_dialog.h"
+#include "ui_friend_request_dialog.h"
 
 FriendRequestDialog::FriendRequestDialog(QWidget* parent)
     : QDialog(parent), ui(new Ui::FriendRequestDialog), m_accepted(false)

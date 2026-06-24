@@ -4,22 +4,22 @@ CONFIG -= app_bundle
 CONFIG -= qt
 
 SOURCES += \
-    Net/TCPServer.cpp \
+    Net/tcp_server.cpp \
     Net/udp_relay.cpp \
-    MySQL/MySQL.cpp \
-    Kernel/Kernel.cpp \
-    Task/Task.cpp \
-    ThreadPool/ThreadPool.cpp \
+    MySQL/mysql.cpp \
+    Kernel/kernel.cpp \
+    Task/task.cpp \
+    ThreadPool/thread_pool.cpp \
     main.cpp
 
 HEADERS += \
     Net/def.h \
-    Net/TCPServer.h \
+    Net/tcp_server.h \
     Net/udp_relay.h \
-    MySQL/MySQL.h \
-    Kernel/Kernel.h \
-    Task/Task.h \
-    ThreadPool/ThreadPool.h
+    MySQL/mysql.h \
+    Kernel/kernel.h \
+    Task/task.h \
+    ThreadPool/thread_pool.h
 
 INCLUDEPATH += \
     /usr/local/include

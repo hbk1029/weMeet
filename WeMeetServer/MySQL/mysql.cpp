@@ -1,4 +1,4 @@
-#include "../MySQL/MySQL.h"
+﻿#include "../MySQL/mysql.h"
 #include <iostream>
 using namespace std;
 

@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include"INet.h"
+#include"inet.h"
 #include<string>
 #include"def.h"
 

@@ -1,5 +1,5 @@
-#include "addfrienddialog.h"
-#include "ui_addfrienddialog.h"
+﻿#include "add_friend_dialog.h"
+#include "ui_add_friend_dialog.h"
 
 AddFriendDialog::AddFriendDialog(QWidget *parent)
     : QDialog(parent), ui(new Ui::AddFriendDialog)

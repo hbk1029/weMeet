@@ -1,6 +1,6 @@
-#include "video_capture.h"
+﻿#include "video_capture.h"
 #include "tracelog.h"
-#include "myfacedetect.h"
+#include "face_detect.h"
 #include <QDebug>
 #include <QPainter>
 

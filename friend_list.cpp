@@ -1,5 +1,5 @@
-#include "friendlist.h"
-#include "ui_friendlist.h"
+﻿#include "friend_list.h"
+#include "ui_friend_list.h"
 #include <QMenu>
 #include <QMessageBox>
 #include "kernel.h"

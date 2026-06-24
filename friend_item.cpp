@@ -1,5 +1,5 @@
-#include "frienditem.h"
-#include "ui_frienditem.h"
+﻿#include "friend_item.h"
+#include "ui_friend_item.h"
 #include "./Net/def.h"
 #include "qt_utils.h"
 

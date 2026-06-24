@@ -1,5 +1,5 @@
-﻿#include "TCPClientMediator.h"
-#include "../Net/TCPClient.h"
+﻿#include "tcp_client_mediator.h"
+#include "../Net/tcp_client.h"
 #include "../Net/def.h"
 #include <QDebug>
 

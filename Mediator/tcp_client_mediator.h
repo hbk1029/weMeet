@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include"INetMediator.h"
+#include"inet_mediator.h"
 
 class TCPClient;
 

@@ -1,6 +1,6 @@
-#include"Kernel.h"
+﻿#include"kernel.h"
 #include"Net/def.h"
-#include"Net/TCPServer.h"
+#include"Net/tcp_server.h"
 #include<list>
 #include<algorithm>
 #include<iostream>
@@ -76,10 +76,10 @@ bool Kernel::startServer() {
         return false;
     }
 
-    // 启动 UDP 转发器，监听 8081 端口
+    // 启动 UDP 转发器
     m_pUdpRelay.reset(new UdpRelay);
-    if (!m_pUdpRelay->start(8081)) {
-        cerr << "Warning: UdpRelay failed to start on port 8081" << endl;
+    if (!m_pUdpRelay->start(_DEF_UDP_RELAY_PORT)) {
+        cerr << "Warning: UdpRelay failed to start on port " << _DEF_UDP_RELAY_PORT << endl;
     }
 
     return true;

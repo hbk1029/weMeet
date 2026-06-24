@@ -1,19 +1,19 @@
 ﻿#ifndef KERNEL_H
 #define KERNEL_H
-#include"logindialog.h"
-#include"friendlist.h"
-#include"frienditem.h"
+#include"login_dialog.h"
+#include"friend_list.h"
+#include"friend_item.h"
 #include"./Net/def.h"
-#include"./Mediator/INetMediator.h"
-#include"./Mediator/UDPClientMediator.h"
+#include"./Mediator/inet_mediator.h"
+#include"./Mediator/udp_client_mediator.h"
 #include"./Net/rtcp_manager.h"
 #include"./Net/rtp_retrans.h"
 #include<memory>
 #include<QObject>
 #include<QTimer>
 #include<QMap>
-#include"meetingdialog.h"
-#include"addfrienddialog.h"
+#include"meeting_dialog.h"
+#include"add_friend_dialog.h"
 #include"chat_dialog.h"
 
 class Kernel;

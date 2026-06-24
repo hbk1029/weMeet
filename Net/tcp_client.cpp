@@ -1,5 +1,5 @@
-﻿#include "TCPClient.h"
-#include "../Mediator/TCPClientMediator.h"
+﻿#include "tcp_client.h"
+#include "../Mediator/tcp_client_mediator.h"
 #include "def.h"
 #include <thread>
 #include <vector>
@@ -26,7 +26,7 @@ bool TCPClient::initNet() {
 	//请求建立连接
 	sockaddr_in serverAddr;
 	serverAddr.sin_family = AF_INET;
-	serverAddr.sin_port = htons(_DEF_SERVER_PORT);
+	serverAddr.sin_port = htons(m_serverPort);
 	serverAddr.sin_addr.S_un.S_addr = inet_addr(m_serverIP.empty() ? _DEF_SERVER_IP : m_serverIP.c_str());
 	err = connect(m_sock, (sockaddr*)&serverAddr, sizeof(serverAddr));
 	if (SOCKET_ERROR == err) {
@@ -103,6 +103,7 @@ void TCPClient::uninitNet() {
 
 void TCPClient::setServerAddr(const char* ip, unsigned short port) {
 	m_serverIP = ip ? ip : "";
+	m_serverPort = port;
 }
 
 TCPClient::TCPClient(INetMediator* mediator) {

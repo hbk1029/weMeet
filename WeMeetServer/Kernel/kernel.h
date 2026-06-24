@@ -1,7 +1,7 @@
-#pragma once
+﻿#pragma once
 #include<memory>
 class TCPServer;
-#include"../MySQL/MySQL.h"
+#include"../MySQL/mysql.h"
 #include"../Net/udp_relay.h"
 #include<map>
 #include<vector>
