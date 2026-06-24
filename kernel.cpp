@@ -1025,9 +1025,9 @@ void Kernel::dealUserChatNotify(const char* data, int len)
         // 对方主动发消息过来，自动打开聊天窗口
         slot_openChat(notify->senderId, QString::fromUtf8(notify->senderName));
     }
-    m_userChatDlgs[notify->senderId]->appendMessage(
-        QString::fromUtf8(notify->senderName),
-        QString::fromUtf8(notify->content));
+    if (ChatDialog* dlg = m_userChatDlgs.value(notify->senderId))
+        dlg->appendMessage(QString::fromUtf8(notify->senderName),
+                           QString::fromUtf8(notify->content));
 }
 
 bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,

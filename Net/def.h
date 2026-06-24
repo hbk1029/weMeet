@@ -530,7 +530,7 @@ typedef struct _STRU_MEETING_IDR_REQUEST {
 
 //NACK 丢包重传请求：接收端 → 服务端 → 发送端
 typedef struct _STRU_MEETING_NACK_RQ {
-    int type;                 // _DEF_MEETING_NACK_RQ (1038)
+    packType type;            // _DEF_MEETING_NACK_RQ (1038)
     int meetingId;            // 会议号
     unsigned int ssrc;        // 丢失包的 SSRC
     unsigned short firstLostSeq;  // 第一个丢失的序列号

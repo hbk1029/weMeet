@@ -75,13 +75,12 @@ void VideoDec::processQueue()
 
     // 一次排空队列中所有待解码包，避免积压后集中渲染造成的"循环播放"效应
     while (true) {
-        m_queueMutex.lock();
-        if (m_packetQueue.isEmpty()) {
-            m_queueMutex.unlock();
-            return;
+        QueuedPacket item;
+        {
+            QMutexLocker lock(&m_queueMutex);
+            if (m_packetQueue.isEmpty()) return;
+            item = m_packetQueue.takeFirst();
         }
-        QueuedPacket item = m_packetQueue.takeFirst();
-        m_queueMutex.unlock();
 
         if (item.data.size() <= 2) continue;
 

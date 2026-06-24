@@ -65,7 +65,7 @@ AudioPlayback::~AudioPlayback()
 
 void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
 {
-    AudioPlayback *audio = (AudioPlayback *)userdata;
+    auto* audio = static_cast<AudioPlayback*>(userdata);
     memset(stream, 0, len);
 
     audio->m_playCbCount++;

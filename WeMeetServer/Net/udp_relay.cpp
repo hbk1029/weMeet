@@ -84,39 +84,44 @@ void* UdpRelay::relayThread(void* arg)
 
         ++pktCount;
 
-        lock_guard<mutex> lock(self->m_mutex);
-
-        auto it = self->m_ssrcTable.find(ssrc);
-        if (it == self->m_ssrcTable.end()) {
-            if (pktCount <= 5)
-                printf("[UdpRelay] ssrc=%u NOT FOUND tableSize=%zu\n", ssrc, self->m_ssrcTable.size());
-            continue;
-        }
-
-        int meetingId = it->second.meetingId;
-        int senderId = it->second.userId;
-
-        // 更新发送端的实际地址（用于 NAT rebinding 后地址变更）
-        it->second.clientAddr = fromAddr;
+        // 锁内：SSRC 查表、地址更新、拷贝目标列表
+        vector<pair<int, sockaddr_in>> targets;
         {
-            auto& v = self->m_meetingAddrs[meetingId];
-            for (auto& m : v) {
+            lock_guard<mutex> lock(self->m_mutex);
+
+            auto it = self->m_ssrcTable.find(ssrc);
+            if (it == self->m_ssrcTable.end()) {
+                if (pktCount <= 5)
+                    printf("[UdpRelay] ssrc=%u NOT FOUND tableSize=%zu\n", ssrc, self->m_ssrcTable.size());
+                continue;
+            }
+
+            int meetingId = it->second.meetingId;
+            int senderId = it->second.userId;
+
+            // 更新发送端的实际地址（用于 NAT rebinding 后地址变更）
+            it->second.clientAddr = fromAddr;
+            for (auto& m : self->m_meetingAddrs[meetingId]) {
                 if (m.first == senderId) { m.second = fromAddr; break; }
+            }
+
+            auto addrsIt = self->m_meetingAddrs.find(meetingId);
+            if (addrsIt == self->m_meetingAddrs.end()) continue;
+
+            for (const auto& member : addrsIt->second) {
+                if (member.first != senderId)
+                    targets.push_back(member);
             }
         }
 
-        auto addrsIt = self->m_meetingAddrs.find(meetingId);
-        if (addrsIt == self->m_meetingAddrs.end()) continue;
-
-        // 转发给会议中除发送者外的所有其他成员
-        for (const auto& member : addrsIt->second) {
-            if (member.first == senderId) continue;
+        // 锁外：sendto 转发（不阻塞主线程协议分发）
+        for (const auto& target : targets) {
             int sent = sendto(self->m_sock, buf, len, 0,
-                             (const sockaddr*)&member.second, sizeof(sockaddr_in));
+                             (const sockaddr*)&target.second, sizeof(sockaddr_in));
             if (sent < 0 && pktCount <= 5)
-                printf("[UdpRelay] sendto failed errno=%d userId=%d\n", errno, member.first);
+                printf("[UdpRelay] sendto failed errno=%d userId=%d\n", errno, target.first);
             else if (sent != len && pktCount <= 5)
-                printf("[UdpRelay] sendto partial %d/%d userId=%d\n", sent, len, member.first);
+                printf("[UdpRelay] sendto partial %d/%d userId=%d\n", sent, len, target.first);
         }
     }
     return nullptr;

@@ -406,7 +406,7 @@ typedef struct _STRU_MEETING_AUDIO_RQ {
     int userId;
     int meetingId;
     int dataLen;
-    char data[200];
+    char data[4096];  // 与客户端对齐，Opus 编码帧最大约 1275B
     _STRU_MEETING_AUDIO_RQ() : type(_DEF_MEETING_AUDIO_RQ), userId(0),
                                meetingId(0), dataLen(0) {
         memset(data, 0, sizeof(data));
