@@ -78,8 +78,8 @@ bool Kernel::startServer() {
 
     // 启动 UDP 转发器
     m_pUdpRelay.reset(new UdpRelay);
-    if (!m_pUdpRelay->start(_DEF_UDP_RELAY_PORT)) {
-        cerr << "Warning: UdpRelay failed to start on port " << _DEF_UDP_RELAY_PORT << endl;
+    if (!m_pUdpRelay->start(_DEF_UDP_PORT)) {
+        cerr << "Warning: UdpRelay failed to start on port " << _DEF_UDP_PORT << endl;
     }
 
     return true;

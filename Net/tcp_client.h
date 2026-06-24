@@ -10,7 +10,7 @@ public:
 
     void recvData() override;
     void uninitNet() override;
-	void setServerAddr(const char* ip, unsigned short port = _DEF_SERVER_PORT);
+	void setServerAddr(const char* ip, unsigned short port = _DEF_TCP_PORT);
 
     TCPClient(INetMediator* mediator);
 	~TCPClient();

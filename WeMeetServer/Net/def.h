@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include<cstring>
 
 /*-------------数据库信息-----------------*/
@@ -25,9 +25,9 @@
 //服务器IP
 #define _DEF_SERVER_IP              ("192.168.91.136")
 //服务器端口号
-#define _DEF_SERVER_PORT            (8080)
+#define _DEF_TCP_PORT            (8080)
 //UDP 媒体中继端口
-#define _DEF_UDP_RELAY_PORT         (8081)
+#define _DEF_UDP_PORT         (8081)
 //TCP协议监听队列的最大长度
 #define _DEF_TCP_LISTEN_MAX         (128)
 

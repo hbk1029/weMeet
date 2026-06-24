@@ -104,7 +104,7 @@ Kernel::Kernel(QObject *parent) :
     m_pUdpMediator = std::make_unique<UDPClientMediator>();
     m_serverIP = loadServerIP();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), _DEF_SERVER_PORT);
+    m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), _DEF_TCP_PORT);
     m_ssrcAudio  = generateSsrc();
     m_ssrcCamera = generateSsrc();
     m_ssrcScreen = generateSsrc();
@@ -249,7 +249,7 @@ void Kernel::ensureUdpReady()
     if (!m_pUdpMediator || m_udpLocalPort) return;
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    mediator->setServerAddr(serverAddrUtf8.constData(), _DEF_UDP_RELAY_PORT);
+    mediator->setServerAddr(serverAddrUtf8.constData(), _DEF_UDP_PORT);
     if (mediator->openNet()) {
         m_udpLocalPort = mediator->localPort();
     } else {

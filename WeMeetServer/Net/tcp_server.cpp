@@ -105,7 +105,7 @@ int TCPServer::net_listen_create()
     sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(_DEF_SERVER_PORT);
+    server_addr.sin_port = htons(_DEF_TCP_PORT);
     inet_pton(AF_INET, serverIP.c_str(), &server_addr.sin_addr);
     int err = bind(listen_fd, (sockaddr*)&server_addr, sizeof(server_addr));
     if(-1 == err) {
