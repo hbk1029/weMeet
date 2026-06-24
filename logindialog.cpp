@@ -95,11 +95,10 @@ void LoginDialog::on_pb_submit_clicked()
         }
         // 密码强度校验：必须包含大写、小写、数字
         bool hasUpper = false, hasLower = false, hasDigit = false;
-        for (int i = 0; i < pass.size(); i++) {
-            QChar c = pass[i];
-            if (c >= 'A' && c <= 'Z') hasUpper = true;
-            else if (c >= 'a' && c <= 'z') hasLower = true;
-            else if (c >= '0' && c <= '9') hasDigit = true;
+        for (const QChar& c : pass) {
+            if (c.isUpper()) hasUpper = true;
+            else if (c.isLower()) hasLower = true;
+            else if (c.isDigit()) hasDigit = true;
         }
         if (!hasUpper || !hasLower || !hasDigit) {
             QMessageBox::about(this, "提示", "密码需包含大写字母、小写字母和数字");
