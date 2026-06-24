@@ -1,4 +1,4 @@
-#include "rtcp_manager.h"
+﻿#include "rtcp_manager.h"
 #include "rtp_packeter.h"
 #include "byte_order.h"
 #include "def.h"
@@ -62,8 +62,7 @@ QByteArray RtcpManager::buildSR(unsigned int ssrc, unsigned int pktCount,
 
 // ---- 构建 RR + 1 report block（32 字节）----
 QByteArray RtcpManager::buildRR(unsigned int reporterSsrc, unsigned int reporteeSsrc,
-                                 unsigned char fracLost, unsigned int cumLost,
-                                 unsigned int extMaxSeq, unsigned int jitter,
+                                 unsigned char fracLost, unsigned int extMaxSeq, unsigned int jitter,
                                  unsigned int lsr, unsigned int dlsr)
 {
     QByteArray pkt(32, Qt::Uninitialized);
@@ -77,10 +76,8 @@ QByteArray RtcpManager::buildRR(unsigned int reporterSsrc, unsigned int reportee
     // Report block 1
     writeBE32(buf + 8,  reporteeSsrc);
     buf[12] = fracLost;
-    // cumulative packets lost: 24-bit
-    buf[13] = (cumLost >> 16) & 0xFF;
-    buf[14] = (cumLost >> 8) & 0xFF;
-    buf[15] = cumLost & 0xFF;
+    // 3 bytes reserved (cumulative lost, not used)
+    buf[13] = buf[14] = buf[15] = 0;
     writeBE32(buf + 16, extMaxSeq);
     writeBE32(buf + 20, jitter);
     writeBE32(buf + 24, lsr);
@@ -202,7 +199,6 @@ void RtcpManager::sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc)
         if (!r.baseSeqSet) continue;  // 未收到过包，不发送
 
         unsigned char fracLost = calcFractionLost(r);
-        unsigned int cumLost = r.cumLost;
         unsigned int extMaxSeq = r.cycles * 65536u + r.maxSeq;
         unsigned int jitter = r.jitter;
         unsigned int lsr = (r.lastSRNtpMsw << 16) | ((r.lastSRNtpLsw >> 16) & 0xFFFF);
@@ -213,8 +209,7 @@ void RtcpManager::sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc)
             dlsr = static_cast<unsigned int>(elapsedMs * 65.536);  // ms → 1/65536 s
         }
 
-        QByteArray rr = buildRR(reporterSsrc, ssrc, fracLost, cumLost,
-                                 extMaxSeq, jitter, lsr, dlsr);
+        QByteArray rr = buildRR(reporterSsrc, ssrc, fracLost, extMaxSeq, jitter, lsr, dlsr);
 
         // 更新 prior 计数（用于下一次计算增量丢包）
         r.expectedPrior = extMaxSeq - r.baseSeq + 1;
@@ -299,19 +294,11 @@ bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int re
         // 解析 RR report block
         unsigned int ssrc2 = readBE32(data + 8);      // 被报告的 SSRC
         unsigned char fracLost = data[12];
-        unsigned int cumLost = (static_cast<unsigned int>(data[13] & 0xFF) << 16)
-                             | (static_cast<unsigned int>(data[14] & 0xFF) << 8)
-                             | (data[15] & 0xFF);
 
-        // 更新对应本地流的丢包率（用于 AIMD 决策，但决策在 checkAdaptation 中）
-        // 这里只存储信息
         auto it = m_sendStats.find(ssrc2);
         if (it != m_sendStats.end()) {
             it->second.lastLossRate = static_cast<float>(fracLost) / 256.0f;
-            // 对比预期的丢包率做 AIMD
         }
-
-        (void)cumLost;  // 暂时复用 fracLost
         return true;
     }
 
@@ -355,9 +342,8 @@ int RtcpManager::getIncreaseStep(int streamType) {
 }
 
 // ---- AIMD 自适应决策 ----
-RtcpManager::AdaptDecision RtcpManager::checkAdaptation(unsigned int remoteSsrc)
+RtcpManager::AdaptDecision RtcpManager::checkAdaptation()
 {
-    (void)remoteSsrc;
     AdaptDecision dec = {0, 0};
 
     for (auto& kv : m_sendStats) {

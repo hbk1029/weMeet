@@ -1,4 +1,4 @@
-#ifndef RTCP_MANAGER_H
+﻿#ifndef RTCP_MANAGER_H
 #define RTCP_MANAGER_H
 
 #include <map>
@@ -123,7 +123,7 @@ public:
         unsigned int ssrc;
         int  recommendedBitrate;  // 0=无需调整
     };
-    AdaptDecision checkAdaptation(unsigned int remoteSsrc);
+    AdaptDecision checkAdaptation();
 
     // ---- 更新当前码率（编码器外部通知）----
     void updateLocalBitrate(unsigned int ssrc, int bitrate);
@@ -147,13 +147,8 @@ private:
 
     // 构建 RR + 1 report block（32 字节）
     QByteArray buildRR(unsigned int reporterSsrc, unsigned int reporteeSsrc,
-                       unsigned char fracLost, unsigned int cumLost,
-                       unsigned int extMaxSeq, unsigned int jitter,
+                       unsigned char fracLost, unsigned int extMaxSeq, unsigned int jitter,
                        unsigned int lsr, unsigned int dlsr);
-
-    // 序列号扩展（回绕处理）
-    unsigned int extendSeq(unsigned short seq, unsigned short base, unsigned int cycles,
-                          unsigned short& maxSeq, bool& baseSet);
 
     // 计算丢包率
     float calcLossRate(const RtcpRecvStats& stats);

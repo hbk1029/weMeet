@@ -75,6 +75,9 @@ public:
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 
+    void registerStreamSsrcs(unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS,
+                              int userId, int meetingId);
+    bool isMeetingCreator(int meetingId, int userId);
     int generateMeetingCode();
     void broadcastToMeeting(int meetingCode, const char* data, int len, int excludeSockfd);
 };

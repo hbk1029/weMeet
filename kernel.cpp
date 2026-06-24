@@ -417,7 +417,7 @@ void Kernel::slot_rtcpTick()
     if (!m_pMeetingDlg) return;
 
     for (int round = 0; round < 10; ++round) {
-        auto dec = m_pRtcpManager->checkAdaptation(0);
+        auto dec = m_pRtcpManager->checkAdaptation();
         if (dec.recommendedBitrate <= 0 || dec.ssrc == 0) break;
         TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.recommendedBitrate / 1000);
         if (dec.ssrc == m_ssrcCamera) {

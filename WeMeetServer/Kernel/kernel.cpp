@@ -582,6 +582,29 @@ void Kernel::getInfoById(int userId, _STRU_FRIEND_INFO* info) {
 }
 
 // 生成9位不重复会议号
+// 注册用户所有媒体流的 SSRC 到 UDPServer（创建/加入会议共用）
+void Kernel::registerStreamSsrcs(unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS,
+                                  int userId, int meetingId)
+{
+    if (!m_pUdpServer) return;
+    m_pUdpServer->addSsrc({ssrcA, userId, meetingId, 0, {}});
+    if (ssrcC)
+        m_pUdpServer->addSsrc({ssrcC, userId, meetingId, 1, {}});
+    if (ssrcS)
+        m_pUdpServer->addSsrc({ssrcS, userId, meetingId, 2, {}});
+}
+
+// 校验用户是否是指定会议的创建者
+bool Kernel::isMeetingCreator(int meetingId, int userId)
+{
+    char sql[256];
+    sprintf(sql, "select creator_id from t_meeting where meeting_code = %d;", meetingId);
+    list<string> lst;
+    if (!m_sql.SelectMysql(sql, 1, lst) || lst.empty())
+        return false;
+    return stoi(lst.front()) == userId;
+}
+
 int Kernel::generateMeetingCode() {
     int code;
     char sql[256] = "";
@@ -659,19 +682,8 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     strcpy(memberInfo.userName, rq->userName);
     m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
 
-    // 注册创建者的 SSRC 到 UDPServer
-    if (m_pUdpServer) {
-        SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, meetingCode, 0, {}};
-        m_pUdpServer->addSsrc(audioEntry);
-        if (rq->ssrcCamera) {
-            SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, meetingCode, 1, {}};
-            m_pUdpServer->addSsrc(camEntry);
-        }
-        if (rq->ssrcScreen) {
-            SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, meetingCode, 2, {}};
-            m_pUdpServer->addSsrc(screenEntry);
-        }
-    }
+    registerStreamSsrcs(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
+                        rq->userId, meetingCode);
 
     // 存储创建者的 UDP/SSRC 信息，供后续加入者查询
     MemberUdpInfo info;
@@ -738,12 +750,8 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
     int creatorId = 0;
     {
         char csql[256] = "";
-        sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
-        list<string> clst;
-        if (m_sql.SelectMysql(csql, 1, clst) && !clst.empty()) {
-            creatorId = stoi(clst.front());
-            rs.isCreator = (creatorId == rq->userId);
-        }
+        rs.isCreator = isMeetingCreator(rq->meetingId, rq->userId);
+        if (rs.isCreator) creatorId = rq->userId;
     }
     m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 
@@ -793,19 +801,8 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         notify.ssrcScreen = rq->ssrcScreen;
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), sockfd);
 
-        // 注册 SSRC 到 UDPServer
-        if (m_pUdpServer) {
-            SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, rq->meetingId, 0, {}};
-            m_pUdpServer->addSsrc(audioEntry);
-            if (rq->ssrcCamera) {
-                SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, rq->meetingId, 1, {}};
-                m_pUdpServer->addSsrc(camEntry);
-            }
-            if (rq->ssrcScreen) {
-                SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, rq->meetingId, 2, {}};
-                m_pUdpServer->addSsrc(screenEntry);
-            }
-        }
+        registerStreamSsrcs(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
+                            rq->userId, rq->meetingId);
 
         // 存储加入者的 UDP/SSRC 信息，供后续加入者查询
         MemberUdpInfo info;
@@ -884,16 +881,7 @@ void Kernel::dealMeetingEndRq(const char* data, int len, int sockfd) {
     _STRU_MEETING_EXIT_RQ* rq = (_STRU_MEETING_EXIT_RQ*)data;
 
     // 验证是否为主持人
-    bool isCreator = false;
-    {
-        char csql[256] = "";
-        sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
-        list<string> clst;
-        if (m_sql.SelectMysql(csql, 1, clst) && !clst.empty()) {
-            isCreator = (stoi(clst.front()) == rq->userId);
-        }
-    }
-    if (!isCreator) return;
+    if (!isMeetingCreator(rq->meetingId, rq->userId)) return;
 
     // 清理该会议的 SSRC 路由表
     if (m_pUdpServer) {
@@ -1079,13 +1067,7 @@ void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
     cout << __func__ << " userId=" << rq->userId << " target=" << rq->targetUserId << endl;
 
     // 验证操作者是否为主持人
-    {
-        char csql[256] = "";
-        sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
-        list<string> clst;
-        if (!m_sql.SelectMysql(csql, 1, clst) || clst.empty()) return;
-        if (stoi(clst.front()) != rq->userId) return;  // 非主持人，忽略
-    }
+    if (!isMeetingCreator(rq->meetingId, rq->userId)) return;
 
     // 不能踢自己
     if (rq->targetUserId == rq->userId) return;
@@ -1156,13 +1138,7 @@ void Kernel::dealMeetingMuteRq(const char* data, int len, int sockfd) {
          << " muted=" << rq->isMuted << endl;
 
     // 验证操作者是否为主持人
-    {
-        char csql[256] = "";
-        sprintf(csql, "select creator_id from t_meeting where meeting_code = %d;", rq->meetingId);
-        list<string> clst;
-        if (!m_sql.SelectMysql(csql, 1, clst) || clst.empty()) return;
-        if (stoi(clst.front()) != rq->userId) return;
-    }
+    if (!isMeetingCreator(rq->meetingId, rq->userId)) return;
 
     // 不能禁言自己
     if (rq->targetUserId == rq->userId) return;
