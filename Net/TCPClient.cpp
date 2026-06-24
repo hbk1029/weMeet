@@ -1,4 +1,4 @@
-#include "TCPClient.h"
+﻿#include "TCPClient.h"
 #include "../Mediator/TCPClientMediator.h"
 #include "def.h"
 #include <thread>
@@ -41,7 +41,7 @@ bool TCPClient::initNet() {
 	return true;
 }
 
-bool TCPClient::sendData(const char* data, int len, long to) {
+bool TCPClient::sendData(const char* data, int len) {
 	if (!data || len < 0) {
 		return false;
 	}
@@ -101,12 +101,12 @@ void TCPClient::uninitNet() {
 	WSACleanup();
 }
 
-void TCPClient::setServerAddr(const char* ip) {
+void TCPClient::setServerAddr(const char* ip, unsigned short port) {
 	m_serverIP = ip ? ip : "";
 }
 
-TCPClient::TCPClient(INetMediator* pThis) {
-	m_INetMedia = pThis;
+TCPClient::TCPClient(INetMediator* mediator) {
+    m_INetMedia = mediator;
 }
 
 TCPClient::~TCPClient() {

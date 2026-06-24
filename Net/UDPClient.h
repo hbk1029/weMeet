@@ -1,6 +1,6 @@
-#pragma once
+﻿#pragma once
 #include "INet.h"
-#include <QString>
+#include <string>
 
 // UDP 客户端网络层：绑定随机端口，与服务器进行 UDP 收发
 class UDPClient : public INet
@@ -10,7 +10,7 @@ public:
 
     // ---- INet 接口 ----
     bool initNet() override;                        // 创建 UDP socket，绑定端口，启动接收线程
-    bool sendData(const char* data, int len, long to) override; // 向预设服务器地址发送数据
+    bool sendData(const char* data, int len) override; // 向预设服务器地址发送数据
     void recvData() override;                       // 接收线程主循环
     void uninitNet() override;                      // 停止线程，关闭 socket
 
@@ -21,7 +21,7 @@ public:
 private:
     sockaddr_in m_serverAddr;     // 服务端地址（sendto 目标）
     unsigned short m_localPort;   // bind 后由系统分配的本地端口
-    QString m_serverIP;           // 服务端 IP 字符串（调试用）
+    std::string m_serverIP;           // 服务端 IP 字符串（调试用）
     unsigned short m_serverPort;  // 服务端端口
 };
 

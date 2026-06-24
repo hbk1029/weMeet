@@ -1,12 +1,11 @@
-#include "TCPClientMediator.h"
+﻿#include "TCPClientMediator.h"
 #include "../Net/TCPClient.h"
 #include "../Net/def.h"
 #include <QDebug>
 
 //打开网络
 bool TCPClientMediator::openNet() {
-    bool ok = m_INet->initNet();
-    return ok;
+    return m_INet->initNet();
 }
 //关闭网络
 void TCPClientMediator::closeNet() {
@@ -14,9 +13,8 @@ void TCPClientMediator::closeNet() {
 }
 
 // 发送数据（信令直发，TCP 阻塞 send，信令包小无影响）
-bool TCPClientMediator::sendData(const char* data, int len, long to) {
-    Q_UNUSED(to);
-    return m_INet->sendData(data, len, to);
+bool TCPClientMediator::sendData(const char* data, int len) {
+    return m_INet->sendData(data, len);
 }
 //转发数据
 void TCPClientMediator::transmitData(const char* data, int len) {
@@ -27,8 +25,8 @@ TCPClientMediator::TCPClientMediator() {
     m_INet = std::make_unique<TCPClient>(this);
 }
 
-void TCPClientMediator::setServerAddr(const char* ip) {
+void TCPClientMediator::setServerAddr(const char* ip, unsigned short port) {
     if (auto* tcp = dynamic_cast<TCPClient*>(m_INet.get())) {
-        tcp->setServerAddr(ip);
+        tcp->setServerAddr(ip, port);
     }
 }

@@ -1,19 +1,21 @@
 ﻿#pragma once
 #include"INet.h"
 #include<string>
+#include"def.h"
 
 class TCPClient :public INet {
 public:
-	bool initNet();
-	bool sendData(const char* data, int len, long to) override;
+    bool initNet() override;
+	bool sendData(const char* data, int len) override;
 
-    void recvData();
-	void uninitNet();
-	void setServerAddr(const char* ip);
+    void recvData() override;
+    void uninitNet() override;
+	void setServerAddr(const char* ip, unsigned short port = _DEF_SERVER_PORT);
 
-	TCPClient(INetMediator* pThis);
+    TCPClient(INetMediator* mediator);
 	~TCPClient();
 
 private:
-	std::string m_serverIP;  // 配置文件读取的 IP，为空则用 _DEF_SERVER_IP
+	std::string m_serverIP;
+	unsigned short m_serverPort;
 };

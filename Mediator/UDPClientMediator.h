@@ -1,4 +1,4 @@
-#ifndef UDP_CLIENT_MEDIATOR_H
+﻿#ifndef UDP_CLIENT_MEDIATOR_H
 #define UDP_CLIENT_MEDIATOR_H
 
 #include "INetMediator.h"
@@ -27,7 +27,7 @@ public:
     // INetMediator 接口
     bool openNet() override;
     void closeNet() override;
-    bool sendData(const char* data, int len, long to) override;
+    bool sendData(const char* data, int len) override;
     void transmitData(const char* data, int len) override;
 
     // UDP 端口 & 服务端地址

@@ -1,4 +1,4 @@
-#include "UDPClient.h"
+﻿#include "UDPClient.h"
 #include "../Mediator/INetMediator.h"
 #include <cstring>
 #include <thread>
@@ -15,8 +15,6 @@ UDPClient::UDPClient(INetMediator* mediator)
 // 初始化 UDP socket：创建、设置选项、绑定随机端口、启动接收线程
 bool UDPClient::initNet()
 {
-    m_isRunning = 1; // 标记运行状态，在线程启动前设置
-
     // 1. 创建 UDP socket
     m_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (m_sock == INVALID_SOCKET) {
@@ -66,9 +64,8 @@ void UDPClient::setServerAddr(const char* ip, unsigned short port)
 
 // 发送数据：通过 UDP 发送到预设的服务器地址
 // 参数 to 未使用（UDP 无连接，目标由 setServerAddr 指定），保留以兼容 INet 接口
-bool UDPClient::sendData(const char* data, int len, long to)
+bool UDPClient::sendData(const char* data, int len)
 {
-    Q_UNUSED(to); // UDP 无连接，忽略 to 参数
     if (!data || len <= 0 || m_sock == INVALID_SOCKET) return false;
 
     int ret = sendto(m_sock, data, len, 0,

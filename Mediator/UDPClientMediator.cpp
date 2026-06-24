@@ -1,4 +1,4 @@
-#include "UDPClientMediator.h"
+﻿#include "UDPClientMediator.h"
 #include "../Net/UDPClient.h"
 #include "../Net/rtcp_manager.h"
 #include "../Net/rtp_retrans.h"
@@ -34,8 +34,8 @@ void UDPClientMediator::closeNet() {
 }
 
 // 发送 RTP 包（UDP sendto，非阻塞，直接发送）
-bool UDPClientMediator::sendData(const char* data, int len, long to) {
-    bool ok = m_INet->sendData(data, len, to);
+bool UDPClientMediator::sendData(const char* data, int len) {
+    bool ok = m_INet->sendData(data, len);
 
     // RTCP 统计：记录发送（仅 RTP 包，不记录 RTCP 包自己）
     const auto* raw = reinterpret_cast<const unsigned char*>(data);
