@@ -77,8 +77,8 @@ bool Kernel::startServer() {
     }
 
     // 启动 UDP 转发器
-    m_pUDPServer.reset(new UDPServer);
-    if (!m_pUDPServer->start(_DEF_UDP_PORT)) {
+    m_pUdpServer.reset(new UDPServer);
+    if (!m_pUdpServer->initNet(_DEF_UDP_PORT)) {
         cerr << "Warning: UDPServer failed to start on port " << _DEF_UDP_PORT << endl;
     }
 
@@ -96,9 +96,9 @@ void Kernel::endServer() {
         m_pTcpServer->uninitNet();
         m_pTcpServer.reset();
     }
-    if (m_pUDPServer) {
-        m_pUDPServer->stop();
-        m_pUDPServer.reset();
+    if (m_pUdpServer) {
+        m_pUdpServer->uninitNet();
+        m_pUdpServer.reset();
     }
     m_sql.DisConnect();
 }
@@ -660,16 +660,16 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
 
     // 注册创建者的 SSRC 到 UDPServer
-    if (m_pUDPServer) {
+    if (m_pUdpServer) {
         SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, meetingCode, 0, {}};
-        m_pUDPServer->addSsrc(audioEntry);
+        m_pUdpServer->addSsrc(audioEntry);
         if (rq->ssrcCamera) {
             SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, meetingCode, 1, {}};
-            m_pUDPServer->addSsrc(camEntry);
+            m_pUdpServer->addSsrc(camEntry);
         }
         if (rq->ssrcScreen) {
             SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, meetingCode, 2, {}};
-            m_pUDPServer->addSsrc(screenEntry);
+            m_pUdpServer->addSsrc(screenEntry);
         }
     }
 
@@ -682,12 +682,12 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     m_mapMemberUdp[meetingCode][rq->userId] = info;
 
     // 主动注册创建者的 UDP 地址到 relay（通过 TCP sockfd 获取 IP）
-    if (m_pUDPServer && rq->udpPort > 0) {
+    if (m_pUdpServer && rq->udpPort > 0) {
         sockaddr_in clientAddr{};
         socklen_t addrLen = sizeof(clientAddr);
         if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
             clientAddr.sin_port = htons(rq->udpPort);
-            m_pUDPServer->addMemberAddr(rq->userId, meetingCode, clientAddr);
+            m_pUdpServer->addMemberAddr(rq->userId, meetingCode, clientAddr);
         }
     }
 }
@@ -794,16 +794,16 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), sockfd);
 
         // 注册 SSRC 到 UDPServer
-        if (m_pUDPServer) {
+        if (m_pUdpServer) {
             SsrcEntry audioEntry = {rq->ssrcAudio, rq->userId, rq->meetingId, 0, {}};
-            m_pUDPServer->addSsrc(audioEntry);
+            m_pUdpServer->addSsrc(audioEntry);
             if (rq->ssrcCamera) {
                 SsrcEntry camEntry = {rq->ssrcCamera, rq->userId, rq->meetingId, 1, {}};
-                m_pUDPServer->addSsrc(camEntry);
+                m_pUdpServer->addSsrc(camEntry);
             }
             if (rq->ssrcScreen) {
                 SsrcEntry screenEntry = {rq->ssrcScreen, rq->userId, rq->meetingId, 2, {}};
-                m_pUDPServer->addSsrc(screenEntry);
+                m_pUdpServer->addSsrc(screenEntry);
             }
         }
 
@@ -816,12 +816,12 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         m_mapMemberUdp[rq->meetingId][rq->userId] = info;
 
         // 主动注册加入者的 UDP 地址到 relay（通过 TCP sockfd 获取 IP）
-        if (m_pUDPServer && rq->udpPort > 0) {
+        if (m_pUdpServer && rq->udpPort > 0) {
             sockaddr_in clientAddr{};
             socklen_t addrLen = sizeof(clientAddr);
             if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
                 clientAddr.sin_port = htons(rq->udpPort);
-                m_pUDPServer->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
+                m_pUdpServer->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
             }
         }
     }
@@ -859,8 +859,8 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     }
 
     // 清理退会用户的 SSRC 路由
-    if (m_pUDPServer) {
-        m_pUDPServer->removeUserFromMeeting(rq->userId, rq->meetingId);
+    if (m_pUdpServer) {
+        m_pUdpServer->removeUserFromMeeting(rq->userId, rq->meetingId);
     }
 
     _STRU_MEETING_EXIT_NOTIFY notify;
@@ -896,8 +896,8 @@ void Kernel::dealMeetingEndRq(const char* data, int len, int sockfd) {
     if (!isCreator) return;
 
     // 清理该会议的 SSRC 路由表
-    if (m_pUDPServer) {
-        m_pUDPServer->clearMeeting(rq->meetingId);
+    if (m_pUdpServer) {
+        m_pUdpServer->clearMeeting(rq->meetingId);
     }
 
     // 清理该会议的禁言状态
@@ -1045,9 +1045,9 @@ void Kernel::handleDisconnect(int sockfd) {
     }
 
     // 清理该用户在所有会议中的 SSRC 路由
-    if (m_pUDPServer) {
+    if (m_pUdpServer) {
         for (int meetingId : affectedMeetings) {
-            m_pUDPServer->removeUserFromMeeting(userId, meetingId);
+            m_pUdpServer->removeUserFromMeeting(userId, meetingId);
         }
     }
 
@@ -1116,8 +1116,8 @@ void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
             }
         }
     }
-    if (m_pUDPServer) {
-        m_pUDPServer->removeUserFromMeeting(rq->targetUserId, rq->meetingId);
+    if (m_pUdpServer) {
+        m_pUdpServer->removeUserFromMeeting(rq->targetUserId, rq->meetingId);
     }
 
     // 获取被踢者用户名

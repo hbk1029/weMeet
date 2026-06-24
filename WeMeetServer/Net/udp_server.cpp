@@ -9,12 +9,12 @@ using namespace std;
 
 UDPServer::UDPServer() : m_sock(-1), m_running(false), m_thread(0), m_port(0) {}
 
-UDPServer::~UDPServer() { stop(); }
+UDPServer::~UDPServer() { uninitNet(); }
 
 bool UDPServer::initNet(unsigned short port)
 {
     m_sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (m_sock < 0) { perror("UdpRelay socket"); return false; }
+    if (m_sock < 0) { perror("UDPServer socket"); return false; }
 
     // 设置接收缓冲区 2MB，减少丢包
     int rcvBuf = 2 * 1024 * 1024;
@@ -25,7 +25,7 @@ bool UDPServer::initNet(unsigned short port)
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = INADDR_ANY;
     if (bind(m_sock, (sockaddr*)&addr, sizeof(addr)) < 0) {
-        perror("UdpRelay bind");
+        perror("UDPServer bind");
         close(m_sock);
         return false;
     }
@@ -33,7 +33,7 @@ bool UDPServer::initNet(unsigned short port)
     m_port = port;
     m_running = true;
     pthread_create(&m_thread, nullptr, &UDPServer::recvThread, this);
-    cout << "UdpRelay: listening on port " << port << endl;
+    cout << "UDPServer: listening on port " << port << endl;
     return true;
 }
 
@@ -53,7 +53,7 @@ void UDPServer::uninitNet()
 
 void* UDPServer::recvThread(void* arg)
 {
-    auto* self = static_cast<UdpRelay*>(arg);
+    auto* self = static_cast<UDPServer*>(arg);
     char buf[65536];
     int pktCount = 0;
 
@@ -167,7 +167,7 @@ void UDPServer::clearMeeting(int meetingId) {
     m_meetingAddrs.erase(meetingId);
 }
 
-void UdpRelay::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr) {
+void UDPServer::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr) {
     lock_guard<mutex> lock(m_mutex);
     auto& v = m_meetingAddrs[meetingId];
     // 如果用户已存在，更新地址；否则新增

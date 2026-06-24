@@ -18,7 +18,7 @@ struct SsrcEntry {
     sockaddr_in clientAddr;
 };
 
-// UdpRelay：基于 SSRC 路由表的 UDP 纯转发器
+// UDPServer：基于 SSRC 路由表的 UDP 纯转发器
 // - 接收客户端 RTP 包，解析 SSRC，查表后转发给同会议的其他成员
 // - 服务器不编码/解码媒体，仅 recvfrom→sendto 纯转发
 class UDPServer
@@ -44,7 +44,7 @@ public:
     void addMemberAddr(int userId, int meetingId, const sockaddr_in& addr);
 
     // 转发线程入口（pthread callback）
-    static void* relayThread(void* arg);
+    static void* recvThread(void* arg);
 
 private:
     int m_sock;
@@ -60,5 +60,3 @@ private:
 
     unsigned short m_port;
 };
-
-#endif
