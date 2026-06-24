@@ -93,6 +93,17 @@ void LoginDialog::on_pb_submit_clicked()
             QMessageBox::about(this, "提示", "两次输入密码必须一致");
             return;
         }
+        // 密码强度校验：必须包含大写、小写、数字
+        bool hasUpper = false, hasLower = false, hasDigit = false;
+        for (const QChar& c : pass) {
+            if (c.isUpper()) hasUpper = true;
+            else if (c.isLower()) hasLower = true;
+            else if (c.isDigit()) hasDigit = true;
+        }
+        if (!hasUpper || !hasLower || !hasDigit) {
+            QMessageBox::about(this, "提示", "密码需包含大写字母、小写字母和数字");
+            return;
+        }
         Q_EMIT sig_registerData(name, tel, pass);
     }
 }
