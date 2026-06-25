@@ -9,7 +9,6 @@ OpenGLRender::OpenGLRender(QWidget *parent)
     : QOpenGLWidget(parent), m_hasFrame(false)
 {
     setMinimumSize(160, 120);
-    setStyleSheet("background: #1A1A2E;");
 }
 
 OpenGLRender::~OpenGLRender()
@@ -27,12 +26,10 @@ void OpenGLRender::paintGL()
     glClear(GL_COLOR_BUFFER_BIT);
 
     bool hasFrame = m_hasFrame && !m_image.isNull();
-    QImage frameCopy;
-    if (hasFrame) frameCopy = m_image;
 
     QPainter painter(this);
     if (hasFrame) {
-        painter.drawImage(rect(), frameCopy);
+        painter.drawImage(rect(), m_image);
     } else {
         painter.fillRect(rect(), QColor(0x1A, 0x1A, 0x2E));
         painter.setPen(QColor(0x66, 0x66, 0x66));
@@ -48,12 +45,6 @@ void OpenGLRender::resizeGL(int w, int h)
 void OpenGLRender::slot_updateFrame(QImage img)
 {
     if (img.isNull()) return;
-
-    QSize sz = size();
-    if (sz.width() > 0 && sz.height() > 0
-        && (img.width() != sz.width() || img.height() != sz.height())) {
-        img = img.scaled(sz, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    }
 
     m_image = img;
     m_hasFrame = true;
