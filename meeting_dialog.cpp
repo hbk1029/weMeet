@@ -256,7 +256,7 @@ void MeetingDialog::initVideoPipe()
         m_pVideoCap.reset();
     }
     if (m_pScreenShare) {
-        m_pScreenShare->shutdown(3000);
+        m_pScreenShare->closeAll(3000);
         m_pScreenShare.reset();
     }
     m_pVideoDec.reset();
