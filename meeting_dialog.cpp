@@ -29,6 +29,12 @@
 
 using namespace std;
 
+// 按钮恢复默认样式（灰色）
+static constexpr const char* kBtnStyleDefault =
+    "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
+    "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
+    "QPushButton:hover { background: #D3D4D9; }";
+
 MeetingDialog::MeetingDialog(QWidget *parent)
     : QWidget(parent), ui(new Ui::MeetingDialog),
       m_pTimer(nullptr), m_elapsedSec(0), m_meetingId(0), m_isCreator(false),
@@ -735,9 +741,7 @@ void MeetingDialog::on_pb_exit_clicked()
     }
     ui->pb_record->setText(QString::fromUtf8("开始录制"));
     ui->pb_record->setStyleSheet(
-        "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
-        "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-        "QPushButton:hover { background: #D3D4D9; }");
+kBtnStyleDefault);
     Q_EMIT sig_meetingExit();
 }
 
@@ -813,10 +817,7 @@ void MeetingDialog::on_pb_screenShare_clicked()
         if (!m_isVideoOn) m_pVideoWriteLocal->setVisible(false);
         m_isScreenSharing = false;
         ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
-        ui->pb_screenShare->setStyleSheet(
-            "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
-            "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-            "QPushButton:hover { background: #D3D4D9; }");
+        ui->pb_screenShare->setStyleSheet(kBtnStyleDefault);
         TRACE("SCREEN_SHARE emitting empty STREAM_SCREEN frame");
         Q_EMIT sig_videoFrame(QByteArray(), STREAM_SCREEN);
         TRACE("SCREEN_SHARE stop done");
@@ -855,10 +856,7 @@ void MeetingDialog::on_pb_record_clicked()
         m_pRecordTimer->stop();
         ui->lb_recordTimer->setText("");
         ui->pb_record->setText(QString::fromUtf8("开始录制"));
-        ui->pb_record->setStyleSheet(
-            "QPushButton { background: #E5E6EB; color: #333; border-radius: 8px; font-size: 14px;"
-            "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }"
-            "QPushButton:hover { background: #D3D4D9; }");
+        ui->pb_record->setStyleSheet(kBtnStyleDefault);
     } else {
         QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
         QString filePath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)

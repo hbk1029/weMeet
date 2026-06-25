@@ -595,6 +595,46 @@ void Kernel::registerStreamSsrcs(unsigned int ssrcA, unsigned int ssrcC, unsigne
 }
 
 // 校验用户是否是指定会议的创建者
+void Kernel::storeMemberUdpInfo(int userId, int meetingId, unsigned short udpPort,
+                                     unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS)
+{
+    MemberUdpInfo info{};
+    info.udpPort = udpPort;
+    info.ssrcAudio = ssrcA;
+    info.ssrcCamera = ssrcC;
+    info.ssrcScreen = ssrcS;
+    m_mapMemberUdp[meetingId][userId] = info;
+}
+
+void Kernel::registerUdpAddr(int userId, int meetingId, unsigned short udpPort, int sockfd)
+{
+    if (!m_pUdpServer || udpPort == 0) return;
+    sockaddr_in clientAddr{};
+    socklen_t addrLen = sizeof(clientAddr);
+    if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
+        clientAddr.sin_port = htons(udpPort);
+        m_pUdpServer->addMemberAddr(userId, meetingId, clientAddr);
+    }
+}
+
+void Kernel::removeMemberMaps(int meetingId, int userId)
+{
+    if (m_mapMeetingMembers.count(meetingId) > 0) {
+        auto& vec = m_mapMeetingMembers[meetingId];
+        vec.erase(remove(vec.begin(), vec.end(), userId), vec.end());
+    }
+    if (m_mapMutedUsers.count(meetingId) > 0) {
+        m_mapMutedUsers[meetingId].erase(userId);
+        if (m_mapMutedUsers[meetingId].empty())
+            m_mapMutedUsers.erase(meetingId);
+    }
+    if (m_mapMemberUdp.count(meetingId) > 0) {
+        m_mapMemberUdp[meetingId].erase(userId);
+        if (m_mapMemberUdp[meetingId].empty())
+            m_mapMemberUdp.erase(meetingId);
+    }
+}
+
 bool Kernel::isMeetingCreator(int meetingId, int userId)
 {
     char sql[256];
@@ -685,23 +725,9 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     registerStreamSsrcs(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
                         rq->userId, meetingCode);
 
-    // 存储创建者的 UDP/SSRC 信息，供后续加入者查询
-    MemberUdpInfo info;
-    info.udpPort = rq->udpPort;
-    info.ssrcAudio = rq->ssrcAudio;
-    info.ssrcCamera = rq->ssrcCamera;
-    info.ssrcScreen = rq->ssrcScreen;
-    m_mapMemberUdp[meetingCode][rq->userId] = info;
-
-    // 主动注册创建者的 UDP 地址到 relay（通过 TCP sockfd 获取 IP）
-    if (m_pUdpServer && rq->udpPort > 0) {
-        sockaddr_in clientAddr{};
-        socklen_t addrLen = sizeof(clientAddr);
-        if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
-            clientAddr.sin_port = htons(rq->udpPort);
-            m_pUdpServer->addMemberAddr(rq->userId, meetingCode, clientAddr);
-        }
-    }
+    storeMemberUdpInfo(rq->userId, meetingCode, rq->udpPort,
+                       rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen);
+    registerUdpAddr(rq->userId, meetingCode, rq->udpPort, sockfd);
 }
 
 // 处理加入会议请求
@@ -804,23 +830,9 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         registerStreamSsrcs(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
                             rq->userId, rq->meetingId);
 
-        // 存储加入者的 UDP/SSRC 信息，供后续加入者查询
-        MemberUdpInfo info;
-        info.udpPort = rq->udpPort;
-        info.ssrcAudio = rq->ssrcAudio;
-        info.ssrcCamera = rq->ssrcCamera;
-        info.ssrcScreen = rq->ssrcScreen;
-        m_mapMemberUdp[rq->meetingId][rq->userId] = info;
-
-        // 主动注册加入者的 UDP 地址到 relay（通过 TCP sockfd 获取 IP）
-        if (m_pUdpServer && rq->udpPort > 0) {
-            sockaddr_in clientAddr{};
-            socklen_t addrLen = sizeof(clientAddr);
-            if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
-                clientAddr.sin_port = htons(rq->udpPort);
-                m_pUdpServer->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
-            }
-        }
+        storeMemberUdpInfo(rq->userId, rq->meetingId, rq->udpPort,
+                           rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen);
+        registerUdpAddr(rq->userId, rq->meetingId, rq->udpPort, sockfd);
     }
 }
 
@@ -835,24 +847,7 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     m_sql.UpdateMysql(sql);
     {
         lock_guard<mutex> lock(m_mutex);
-        if (m_mapMeetingMembers.count(rq->meetingId) > 0) {
-            auto& vec = m_mapMeetingMembers[rq->meetingId];
-            vec.erase(remove(vec.begin(), vec.end(), rq->userId), vec.end());
-        }
-        // 清理禁言状态
-        if (m_mapMutedUsers.count(rq->meetingId) > 0) {
-            m_mapMutedUsers[rq->meetingId].erase(rq->userId);
-            if (m_mapMutedUsers[rq->meetingId].empty()) {
-                m_mapMutedUsers.erase(rq->meetingId);
-            }
-        }
-        // 清理 UDP/SSRC 信息
-        if (m_mapMemberUdp.count(rq->meetingId) > 0) {
-            m_mapMemberUdp[rq->meetingId].erase(rq->userId);
-            if (m_mapMemberUdp[rq->meetingId].empty()) {
-                m_mapMemberUdp.erase(rq->meetingId);
-            }
-        }
+        removeMemberMaps(rq->meetingId, rq->userId);
     }
 
     // 清理退会用户的 SSRC 路由
@@ -997,7 +992,6 @@ void Kernel::dealMeetingAudioRq(const char* data, int len, int sockfd) {
 
 void Kernel::dealMeetingVideoRq(const char* data, int len, int sockfd) {
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
-    //cout << "video meetingId=" << rq->meetingId << " map_has=" << (m_mapMeetingMembers.count(rq->meetingId) ? "yes" : "no") << " count=" << (m_mapMeetingMembers.count(rq->meetingId) ? static_cast<int>(m_mapMeetingMembers[rq->meetingId].size()) : 0) << endl;
     broadcastToMeeting(rq->meetingId, data, len, sockfd);
 }
 
@@ -1083,20 +1077,7 @@ void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
     // 从内存移除 + 清理禁言状态
     {
         lock_guard<mutex> lock(m_mutex);
-        if (m_mapMeetingMembers.count(rq->meetingId) > 0) {
-            auto& vec = m_mapMeetingMembers[rq->meetingId];
-            vec.erase(remove(vec.begin(), vec.end(), rq->targetUserId), vec.end());
-        }
-        if (m_mapMutedUsers.count(rq->meetingId) > 0) {
-            m_mapMutedUsers[rq->meetingId].erase(rq->targetUserId);
-        }
-        // 清理被踢用户的 UDP/SSRC 路由（与 dealMeetingExitRq 一致）
-        if (m_mapMemberUdp.count(rq->meetingId) > 0) {
-            m_mapMemberUdp[rq->meetingId].erase(rq->targetUserId);
-            if (m_mapMemberUdp[rq->meetingId].empty()) {
-                m_mapMemberUdp.erase(rq->meetingId);
-            }
-        }
+        removeMemberMaps(rq->meetingId, rq->targetUserId);
     }
     if (m_pUdpServer) {
         m_pUdpServer->removeUserFromMeeting(rq->targetUserId, rq->meetingId);
