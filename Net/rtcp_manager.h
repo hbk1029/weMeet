@@ -1,6 +1,4 @@
-﻿#ifndef RTCP_MANAGER_H
-#define RTCP_MANAGER_H
-
+﻿#pragma once
 #include <map>
 #include <functional>
 #include <QByteArray>
@@ -52,7 +50,6 @@ struct RtcpRecvStats {
     unsigned int  cycles       = 0;   // 序号回绕次数
     unsigned int  expectedPrior= 0;   // 上次报告时的期待包数
     unsigned int  receivedPrior= 0;   // 上次报告时的实收包数
-    unsigned int  cumLost      = 0;   // 累计丢包数
     // 抖动计算（RFC 3550）
     unsigned int  lastRtpTs    = 0;   // 最近一次 RTP 时间戳
     unsigned int  lastRecvTime = 0;   // 最近一次本地接收时间（ms）
@@ -162,5 +159,3 @@ private:
     // 计算 expected packets
     unsigned int expectedPackets(const RtcpRecvStats& stats);
 };
-
-#endif // RTCP_MANAGER_H
