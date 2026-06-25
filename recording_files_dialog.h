@@ -1,12 +1,8 @@
-#ifndef RECORDING_FILES_DIALOG_H
-#define RECORDING_FILES_DIALOG_H
-
+#pragma once
 #include <QDialog>
-#include <QDir>
+#include <QModelIndex>
 
-namespace Ui {
-class RecordingFilesDialog;
-}
+namespace Ui { class RecordingFilesDialog; }
 
 // 录制文件管理对话框：表格式列表 + 播放/删除/刷新
 class RecordingFilesDialog : public QDialog
@@ -17,16 +13,14 @@ public:
     ~RecordingFilesDialog();
 
 private slots:
-    void slot_refresh();
-    void slot_playFile();
-    void slot_deleteSelected();
-    void slot_selectAll(bool checked);
-    void slot_contextMenu(const QPoint& pos);
+    void slot_refresh();                        // 刷新文件列表
+    void slot_play();                           // 播放选中文件
+    void slot_remove();                         // 删除选中文件
+    void slot_showMenu(const QPoint& pos);      // 右键菜单
 
 private:
-    int selectedCount() const;
+    QList<QModelIndex> selectRows() const;      // 获取所有选中行
+
     Ui::RecordingFilesDialog* ui;
     QString m_recordsDir;
 };
-
-#endif // RECORDING_FILES_DIALOG_H

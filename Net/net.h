@@ -13,12 +13,12 @@ public:
 	virtual void recvData() = 0;
 	virtual void uninitNet() = 0;
 
-	Net() : m_sock(INVALID_SOCKET), m_isRunning(0), m_pMediator(nullptr) {}
+	Net() : m_sock(INVALID_SOCKET), m_isRunning(false), m_pMediator(nullptr) {}
 	virtual ~Net() = default;
 
 protected:
 	SOCKET m_sock;
-	std::atomic<int> m_isRunning;
+	std::atomic<bool> m_isRunning;
 	std::thread m_recvThread;
 	NetMediator* m_pMediator;
 };

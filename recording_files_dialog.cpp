@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QFile>
+#include <QDir>
 using namespace std;
 
 RecordingFilesDialog::RecordingFilesDialog(const QString& recordsDir, QWidget* parent)
@@ -18,31 +19,40 @@ RecordingFilesDialog::RecordingFilesDialog(const QString& recordsDir, QWidget* p
 {
     ui->setupUi(this);
 
-    // 表格列宽 + 行高 + 表头对齐
+    // ---- 表格设置 ----
     ui->tw_files->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     ui->tw_files->setColumnWidth(1, 90);
     ui->tw_files->setColumnWidth(2, 150);
     ui->tw_files->verticalHeader()->setDefaultSectionSize(36);
     ui->tw_files->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    // 信号连接
-    connect(ui->tw_files, &QTableWidget::cellDoubleClicked, this,
-            [this](int, int) { slot_playFile(); });
+    // ---- 按钮 ----
+    connect(ui->pb_play, &QPushButton::clicked, this, &RecordingFilesDialog::slot_play);
+    connect(ui->pb_delete, &QPushButton::clicked, this, &RecordingFilesDialog::slot_remove);
+    connect(ui->pb_refresh, &QPushButton::clicked, this, &RecordingFilesDialog::slot_refresh);
+
+    // ---- 全选 ----
+    connect(ui->cb_selectAll, &QCheckBox::clicked, this, [this](bool checked) {
+        checked ? ui->tw_files->selectAll() : ui->tw_files->clearSelection();
+    });
+
+    // ---- 双击 → 播放 ----
+    connect(ui->tw_files, &QTableWidget::cellDoubleClicked, this, [this](int, int) { slot_play(); });
+
+    // ---- 选择变化 → 按钮状态 ----
     connect(ui->tw_files, &QTableWidget::itemSelectionChanged, this, [this]() {
-        int sel = selectedCount();
-        bool hasSel = sel > 0;
-        ui->pb_play->setEnabled(sel == 1);
+        int n = selectRows().size();
+        bool hasSel = n > 0;
+        ui->pb_play->setEnabled(n == 1);
         ui->pb_delete->setEnabled(hasSel);
-        ui->pb_delete->setText(sel > 1
-            ? QString::fromUtf8("删除 (%1)").arg(sel)
+        ui->pb_delete->setText(hasSel && n > 1
+            ? QString::fromUtf8("删除 (%1)").arg(n)
             : QString::fromUtf8("删除"));
     });
+
+    // ---- 右键菜单 ----
     connect(ui->tw_files, &QTableWidget::customContextMenuRequested,
-            this, &RecordingFilesDialog::slot_contextMenu);
-    connect(ui->pb_play, &QPushButton::clicked, this, &RecordingFilesDialog::slot_playFile);
-    connect(ui->pb_delete, &QPushButton::clicked, this, &RecordingFilesDialog::slot_deleteSelected);
-    connect(ui->pb_refresh, &QPushButton::clicked, this, &RecordingFilesDialog::slot_refresh);
-    connect(ui->cb_selectAll, &QCheckBox::clicked, this, &RecordingFilesDialog::slot_selectAll);
+            this, &RecordingFilesDialog::slot_showMenu);
 
     slot_refresh();
 }
@@ -52,17 +62,23 @@ RecordingFilesDialog::~RecordingFilesDialog()
     delete ui;
 }
 
-int RecordingFilesDialog::selectedCount() const
+// =========================================================================
+// 获取选中行（统一入口，拒绝 for 循环遍历）
+// =========================================================================
+
+QList<QModelIndex> RecordingFilesDialog::selectRows() const
 {
-    int count = 0;
-    for (int i = 0; i < ui->tw_files->rowCount(); ++i)
-        if (ui->tw_files->item(i, 0)->isSelected()) ++count;
-    return count;
+    return ui->tw_files->selectionModel()->selectedRows();
 }
+
+// =========================================================================
+// 刷新：清空表格 → 扫描目录 → 逐行填充
+// =========================================================================
 
 void RecordingFilesDialog::slot_refresh()
 {
     ui->tw_files->setRowCount(0);
+
     QDir dir(m_recordsDir);
     auto files = dir.entryInfoList({"*.mp4"}, QDir::Files, QDir::Time);
 
@@ -86,12 +102,10 @@ void RecordingFilesDialog::slot_refresh()
         nameItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ui->tw_files->setItem(i, 0, nameItem);
 
-        QString sizeStr;
         qint64 kb = fi.size() / 1024;
-        if (kb < 1024)
-            sizeStr = QString("%1 KB").arg(kb);
-        else
-            sizeStr = QString("%1 MB").arg(kb / 1024.0, 0, 'f', 1);
+        QString sizeStr = kb < 1024
+            ? QString("%1 KB").arg(kb)
+            : QString("%1 MB").arg(kb / 1024.0, 0, 'f', 1);
         auto* sizeItem = new QTableWidgetItem(sizeStr);
         sizeItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ui->tw_files->setItem(i, 1, sizeItem);
@@ -103,59 +117,65 @@ void RecordingFilesDialog::slot_refresh()
     }
 }
 
-void RecordingFilesDialog::slot_playFile()
+// =========================================================================
+// 播放：打开系统默认播放器
+// =========================================================================
+
+void RecordingFilesDialog::slot_play()
 {
-    int row = ui->tw_files->currentRow();
-    if (row < 0) return;
-    QString path = ui->tw_files->item(row, 0)->data(Qt::UserRole).toString();
+    auto rows = selectRows();
+    if (rows.size() != 1) return;
+
+    QString path = ui->tw_files->item(rows[0].row(), 0)->data(Qt::UserRole).toString();
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
-void RecordingFilesDialog::slot_deleteSelected()
-{
-    // 收集选中行
-    QVector<int> rows;
-    for (int i = 0; i < ui->tw_files->rowCount(); ++i)
-        if (ui->tw_files->item(i, 0)->isSelected()) rows.append(i);
+// =========================================================================
+// 删除：确认 → 逐个删除 → 失败则弹警告
+// =========================================================================
 
+void RecordingFilesDialog::slot_remove()
+{
+    auto rows = selectRows();
     if (rows.isEmpty()) return;
 
-    QString msg = rows.size() == 1
+    int n = rows.size();
+    QString msg = n == 1
         ? QString::fromUtf8("确定要删除 %1 吗？\n此操作不可恢复。")
-            .arg(ui->tw_files->item(rows[0], 0)->text())
-        : QString::fromUtf8("确定要删除 %1 个文件吗？\n此操作不可恢复。").arg(rows.size());
+            .arg(ui->tw_files->item(rows[0].row(), 0)->text())
+        : QString::fromUtf8("确定要删除 %1 个文件吗？\n此操作不可恢复。").arg(n);
 
-    auto btn = QMessageBox::question(this,
-        QString::fromUtf8("确认删除"), msg,
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (QMessageBox::question(this, QString::fromUtf8("确认删除"), msg,
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
 
-    if (btn != QMessageBox::Yes) return;
-
-    for (int row : rows) {
-        QString path = ui->tw_files->item(row, 0)->data(Qt::UserRole).toString();
-        QFile::remove(path);
+    for (const auto& idx : rows) {
+        QString path = ui->tw_files->item(idx.row(), 0)->data(Qt::UserRole).toString();
+        if (!QFile::remove(path))
+            QMessageBox::warning(this, QString::fromUtf8("删除失败"),
+                QString::fromUtf8("无法删除文件:\n%1").arg(path));
     }
+
     slot_refresh();
 }
 
-void RecordingFilesDialog::slot_selectAll(bool checked)
-{
-    for (int i = 0; i < ui->tw_files->rowCount(); ++i)
-        ui->tw_files->item(i, 0)->setSelected(checked);
-}
+// =========================================================================
+// 右键菜单
+// =========================================================================
 
-void RecordingFilesDialog::slot_contextMenu(const QPoint& pos)
+void RecordingFilesDialog::slot_showMenu(const QPoint& pos)
 {
-    auto* item = ui->tw_files->itemAt(pos);
-    if (!item) return;
+    QModelIndex idx = ui->tw_files->indexAt(pos);
+    if (!idx.isValid()) return;
 
-    // 如果右键的行不在选中集合中，切换为单选该行
-    if (!item->isSelected()) {
+    // 右键的行未选中 → 切换为单选此行
+    if (!ui->tw_files->selectionModel()->isSelected(idx)) {
         ui->tw_files->clearSelection();
-        item->setSelected(true);
+        ui->tw_files->selectRow(idx.row());
     }
 
-    int sel = selectedCount();
+    int n = selectRows().size();
+
     QMenu menu(this);
     menu.setStyleSheet(
         "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px;"
@@ -163,16 +183,14 @@ void RecordingFilesDialog::slot_contextMenu(const QPoint& pos)
         "QMenu::item { padding: 8px 24px; border-radius: 4px; }"
         "QMenu::item:selected { background: #F0F5FF; color: #1677FF; }");
 
-    QAction* actPlay = nullptr;
-    if (sel == 1) actPlay = menu.addAction(QString::fromUtf8("播放"));
-    QAction* actDelete = menu.addAction(sel > 1
-        ? QString::fromUtf8("删除 (%1)").arg(sel)
+    QAction* actPlay = (n == 1)
+        ? menu.addAction(QString::fromUtf8("播放")) : nullptr;
+    QAction* actDelete = menu.addAction(n > 1
+        ? QString::fromUtf8("删除 (%1)").arg(n)
         : QString::fromUtf8("删除"));
 
     QAction* chosen = menu.exec(ui->tw_files->viewport()->mapToGlobal(pos));
     if (!chosen) return;
-    if (chosen == actPlay)
-        slot_playFile();
-    else if (chosen == actDelete)
-        slot_deleteSelected();
+    if (chosen == actPlay)      slot_play();
+    else if (chosen == actDelete) slot_remove();
 }

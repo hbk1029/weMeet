@@ -1,4 +1,4 @@
-﻿#ifndef MEETINGDIALOG_H
+#ifndef MEETINGDIALOG_H
 #define MEETINGDIALOG_H
 
 #include <QWidget>
@@ -41,12 +41,12 @@ public:
     //添加成员（isCreator: 是否为会议主持人）
     void addMember(int userId, QString userName, bool isCreator = false);
     //获取音频播放对象
-    AudioPlayback* getAudioPlayback() { return m_pAudioPlay.get(); }
+    AudioPlayback* getAudioPlayback() { return m_pAudioPlayer.get(); }
     //获取视频显示对象
-    OpenGLRenderer* getVideoWrite() { return m_pVideoWrite.get(); }
-    VideoDec* getVideoDecoder() { return m_pVideoDec.get(); }
-    VideoDec* getVideoDecoderScreen() { return m_pVideoDecScreen.get(); }  // 第二路解码器（屏幕共享）
-    bool isScreenSharing() const { return m_isScreenSharing; }
+    OpenGLRenderer* getMainRenderer() { return m_pMainRenderer.get(); }
+    VideoDec* getCameraDecoder() { return m_pCameraDecoder.get(); }
+    VideoDec* getScreenDecoder() { return m_pScreenDecoder.get(); }
+    bool isScreenOn() const { return m_isScreenOn; }
     // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
     void requestCameraKeyFrame();
     // 强制屏幕共享编码器下一帧输出 IDR（新成员加入会议时触发）
@@ -68,7 +68,6 @@ public:
     std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
     // 音视频同步：获取音频播放位置（供视频帧调度）
     qint64 audioPlaybackTimeMs() const;
-    // 检查是否应跳过抓屏（网络层背压）：低优队列积压 ≥2 帧时返回 true
     //移除成员
     void removeMember(int userId);
     //设置成员禁言标识（UI 更新）
@@ -77,7 +76,7 @@ public:
     void setMutedByHost(bool muted);
     //清空远端视频
     void clearRemoteVideo();
-    void clearRemoteScreenVideo();  // 清空远端屏幕共享画面
+    void clearRemoteScreenVideo();
     //添加系统消息
     void appendSystemMsg(QString msg);
     //添加聊天消息
@@ -100,65 +99,89 @@ signals:
     void sig_muteMember(int meetingId, int targetUserId, int isMuted);
 
 private slots:
+    // ====== [音频管理] ======
+    void slot_handleAudio();
+
+    // ====== [视频管理] ======
+    void slot_handleCamera();
+    void slot_handleScreen();
+
+    // ====== [会议管理] ======
     void on_pb_send_clicked();
     void on_pb_exit_clicked();
     void on_pb_copy_clicked();
-    void on_pb_microphone_clicked();
-    void on_pb_camera_clicked();
-    void on_pb_screenShare_clicked();
-    //计时器
     void slot_timerTick();
-    //渲染节拍器：按帧率均匀释放暂存帧，消除 UDP 抖动导致的卡顿
-    void slot_renderTick();
-    //录制/回放
     void on_pb_record_clicked();
     void on_pb_playRecording_clicked();
-    //录制计时器
     void slot_recordTimerTick();
-    //音频混合：本地 + 所有远端 PCM → MediaRecorder（信号直连）
-    void mixAudioFrames(QByteArray localPcm);
-    //视频录制入口：仅当录制中且仅一路源通过互斥条件（消除多源帧交错）
-    void recordVideoFrame(QImage img, bool isScreenSource = false);
-    //成员列表右键菜单
     void slot_memberListContextMenu(const QPoint& pos);
     void slot_kickAction();
     void slot_muteAction();
 
+    // ====== [UI 交互] ======
+    void slot_renderTick();
+
+    // 音频混合：本地 + 所有远端 PCM → MediaRecorder（信号直连）
+    void mixAudioFrames(QByteArray localPcm);
+    // 视频录制入口：仅当录制中且仅一路源通过互斥条件（消除多源帧交错）
+    void recordVideoFrame(QImage img, bool isScreenSource = false);
+
 private:
+    // ====== [音频管理] 原子函数 ======
+    void startAudio();
+    void stopAudio();
+
+    // ====== [视频管理] 原子函数 ======
+    void startCamera();
+    void stopCamera();
+    void startScreen();
+    void stopScreen();
+
+    // 音视频同步
+    void updateVideoLayout();
+    bool isAudioStalled(qint64 audioPos);
+    bool syncCameraFrame(QImage& img, qint64& captureMs);
+    bool syncScreenFrame(QImage img, qint64 captureMs);
+
+    // 初始化拆分
+    void initAudioPipe();
+    void initVideoPipe();
+    void initMeetingLayout();
+
     Ui::MeetingDialog *ui;
     QTimer* m_pTimer;
     int m_elapsedSec;
     int m_meetingId;
     bool m_isCreator;
     std::map<int, QListWidgetItem*> m_mapUserIdToItem;
-    std::map<int, bool> m_mapMemberIsCreator;  // userId → 是否为主持人
-    std::set<int> m_mutedUserIds;         // 被禁言的 userId 集合
-    int m_selectedMemberId;               // 右键点击的成员 userId
-    std::unique_ptr<AudioCapture>  m_pAudioCap;
-    std::unique_ptr<AudioPlayback> m_pAudioPlay;
-    std::unique_ptr<OpusEnc>   m_pOpusEnc;
-    std::unique_ptr<VideoCapture>  m_pVideoCap;
-    std::unique_ptr<VideoDec> m_pVideoDec;   // H.264 解码 Worker 线程（远端摄像头）
-    std::unique_ptr<VideoDec> m_pVideoDecScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
-    std::unique_ptr<OpenGLRenderer> m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
-    std::unique_ptr<OpenGLRenderer> m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
-    std::unique_ptr<ScreenShare> m_pScreenShare;       // 屏幕共享采集+编码
+    std::map<int, bool> m_mapMemberIsCreator;
+    std::set<int> m_mutedUserIds;
+    int m_selectedMemberId;
+    std::unique_ptr<AudioCapture>  m_pAudioCapture;
+    std::unique_ptr<AudioPlayback> m_pAudioPlayer;
+    std::unique_ptr<OpusEnc>   m_pAudioEncoder;
+    std::unique_ptr<VideoCapture>  m_pVideoCapture;
+    std::unique_ptr<VideoDec> m_pCameraDecoder;
+    std::unique_ptr<VideoDec> m_pScreenDecoder;
+    std::unique_ptr<OpenGLRenderer> m_pMainRenderer;
+    std::unique_ptr<OpenGLRenderer> m_pPipRenderer;
+    std::unique_ptr<ScreenShare> m_pScreenCapture;
     bool m_isVideoOn;
-    bool m_isScreenSharing;            // 当前是否在屏幕共享模式
-    bool m_hasRemoteScreen;            // 是否正在接收远端屏幕共享画面
-    bool m_remoteScreenStopped = false; // A 关闭屏幕共享后置位，拒绝飞行中残留 UDP 帧
-    bool m_isMicMuted;
-    bool m_isMutedByHost;              // 被主持人禁言标志
+    bool m_isScreenOn;
+    bool m_hasRemoteScreen;
+    bool m_remoteScreenStopped = false;
+    bool m_isSelfOff;
+    bool m_isHostOff;
     // 音视频同步
-    QElapsedTimer* m_pSessionClock = nullptr;  // 指向 Kernel 的会话时钟（非所有者）
-    RtcpManager* m_pRtcpManager = nullptr;     // RTCP 管理器（时钟映射用）
-    unsigned int m_remoteAudioSsrc = 0;        // 远端音频 SSRC（RTCP 时钟映射键）
-    unsigned int m_remoteCameraSsrc = 0;       // 远端摄像头 SSRC
-    unsigned int m_remoteScreenSsrc = 0;       // 远端屏幕共享 SSRC
-    std::atomic<qint64> m_audioCaptureMs{0};    // 最新音频采集时间戳 ms
-    std::atomic<qint64> m_cameraCaptureMs{0};   // 最新摄像头采集时间戳 ms
-    std::atomic<qint64> m_screenCaptureMs{0};   // 最新屏幕采集时间戳 ms
-    // 视频帧暂存队列（超前帧暂存，FIFO 顺序出队，音频时钟驱动）
+    QElapsedTimer* m_pSessionClock = nullptr;
+    RtcpManager* m_pRtcpManager = nullptr;
+    unsigned int m_remoteAudioSsrc = 0;
+    unsigned int m_remoteCameraSsrc = 0;
+    unsigned int m_remoteScreenSsrc = 0;
+    std::atomic<qint64> m_audioCaptureMs{0};
+    std::atomic<qint64> m_cameraCaptureMs{0};
+    std::atomic<qint64> m_screenCaptureMs{0};
+    // 视频帧暂存队列
     struct HeldFrame {
         QImage img;
         qint64 captureMs = 0;
@@ -171,43 +194,34 @@ private:
     qint64 m_lastAudioPos = 0;
     int m_audioStallFrames = 0;
     static constexpr int kAudioStallMax = 15;
-    // 渲染节拍器：按固定帧间隔释放画面，消除网络抖动导致的显示节奏不匀
+    // 渲染节拍器
     QTimer* m_renderTimer = nullptr;
     QElapsedTimer m_renderClock;
     qint64 m_lastCameraRenderMs = 0;
     qint64 m_lastScreenRenderMs = 0;
-    qint64 m_lastLocalRecMs = 0;     // 本地预览录制限速（替代 static 局部变量）
-    QImage m_pendingCameraImg;     // 暂存：到达太早的帧，等定时器释放
+    qint64 m_lastLocalRecMs = 0;
+    QImage m_pendingCameraImg;
     QImage m_pendingScreenImg;
-    static constexpr int kCameraFrameIntervalMs = 40;    // 25fps
-    static constexpr int kScreenFrameIntervalMs = 40;    // 25fps
+    static constexpr int kCameraFrameIntervalMs = 40;
+    static constexpr int kScreenFrameIntervalMs = 40;
     // 录制
-    std::unique_ptr<MediaRecorder> m_pMediaRecorder;  // 音视频 MP4 录制器
-    QTimer* m_pRecordTimer;           // 录制时长计时器
-    int m_recordSec;                   // 录制已持续秒数
-    // 远端音频缓冲（按 SSRC 独立存储，录制时遍历混合）
+    std::unique_ptr<MediaRecorder> m_pMediaRecorder;
+    QTimer* m_pRecordTimer;
+    int m_recordSec;
+    // 远端音频缓冲
     struct RemoteAudioBuf {
         QByteArray pcm;
         qint64 lastUpdateMs = 0;
     };
     std::map<unsigned int, RemoteAudioBuf> m_remoteAudioBufs;
     static constexpr int kRemoteAudioTimeoutMs = 500;
-    // 音频 DSP（AEC + 降噪 + AGC）
+    // 音频 DSP
     std::unique_ptr<AudioDSP> m_pAudioDSP;
-    // 侧边栏展开/收起
+    // 侧边栏
     bool m_isSidebarVisible;
-    // 画中画覆盖层定位（右上角）
-    void updateVideoLayout();
-    // setMeetingInfo 拆分：音频管线 / 视频管线 / UI 布局
-    void initAudioPipe();
-    void initVideoPipe();
-    void initMeetingLayout();
-    // 音视频同步：以音频播放位置为主时钟，视频帧对齐渲染
-    bool isAudioStalled(qint64 audioPos);   // 音频播放位置连续不变→判定音频停滞
-    bool syncCameraFrame(QImage& img, qint64& captureMs);
-    bool syncScreenFrame(QImage img, qint64 captureMs);
-    static constexpr int kSyncWindowMs = 200;         // 摄像头 ±200ms
-    static constexpr int kSyncWindowScreenMs = 250;   // 屏幕共享 ±250ms
+    static constexpr int kSyncWindowMs = 200;
+    static constexpr int kSyncWindowScreenMs = 250;
+
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
 };

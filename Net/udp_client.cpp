@@ -51,7 +51,7 @@ bool UDPClient::initNet()
 
     // 6. 启动接收线程
     m_recvThread = std::thread(&UDPClient::recvData, this);
-    m_isRunning = 1;
+    m_isRunning = true;
     return true;
 }
 
@@ -86,20 +86,19 @@ void UDPClient::recvData()
         int fromLen = sizeof(fromAddr);
         int ret = recvfrom(m_sock, buf.data(), buf.size(), 0,
                            (sockaddr*)&fromAddr, &fromLen);
-        if (ret == SOCKET_ERROR) {
-            break;
-        }
-        // 转发有效数据到中介者
-        if (m_pMediator && ret > 0) {
-            m_pMediator->transmitData(buf.data(), ret);
-        }
+
+        if (ret == SOCKET_ERROR) break;   // socket 出错/已 shutdown → 退出
+        if (ret <= 0) continue;           // 空数据报 → 跳过
+        if (!m_pMediator) continue;       // 无转发目标 → 跳过
+
+        m_pMediator->transmitData(buf.data(), ret);
     }
 }
 
 // 反初始化：停止接收线程，关闭 socket
 void UDPClient::uninitNet()
 {
-    m_isRunning = 0;
+    m_isRunning = false;
 
     // 先 shutdown 接收端，让阻塞的 recvfrom() 立即返回，线程自然退出
     if (m_sock != INVALID_SOCKET) {

@@ -1,4 +1,4 @@
-﻿#include "tcp_client.h"
+#include "tcp_client.h"
 #include "../Mediator/tcp_client_mediator.h"
 #include "def.h"
 #include <thread>
@@ -36,7 +36,7 @@ bool TCPClient::initNet() {
 		return false;
 	}
 	//创建接收线程
-	m_isRunning = 1;
+	m_isRunning = true;
 	m_recvThread = std::thread(&TCPClient::recvData, this);
 	return true;
 }
@@ -58,35 +58,32 @@ bool TCPClient::sendData(const char* data, int len) {
 
 void TCPClient::recvData() {
 	while (m_isRunning) {
-		//先接包大小
+		// 1. 读包长度（4 字节头）
 		int packLen = 0;
 		int nRecvNum = recv(m_sock, (char*)&packLen, sizeof(int), 0);
-		if (nRecvNum <= 0) {
-			// 0=服务端正常关闭连接, SOCKET_ERROR=异常断开
-			break;
-		}
+
+		// 0=对端正常关闭连接, SOCKET_ERROR=断线
+		if (nRecvNum <= 0) break;
+
+		// 2. 读包体（循环直到收满 packLen 字节）
 		std::vector<char> recvBuf(packLen);
-		//再接包内容
 		int offset = 0;
 		while (packLen > 0) {
 			nRecvNum = recv(m_sock, recvBuf.data() + offset, packLen, 0);
-			if (nRecvNum > 0) {
-				offset += nRecvNum;
-				packLen -= nRecvNum;
-			}
-			else {
-				m_isRunning = 0;
-				return;
-			}
+			// 内层 recv 失败 → 停止收包线程
+			if (nRecvNum <= 0) { m_isRunning = false; return; }
+			offset  += nRecvNum;
+			packLen -= nRecvNum;
 		}
-		//成功接收, 把数据转发到中介者类
+
+		// 3. 完整包收到，转发给中介者
 		m_pMediator->transmitData(recvBuf.data(), offset);
 	}
-	m_isRunning = 0; //确保退出循环后标记为停止
+	m_isRunning = false; // 退出循环后确保标记停止
 }
 
 void TCPClient::uninitNet() {
-	m_isRunning = 0;
+	m_isRunning = false;
 	// 先 shutdown 让阻塞的 recv() 立即返回，线程自然退出
 	if (m_sock != INVALID_SOCKET) {
 		shutdown(m_sock, SD_BOTH);

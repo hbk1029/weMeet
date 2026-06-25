@@ -1,83 +1,83 @@
-﻿#include "rtcp_manager.h"
+#include "rtcp_manager.h"
 #include "rtp_packeter.h"
 #include "byte_order.h"
-#include "def.h"
-#include <cstring>
 #include <QDebug>
+#include <QMutexLocker>
+#include <vector>
 #include <chrono>
 using namespace std;
 using namespace std::chrono;
 
-// ---- 时间工具（chrono，跨平台兼容 MinGW）----
+// =========================================================================
+// 内部时间工具
+// =========================================================================
 
-// 获取当前 NTP 时间戳（1900-01-01 起算的 32.32 定点数）
-void RtcpManager::readNtpTimestamp(unsigned int& msw, unsigned int& lsw)
+// NTP 时间戳：高 32 位 = 1900 年起的秒数，低 32 位 = 秒的小数 / 2^32
+// 例如 1.5 秒 = high=1, low=0x80000000
+RtcpManager::NtpTime RtcpManager::getCurrentNtp()
 {
-    auto now = system_clock::now();
-    auto us = duration_cast<microseconds>(now.time_since_epoch()).count();
-    // NTP epoch (1900-01-01) 与 Unix epoch (1970-01-01) 相差 2208988800 秒
-    const unsigned long long NTP_DELTA = 2208988800ULL;
-    unsigned long long sec = static_cast<unsigned long long>(us / 1000000) + NTP_DELTA;
-    unsigned long long usec = static_cast<unsigned long long>(us % 1000000);
-    // 微秒 → 32 位小数部分：frac = usec * 2^32 / 10^6
-    unsigned long long frac = (usec << 32) / 1000000ULL;
-    msw = static_cast<unsigned int>(sec);
-    lsw = static_cast<unsigned int>(frac);
+    auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    unsigned long long totalUs = static_cast<unsigned long long>(us);
+
+    // Unix 微秒 → NTP 秒 = Unix秒 + NTP_DELTA_SEC
+    unsigned long long ntpSec  = totalUs / 1000000ULL + NTP_DELTA_SEC;
+    // 余数微秒 → 32-bit 小数：usec × 2^32 / 10^6
+    unsigned long long ntpFrac = ((totalUs % 1000000ULL) << 32) / 1000000ULL;
+
+    return { static_cast<unsigned int>(ntpSec), static_cast<unsigned int>(ntpFrac) };
 }
 
-// 获取当前毫秒时间戳（用于本地计时，不跨网络）
-static unsigned int nowMs()
+// 单调毫秒时钟，不受系统时间调整影响，仅用于计算本地时间差
+unsigned int RtcpManager::steadyNowMs()
 {
-    auto now = steady_clock::now();
-    auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count();
+    auto ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
     return static_cast<unsigned int>(ms);
 }
 
-RtcpManager::RtcpManager()  {}
-RtcpManager::~RtcpManager() {}
+// =========================================================================
+// RTCP 包构建（纯函数，不访问成员变量）
+// =========================================================================
 
-// ---- 构建 SR 包（28 字节）----
-QByteArray RtcpManager::buildSR(unsigned int ssrc, unsigned int pktCount,
-                                 unsigned int octetCount, unsigned int rtpTs)
+QByteArray RtcpManager::buildSenderReport(unsigned int ssrc, unsigned int packetCount,
+                                           unsigned int byteCount, unsigned int rtpTimestamp)
 {
-    QByteArray pkt(28, Qt::Uninitialized);
+    QByteArray pkt(SR_BYTES, Qt::Uninitialized);
     unsigned char* buf = reinterpret_cast<unsigned char*>(pkt.data());
-    // RTCP common header: V=2, P=0, RC=0
-    buf[0] = 0x80;          // V=2, P=0, RC=0
-    buf[1] = PT_RTCP_SR;   // PT=200
-    writeBE16(buf + 2, 6);  // length = (28/4) - 1 = 6 (32-bit words)
+
+    // 公共头：V=2 P=0 RC=0
+    buf[0] = VERSION << 6;
+    buf[1] = PT_SR;
+    writeBE16(buf + 2, (SR_BYTES / 4) - 1);    // length = 32-bit word 数 - 1
     writeBE32(buf + 4, ssrc);
 
-    // Sender info
-    unsigned int ntpMsw, ntpLsw;
-    readNtpTimestamp(ntpMsw, ntpLsw);
-    writeBE32(buf + 8,  ntpMsw);
-    writeBE32(buf + 12, ntpLsw);
-    writeBE32(buf + 16, rtpTs);
-    writeBE32(buf + 20, pktCount);
-    writeBE32(buf + 24, octetCount);
+    // 发送者信息（offset 8-27）
+    NtpTime ntp = getCurrentNtp();
+    writeBE32(buf + 8,  ntp.high);
+    writeBE32(buf + 12, ntp.low);
+    writeBE32(buf + 16, rtpTimestamp);
+    writeBE32(buf + 20, packetCount);
+    writeBE32(buf + 24, byteCount);
 
     return pkt;
 }
 
-// ---- 构建 RR + 1 report block（32 字节）----
-QByteArray RtcpManager::buildRR(unsigned int reporterSsrc, unsigned int reporteeSsrc,
-                                 unsigned char fracLost, unsigned int extMaxSeq, unsigned int jitter,
-                                 unsigned int lsr, unsigned int dlsr)
+QByteArray RtcpManager::buildReceiverReport(unsigned int reporterSsrc, unsigned int reporteeSsrc,
+                                             unsigned char fracLost, unsigned int extMaxSeq,
+                                             unsigned int jitter, unsigned int lsr, unsigned int dlsr)
 {
-    QByteArray pkt(32, Qt::Uninitialized);
+    QByteArray pkt(RR_BYTES, Qt::Uninitialized);
     unsigned char* buf = reinterpret_cast<unsigned char*>(pkt.data());
-    // RTCP common header: V=2, P=0, RC=1
-    buf[0] = 0x81;          // V=2, P=0, RC=1
-    buf[1] = PT_RTCP_RR;   // PT=201
-    writeBE16(buf + 2, 7);  // length = (32/4) - 1 = 7
+
+    // 公共头：V=2 P=0 RC=1（1 个 report block）
+    buf[0] = (VERSION << 6) | 1;
+    buf[1] = PT_RR;
+    writeBE16(buf + 2, (RR_BYTES / 4) - 1);
     writeBE32(buf + 4, reporterSsrc);
 
-    // Report block 1
+    // Report block（offset 8-31）
     writeBE32(buf + 8,  reporteeSsrc);
     buf[12] = fracLost;
-    // 3 bytes reserved (cumulative lost, not used)
-    buf[13] = buf[14] = buf[15] = 0;
+    buf[13] = buf[14] = buf[15] = 0;             // cumulative lost 填 0（RR 中不用）
     writeBE32(buf + 16, extMaxSeq);
     writeBE32(buf + 20, jitter);
     writeBE32(buf + 24, lsr);
@@ -86,324 +86,390 @@ QByteArray RtcpManager::buildRR(unsigned int reporterSsrc, unsigned int reportee
     return pkt;
 }
 
-// ---- 发送端统计 ----
-void RtcpManager::recordSent(unsigned int ssrc, int pktSize, unsigned int rtpTs)
+// =========================================================================
+// 发送端统计
+// =========================================================================
+
+void RtcpManager::recordSent(unsigned int ssrc, int bytes, unsigned int rtpTimestamp)
 {
-    auto& s = m_sendStats[ssrc];
-    s.pktCount++;
-    s.octetCount += static_cast<unsigned int>(pktSize);
-    s.lastRtpTs = rtpTs;
+    QMutexLocker lock(&m_mutex);
+    auto& s = m_senders[ssrc];
+    s.packetCount++;
+    s.byteCount += static_cast<unsigned int>(bytes);
+    s.lastRtpTimestamp = rtpTimestamp;
 }
 
-// ---- 接收端统计 ----
-void RtcpManager::recordReceived(unsigned int ssrc, unsigned short seq, int pktSize,
-                                 unsigned int rtpTs, unsigned int recvTimeMs, unsigned char pt)
+// =========================================================================
+// 接收端统计（RFC 3550 第 6.4.1 节：RTP 接收报告的数据来源）
+// =========================================================================
+
+void RtcpManager::recordReceived(unsigned int ssrc, unsigned short seq, int bytes,
+                                  unsigned int rtpTimestamp, unsigned int recvMs,
+                                  unsigned char pt)
 {
-    auto& r = m_recvStats[ssrc];
-    r.pktCount++;
-    r.octetCount += static_cast<unsigned int>(pktSize);
+    QMutexLocker lock(&m_mutex);
+    auto& r = m_receivers[ssrc];
+    r.packetCount++;
+    r.byteCount += static_cast<unsigned int>(bytes);
 
-    // 记录时钟频率（用于后续 RTCP SR 时钟映射）
-    if (r.clockRate == 0) {
-        r.clockRate = (pt == PT_OPUS) ? 48000 : 90000;
-    }
+    // 从第一个包的 PT 推断时钟频率：Opus → 48000Hz，其他 → 90000Hz
+    if (r.clockRate == 0)
+        r.clockRate = (pt == PT_OPUS) ? CLOCK_AUDIO : CLOCK_VIDEO;
 
-    // 扩展序号（处理回绕）
+    // ---- 扩展序号：16-bit → 32-bit，处理 seq 回绕 ----
     if (!r.baseSeqSet) {
-        r.baseSeq = seq;
-        r.maxSeq = seq;
+        r.baseSeq    = seq;
+        r.maxSeq     = seq;
         r.baseSeqSet = true;
-        r.expectedPrior = 0;
-        r.receivedPrior = 0;
     } else {
-        // 检测回绕：当前序号远小于历史最大值
-        if (static_cast<int>(r.maxSeq - seq) > 32768) {
+        // 当前序号比 maxSeq 小超过半个序号空间 → 发生了一次回绕
+        if (static_cast<int>(r.maxSeq - seq) > static_cast<int>(SEQ_WRAP_GAP))
             r.cycles++;
-        }
-        if (static_cast<unsigned short>(seq) > r.maxSeq ||
-            static_cast<int>(r.maxSeq - seq) > 32768) {
+        // 更新历史最大序号
+        if (static_cast<unsigned short>(seq) > r.maxSeq
+            || static_cast<int>(r.maxSeq - seq) > static_cast<int>(SEQ_WRAP_GAP))
             r.maxSeq = seq;
-        }
     }
 
-    // 抖动计算（RFC 3550）
-    if (r.firstPkt) {
-        r.firstPkt = false;
-        r.lastRtpTs = rtpTs;
-        r.lastRecvTime = recvTimeMs;
+    // ---- RFC 3550 到达间抖动 ----
+    // 公式：J(i) = J(i-1) + (|D(i)| - J(i-1)) / 16
+    // 其中 D(i) = 本次传输时间 - 上次传输时间
+    // 传输时间 = (到达时刻 - 上次到达时刻) - (RTP ts - 上次 RTP ts)
+    if (!r.hasReceivedFirstPacket) {
+        // 第一个包：记录基准值，抖动初始化为 0
+        r.hasReceivedFirstPacket = true;
+        r.lastRtpTimestamp = rtpTimestamp;
+        r.lastRecvTimeMs   = recvMs;
         r.jitter = 0;
     } else {
-        // 时钟频率：音频 48000Hz，视频 90000Hz
-        unsigned int clockRate = (pt == PT_OPUS) ? 48000 : 90000;
-        // 到达间隔差（RTP timestamp units）
-        int arrival = static_cast<int>(recvTimeMs - r.lastRecvTime);
-        // 转换 ms → timestamp units: arrival * clockRate / 1000
+        // 到达间隔（毫秒 → RTP timestamp 单位）
+        int arrivalMs = static_cast<int>(recvMs - r.lastRecvTimeMs);
         int arrivalTs = static_cast<int>(
-            (static_cast<long long>(arrival) * clockRate) / 1000);
-        int transit = arrivalTs - static_cast<int>(rtpTs - r.lastRtpTs);
+            (static_cast<long long>(arrivalMs) * r.clockRate) / 1000);
+        // 传输时间变化 D = 到达间隔 - 发送间隔
+        int transit = arrivalTs - static_cast<int>(rtpTimestamp - r.lastRtpTimestamp);
         if (transit < 0) transit = -transit;
-        // J(i) = J(i-1) + (|D| - J(i-1)) / 16
-        r.jitter = static_cast<unsigned int>(
-            r.jitter + (static_cast<int>(transit - r.jitter) / 16));
+        // 指数平滑：J += (|D| - J) / 16
+        r.jitter += static_cast<unsigned int>(
+            (static_cast<int>(transit) - static_cast<int>(r.jitter)) / JITTER_ALPHA);
 
-        r.lastRtpTs = rtpTs;
-        r.lastRecvTime = recvTimeMs;
+        r.lastRtpTimestamp = rtpTimestamp;
+        r.lastRecvTimeMs   = recvMs;
     }
 }
 
-// ---- 注册本地流 ----
-void RtcpManager::addLocalStream(unsigned int ssrc, int streamType, int currentBitrate)
+// =========================================================================
+// 流管理
+// =========================================================================
+
+void RtcpManager::addLocalStream(unsigned int ssrc, int streamType, int bitrate)
 {
-    auto& s = m_sendStats[ssrc];
-    s.streamType = streamType;
-    s.currentBitrate = currentBitrate;
-    s.pktCount = 0;
-    s.octetCount = 0;
-    s.consecutiveHiLoss = 0;
-    s.consecutiveLoLoss = 0;
-    s.lastLossRate = 0.0f;
+    QMutexLocker lock(&m_mutex);
+    auto& s = m_senders[ssrc];
+    s.streamType     = streamType;
+    s.currentBitrate = bitrate;
+    s.packetCount    = 0;
+    s.byteCount      = 0;
+    s.highLossStreak = 0;
+    s.lowLossStreak  = 0;
+    s.lastLossRate   = -1.0f;
 }
 
-// ---- 注销本地流 ----
-void RtcpManager::unaddLocalStream(unsigned int ssrc)
+void RtcpManager::removeLocalStream(unsigned int ssrc)
 {
-    m_sendStats.erase(ssrc);
+    QMutexLocker lock(&m_mutex);
+    m_senders.erase(ssrc);
 }
 
-// ---- 注销远端流 ----
 void RtcpManager::removeRemoteStream(unsigned int ssrc)
 {
-    m_recvStats.erase(ssrc);
+    QMutexLocker lock(&m_mutex);
+    m_receivers.erase(ssrc);
     m_clockMaps.erase(ssrc);
 }
 
-// ---- 发送所有 SR ----
-void RtcpManager::sendAllSR(RtcpSendFunc sendFunc)
-{
-    if (!sendFunc) return;
-    for (auto& kv : m_sendStats) {
-        unsigned int ssrc = kv.first;
-        auto& s = kv.second;
-        QByteArray sr = buildSR(ssrc, s.pktCount, s.octetCount, s.lastRtpTs);
-        sendFunc(reinterpret_cast<const unsigned char*>(sr.constData()), sr.size());
-    }
-}
+// =========================================================================
+// 发送 RTCP 报告
+// =========================================================================
 
-// ---- 发送所有 RR ----
-void RtcpManager::sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc)
+void RtcpManager::sendAllSenderReports(SendFunc send)
 {
-    if (!sendFunc) return;
-    for (auto& kv : m_recvStats) {
-        unsigned int ssrc = kv.first;
-        auto& r = kv.second;
-        if (!r.baseSeqSet) continue;  // 未收到过包，不发送
+    if (!send) return;
 
-        unsigned char fracLost = fractionLost(r);
-        unsigned int extMaxSeq = r.cycles * 65536u + r.maxSeq;
-        unsigned int jitter = r.jitter;
-        unsigned int lsr = (r.lastSRNtpMsw << 16) | ((r.lastSRNtpLsw >> 16) & 0xFFFF);
-        // DLSR: 从收到最后 SR 到现在的延迟（1/65536 秒单位）
-        unsigned int dlsr = 0;
-        if (r.lastSRRecvTime > 0) {
-            unsigned int elapsedMs = nowMs() - r.lastSRRecvTime;
-            dlsr = static_cast<unsigned int>(elapsedMs * 65.536);  // ms → 1/65536 s
+    // 锁内只做容器读取 + 包构建，锁外做 UDP 发送
+    vector<QByteArray> packets;
+    {
+        QMutexLocker lock(&m_mutex);
+        for (auto& kv : m_senders) {
+            auto& s = kv.second;
+            packets.push_back(buildSenderReport(kv.first, s.packetCount,
+                                                s.byteCount, s.lastRtpTimestamp));
         }
-
-        QByteArray rr = buildRR(reporterSsrc, ssrc, fracLost, extMaxSeq, jitter, lsr, dlsr);
-
-        // 更新 prior 计数（用于下一次计算增量丢包）
-        r.expectedPrior = extMaxSeq - r.baseSeq + 1;
-        r.receivedPrior = r.pktCount;
-
-        sendFunc(reinterpret_cast<const unsigned char*>(rr.constData()), rr.size());
     }
+
+    for (auto& pkt : packets)
+        send(reinterpret_cast<const unsigned char*>(pkt.constData()), pkt.size());
 }
 
-// ---- 预期的总包数 ----
-unsigned int RtcpManager::expectedPackets(const RecvStats& stats)
+void RtcpManager::sendAllReceiverReports(unsigned int reporterSsrc, SendFunc send)
 {
-    if (!stats.baseSeqSet) return 0;
-    unsigned int extMax = stats.cycles * 65536u + stats.maxSeq;
-    return extMax - stats.baseSeq + 1;
+    if (!send) return;
+
+    struct Item { QByteArray packet; };
+    vector<Item> reports;
+    {
+        QMutexLocker lock(&m_mutex);
+        for (auto& kv : m_receivers) {
+            auto& r = kv.second;
+            if (!r.baseSeqSet) continue;
+
+            unsigned int extMaxSeq = r.cycles * SEQ_MODULUS + r.maxSeq;
+            unsigned char fracLost = calcFractionLost(r);
+
+            // LSR：取对端 SR 中 NTP 时间戳的中间 32 位（秒的低 16 + 小数的高 16）
+            unsigned int lsr = (r.lastSrNtpHigh << 16) | ((r.lastSrNtpLow >> 16) & 0xFFFF);
+
+            // DLSR：收到最后 SR 到现在的延迟，单位 1/65536 秒
+            unsigned int dlsr = 0;
+            if (r.lastSrRecvMs > 0) {
+                unsigned int elapsed = steadyNowMs() - r.lastSrRecvMs;
+                dlsr = (elapsed * DLSR_SCALE) / 1000;
+            }
+
+            QByteArray pkt = buildReceiverReport(reporterSsrc, kv.first, fracLost,
+                                                 extMaxSeq, r.jitter, lsr, dlsr);
+            reports.push_back({pkt});
+
+            // 保存本次基准值，供下次 calcFractionLost 算增量丢包
+            r.lastExpected = extMaxSeq - r.baseSeq + 1;
+            r.lastReceived = r.packetCount;
+        }
+    }
+
+    for (auto& item : reports)
+        send(reinterpret_cast<const unsigned char*>(item.packet.constData()), item.packet.size());
 }
 
-// ---- 计算丢包率 ----
-float RtcpManager::lossRate(const RecvStats& stats)
+// =========================================================================
+// 丢包统计（RFC 3550）
+// =========================================================================
+
+// 从会话开始算起，预期应收到的总包数 = 扩展最大序号 - 起始序号 + 1
+unsigned int RtcpManager::calcExpected(const RecvStats& r)
 {
-    unsigned int expected = expectedPackets(stats);
-    if (expected == 0) return 0.0f;
-    if (expected <= stats.pktCount) return 0.0f;
-    return static_cast<float>(expected - stats.pktCount) / static_cast<float>(expected);
+    if (!r.baseSeqSet) return 0;
+    return r.cycles * SEQ_MODULUS + r.maxSeq - r.baseSeq + 1;
 }
 
-// ---- fraction lost（8 位定点，0-255 映射到 0.0-1.0）----
-unsigned char RtcpManager::fractionLost(const RecvStats& stats)
+// 累计丢包率 = (预期 - 实收) / 预期
+// 注意：这是从会话开始累计的丢包率，基数大，对短期波动不敏感
+//       实际 AIMD 决策用的是 calcFractionLost（增量丢包率）
+float RtcpManager::calcLossRate(const RecvStats& r)
 {
-    unsigned int expected = expectedPackets(stats);
+    unsigned int expected = calcExpected(r);
+    if (expected == 0 || expected <= r.packetCount) return 0.0f;
+    return static_cast<float>(expected - r.packetCount) / static_cast<float>(expected);
+}
+
+// 增量丢包率（8-bit 定点：0-255 → 0.0-1.0）
+// 只算自上次 RR 以来的丢包，反映瞬时网络质量，比累计丢包率灵敏
+// 公式：lost_delta / expected_delta × 256
+unsigned char RtcpManager::calcFractionLost(const RecvStats& r)
+{
+    unsigned int expected = calcExpected(r);
     if (expected == 0) return 0;
-    // 增量：自上次报告以来的丢包
-    unsigned int expectedDelta = expected - stats.expectedPrior;
-    unsigned int receivedDelta = stats.pktCount - stats.receivedPrior;
+
+    // 增量 = 当前累计 - 上次 RR 时保存的基准
+    unsigned int expectedDelta = expected - r.lastExpected;
+    unsigned int receivedDelta = r.packetCount - r.lastReceived;
+
     if (expectedDelta == 0 || expectedDelta <= receivedDelta) return 0;
+
     unsigned int lostDelta = expectedDelta - receivedDelta;
     float frac = static_cast<float>(lostDelta) / static_cast<float>(expectedDelta);
-    unsigned char val = static_cast<unsigned char>(frac * 256.0f);
-    return val;
+    return static_cast<unsigned char>(frac * 256.0f);
 }
 
-// ---- 处理收到的 RTCP 包 ----
-bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int recvTimeMs)
-{
-    if (len < 8) return false;
+// =========================================================================
+// 处理收到的 RTCP 包
+// =========================================================================
 
-    // 读取 RTCP 头
+bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned int recvMs)
+{
+    if (len < HEADER_MIN) return false;
+
     unsigned char pt = data[1] & 0x7F;
-    if (pt != PT_RTCP_SR && pt != PT_RTCP_RR) return false;
+    if (pt != PT_SR && pt != PT_RR) return false;
 
     unsigned int senderSsrc = readBE32(data + 4);
+    QMutexLocker lock(&m_mutex);
 
-    if (pt == PT_RTCP_SR && len >= 28) {
-        // 解析 SR：记录发送者的 NTP 时间戳，用于 RR 的 LSR/DLSR 计算 + 时钟映射
-        unsigned int ntpMsw = readBE32(data + 8);
-        unsigned int ntpLsw = readBE32(data + 12);
-        unsigned int rtpTs  = readBE32(data + 16);  // SR 中与 NTP 对应的 RTP 时间戳
+    // ---- SR：对端发来的发送统计 ----
+    if (pt == PT_SR && len >= SR_BYTES) {
+        unsigned int ntpHigh = readBE32(data + 8);
+        unsigned int ntpLow  = readBE32(data + 12);
+        unsigned int rtpTs   = readBE32(data + 16);
 
-        // 更新该远端流的 LSR 信息（首次收到 SR 时预创建条目）
-        auto it = m_recvStats.find(senderSsrc);
-        if (it == m_recvStats.end()) {
-            it = m_recvStats.emplace(senderSsrc, RecvStats{}).first;
-        }
-        it->second.lastSRNtpMsw = ntpMsw;
-        it->second.lastSRNtpLsw = ntpLsw;
-        it->second.lastSRRecvTime = recvTimeMs;
+        // 更新远端流的 SR 接收记录（供下次 RR 的 LSR/DLSR 使用）
+        auto& r = m_receivers[senderSsrc];   // 不存在则自动创建
+        r.lastSrNtpHigh = ntpHigh;
+        r.lastSrNtpLow  = ntpLow;
+        r.lastSrRecvMs  = recvMs;
 
-        // 建立/更新时钟映射（即使 clockRate 尚未确定也先建映射，等首包到达后 clockRate 就有值了）
-        if (it->second.clockRate > 0) {
+        // 建立时钟映射（clockRate 来自首次 RTP 包的 PT 推断）
+        // 如果还没收到 RTP 包，clockRate 为 0，先跳过，等收包后再建
+        if (r.clockRate > 0) {
             auto& cm = m_clockMaps[senderSsrc];
-            cm.senderNtpMs = static_cast<qint64>(ntpMsw) * 1000
-                           + (static_cast<qint64>(ntpLsw) * 1000 / 0x100000000ULL);
-            cm.senderRtpTs = rtpTs;
-            cm.receiverLocalMs = recvTimeMs;
-            cm.clockRate = it->second.clockRate;
-            cm.valid = true;
+            // NTP 64-bit → ms：秒 × 1000 + 小数 × 1000 / 2^32
+            cm.senderNtpMs = static_cast<qint64>(ntpHigh) * 1000
+                           + (static_cast<qint64>(ntpLow) * 1000 / 0x100000000ULL);
+            cm.senderRtpTs     = rtpTs;
+            cm.receiverLocalMs = recvMs;
+            cm.clockRate       = r.clockRate;
+            cm.valid           = true;
         }
         return true;
     }
 
-    if (pt == PT_RTCP_RR && len >= 32) {
-        // 解析 RR report block
-        unsigned int ssrc2 = readBE32(data + 8);      // 被报告的 SSRC
-        unsigned char fracLost = data[12];
+    // ---- RR：对端反馈的丢包率 ----
+    if (pt == PT_RR && len >= RR_BYTES) {
+        unsigned int  reporteeSsrc = readBE32(data + 8);
+        unsigned char fracLost     = data[12];
 
-        auto it = m_sendStats.find(ssrc2);
-        if (it != m_sendStats.end()) {
+        auto it = m_senders.find(reporteeSsrc);
+        if (it != m_senders.end())
             it->second.lastLossRate = static_cast<float>(fracLost) / 256.0f;
-        }
         return true;
     }
 
     return false;
 }
 
-// ---- 时钟映射：发送端 captureMs → 接收端本地时间 ----
+// =========================================================================
+// 时钟映射：发送端 captureMs → 接收端本地时间
+// =========================================================================
+
 qint64 RtcpManager::senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs)
 {
+    QMutexLocker lock(&m_mutex);
     auto it = m_clockMaps.find(ssrc);
     if (it == m_clockMaps.end() || !it->second.valid)
         return -1;
 
     auto& cm = it->second;
-    // SR 时刻的发送端 captureMs = srRtpTs / clockRate * 1000
-    qint64 srSenderMs = cm.senderRtpTs * 1000 / cm.clockRate;
-    // senderCaptureMs 相对于 SR 时刻的偏移
-    qint64 deltaMs = senderCaptureMs - srSenderMs;
-    // 接收端本地时间 = 收到 SR 时的本地时间 + 发送端时间偏移
+    // SR 时刻的 captureMs = rtpTs / clockRate × 1000
+    qint64 srCaptureMs = cm.senderRtpTs * 1000 / cm.clockRate;
+    // 当前帧距 SR 时刻的时间偏移
+    qint64 deltaMs = senderCaptureMs - srCaptureMs;
+    // 接收端本地时间 = SR 到达时刻 + 偏移
     return cm.receiverLocalMs + deltaMs;
 }
 
-// ---- 接收抖动（ms）----
+// =========================================================================
+// 抖动查询（timestamp 单位 → ms）
+// =========================================================================
+
 int RtcpManager::jitterMs(unsigned int ssrc) const
 {
-    auto it = m_recvStats.find(ssrc);
-    if (it == m_recvStats.end() || it->second.clockRate == 0)
+    QMutexLocker lock(&m_mutex);
+    auto it = m_receivers.find(ssrc);
+    if (it == m_receivers.end() || it->second.clockRate == 0)
         return 0;
-    return static_cast<int>(it->second.jitter * 1000ULL / it->second.clockRate);
+    return static_cast<int>(
+        static_cast<unsigned long long>(it->second.jitter) * 1000 / it->second.clockRate);
 }
 
-// ---- AIMD 流类型参数映射 ----
-int RtcpManager::maxBitrate(int streamType) {
-    return (streamType == RTCP_STREAM_SCREEN)
-        ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
-}
+// =========================================================================
+// AIMD 码率自适应
+// =========================================================================
 
-int RtcpManager::increaseStep(int streamType) {
-    return (streamType == RTCP_STREAM_SCREEN)
-        ? RTCP_ADAPT_SCREEN_STEP : RTCP_ADAPT_CAMERA_STEP;
-}
-
-// ---- AIMD 自适应决策 ----
-RtcpManager::AdaptDecision RtcpManager::checkAdaptation()
+int RtcpManager::maxBitrateFor(int streamType)
 {
-    AdaptDecision dec = {0, 0};
+    return (streamType == STREAM_SCREEN) ? BITRATE_MAX_SCREEN : BITRATE_MAX_CAMERA;
+}
 
-    for (auto& kv : m_sendStats) {
+int RtcpManager::stepFor(int streamType)
+{
+    return (streamType == STREAM_SCREEN) ? BITRATE_STEP_SCREEN : BITRATE_STEP_CAMERA;
+}
+
+// 每次 RTCP 定时器触发时调用一次，返回一个流的码率调整建议
+// 如果所有流都不需要调整，返回 bitrate=0
+// 每次只返回一个流的决策 —— 避免同时调多路导致震荡，剩下的下次 tick 再处理
+RtcpManager::BitrateDecision RtcpManager::tuneBitrate()
+{
+    QMutexLocker lock(&m_mutex);
+
+    for (auto& kv : m_senders) {
         unsigned int ssrc = kv.first;
-        auto& s = kv.second;
-        float lossRate = s.lastLossRate;
-        int newRate = 0;
-        bool shouldAdjust = false;
+        auto&       s     = kv.second;
+        float       loss  = s.lastLossRate;
 
-        // 尚未收到对方 RR 反馈，维持初始码率不变，避免盲目增大导致更多分片丢包
-        if (lossRate < 0.0f) continue;
+        // ---- 还没收到对端 RR 反馈 → 跳过，不盲目调整 ----
+        if (loss < 0.0f) continue;
 
-        if (lossRate > RTCP_ADAPT_LOSS_THRESHOLD_HI) {
-            s.consecutiveHiLoss++;
-            s.consecutiveLoLoss = 0;
-            if (s.consecutiveHiLoss >= RTCP_ADAPT_HI_CONSECUTIVE) {
-                newRate = static_cast<int>(s.currentBitrate * RTCP_ADAPT_DECREASE_FACTOR);
-                int maxRate = maxBitrate(s.streamType);
-                if (newRate < RTCP_ADAPT_MIN_BITRATE) newRate = RTCP_ADAPT_MIN_BITRATE;
-                if (newRate > maxRate) newRate = maxRate;
-                shouldAdjust = true;
-            }
-        } else if (lossRate < RTCP_ADAPT_LOSS_THRESHOLD_LO && lossRate >= 0.0f) {
-            s.consecutiveLoLoss++;
-            s.consecutiveHiLoss = 0;
-            if (s.consecutiveLoLoss >= RTCP_ADAPT_LO_CONSECUTIVE) {
-                newRate = s.currentBitrate + increaseStep(s.streamType);
-                int maxRate = maxBitrate(s.streamType);
-                if (newRate > maxRate) newRate = maxRate;
-                shouldAdjust = true;
-            }
-        } else {
-            s.consecutiveHiLoss = 0;
-            s.consecutiveLoLoss = 0;
+        int maxRate = maxBitrateFor(s.streamType);
+
+        // ---- 丢包率在 2%-5% 中间区域 → 网络稳定，重置计数器，不调 ----
+        if (loss >= LOSS_LO && loss <= LOSS_HI) {
+            s.highLossStreak = 0;
+            s.lowLossStreak  = 0;
+            continue;
         }
 
-        if (shouldAdjust && newRate != s.currentBitrate) {
-            dec.ssrc = ssrc;
-            dec.recommendedBitrate = newRate;
-            s.consecutiveHiLoss = 0;
-            s.consecutiveLoLoss = 0;
-            qDebug() << "[RTCP_ADAPT] ssrc=" << ssrc
-                     << "loss=" << lossRate * 100.0f << "% bitrate"
+        // ---- 丢包 > 5% → 乘性降低码率（×0.8）----
+        if (loss > LOSS_HI) {
+            s.highLossStreak++;
+            s.lowLossStreak = 0;
+            if (s.highLossStreak < HI_STREAK) continue;
+
+            int newRate = static_cast<int>(s.currentBitrate * DECREASE_FACTOR);
+            if (newRate < BITRATE_MIN) newRate = BITRATE_MIN;
+            if (newRate > maxRate)    newRate = maxRate;
+
+            s.highLossStreak = 0;
+            s.lowLossStreak  = 0;
+
+            if (newRate == s.currentBitrate) continue;   // 已触边界，不需要调
+
+            qDebug() << "[RTCP] 降码率 ssrc=" << ssrc
+                     << "loss=" << loss * 100.0f << "%"
                      << s.currentBitrate << "→" << newRate;
-            return dec;
+            return {ssrc, newRate};
         }
-        if (shouldAdjust) {
-            s.consecutiveHiLoss = 0;
-            s.consecutiveLoLoss = 0;
+
+        // ---- 丢包 < 2% → 加性提高码率（+step）----
+        if (loss < LOSS_LO) {
+            s.lowLossStreak++;
+            s.highLossStreak = 0;
+            if (s.lowLossStreak < LO_STREAK) continue;
+
+            int newRate = s.currentBitrate + stepFor(s.streamType);
+            if (newRate > maxRate) newRate = maxRate;
+
+            s.highLossStreak = 0;
+            s.lowLossStreak  = 0;
+
+            if (newRate == s.currentBitrate) continue;   // 已触边界，不需要调
+
+            qDebug() << "[RTCP] 升码率 ssrc=" << ssrc
+                     << "loss=" << loss * 100.0f << "%"
+                     << s.currentBitrate << "→" << newRate;
+            return {ssrc, newRate};
         }
     }
 
-    return dec;
+    return {0, 0};
 }
 
-// ---- 更新当前码率 ----
+// =========================================================================
+// 更新码率基准
+// =========================================================================
+
 void RtcpManager::updateBitrate(unsigned int ssrc, int bitrate)
 {
-    auto it = m_sendStats.find(ssrc);
-    if (it != m_sendStats.end()) {
+    QMutexLocker lock(&m_mutex);
+    auto it = m_senders.find(ssrc);
+    if (it != m_senders.end())
         it->second.currentBitrate = bitrate;
-    }
 }

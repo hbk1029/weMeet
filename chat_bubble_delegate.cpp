@@ -3,140 +3,193 @@
 #include <QFontMetrics>
 #include <QListView>
 
-// ── 与 ChatDialog::addMessageRow 的数据角色保持一致 ──
-enum {
-    kRoleText   = Qt::UserRole,
-    kRoleIsSelf = Qt::UserRole + 1,
-    kRoleTime   = Qt::UserRole + 2,
-    kRoleSender = Qt::UserRole + 3
-};
+// ── 数据角色（与 ChatDialog::addMessageRow 保持一致）──
+enum { kRoleText = Qt::UserRole, kRoleIsSelf = Qt::UserRole + 1,
+       kRoleTime = Qt::UserRole + 2, kRoleSender = Qt::UserRole + 3 };
 
-// ── 布局常量 ──
-static constexpr int kAvatarD   = 36;  // 头像直径
-static constexpr int kAvatarGap = 10;  // 头像—气泡间距
-static constexpr int kSideGap   = 12;  // 左右边缘留白
-static constexpr int kPadH      = 12;  // 气泡水平内边距
-static constexpr int kPadV      = 8;   // 气泡垂直内边距
-static constexpr int kBubbleR   = 12;  // 圆角半径
+// =========================================================================
+// 构造：预创建所有字体，paint 中不再 new QFont
+// =========================================================================
 
-// ── 气泡最大宽度 = 视口宽 × 65%，至少 100px ──
-int ChatBubbleDelegate::bubbleMaxWidth(const QStyleOptionViewItem& opt) const
+ChatBubbleDelegate::ChatBubbleDelegate(QObject* parent)
+    : QStyledItemDelegate(parent)
+{
+    m_textFont.setPointSize(11);
+
+    m_timeFont.setPointSize(9);
+
+    m_nameFont.setPointSize(10);
+    m_nameFont.setBold(true);
+
+    m_avatarFont.setPointSize(14);
+    m_avatarFont.setBold(true);
+}
+
+// =========================================================================
+// 气泡最大宽度 = 视口宽 × 65%，至少 100px
+// =========================================================================
+
+int ChatBubbleDelegate::getBubbleMaxWidth(const QStyleOptionViewItem& opt) const
 {
     if (opt.widget) {
         auto* lv = qobject_cast<const QListView*>(opt.widget);
-        if (lv && lv->viewport()) return qMax(100, lv->viewport()->width() * 65 / 100);
+        if (lv && lv->viewport())
+            return qMax(100, lv->viewport()->width() * 65 / 100);
     }
     return 300;
 }
 
-// ── 计算折行后总行高 ──
-int ChatBubbleDelegate::calcRowHeight(const QString& text, int bubbleMaxW) const
+// =========================================================================
+// 行高 = 时间行 + 昵称行 + max(头像, 气泡) + 底部留白
+// 与 paint 中的绘制坐标使用同一套布局常量，确保严格一致
+// =========================================================================
+
+int ChatBubbleDelegate::calculateRowHeight(const QString& text, int maxBubbleW) const
 {
-    int textMaxW = bubbleMaxW - kPadH * 2;
+    int textMaxW = maxBubbleW - BUBBLE_PADDING_X * 2;
     if (textMaxW < 50) textMaxW = 50;
 
-    QFont f;
-    f.setPointSize(11);
-    QRect textRect = QFontMetrics(f).boundingRect(
-        QRect(0, 0, textMaxW, 10000),       // ← 用 QRect 版，与 paint 一致
-        Qt::AlignLeft | Qt::TextWrapAnywhere, text);
+    QFontMetrics fm(m_textFont);
+    QRect textR = fm.boundingRect(QRect(0, 0, textMaxW, 10000),
+                                   Qt::AlignLeft | Qt::TextWrapAnywhere, text);
+    int bubbleH = textR.height() + BUBBLE_PADDING_Y * 2;
 
-    int bubbleH = textRect.height() + kPadV * 2;
-    return 28 + qMax(kAvatarD, bubbleH) + 16;  // 时间行 + max(头像,气泡) + 底部留白(16px)
+    return BUBBLE_TOP + qMax(AVATAR_SIZE, bubbleH) + BOTTOM_MARGIN;
 }
 
-// ── sizeHint ──
+// =========================================================================
+// sizeHint：让 ListView 决定宽度，高度由折行计算得出
+// =========================================================================
+
 QSize ChatBubbleDelegate::sizeHint(const QStyleOptionViewItem& option,
-                                   const QModelIndex& index) const
+                                    const QModelIndex& index) const
 {
-    QString text = index.data(kRoleText).toString();
-    int maxW = bubbleMaxWidth(option);
-    return QSize(-1, calcRowHeight(text, maxW));  // -1 = 让 ListView 决定宽度
+    return QSize(-1, calculateRowHeight(index.data(kRoleText).toString(),
+                                         getBubbleMaxWidth(option)));
 }
 
-// ── paint ──
+// =========================================================================
+// paint：拆分为 4 个子步骤，坐标全部相对 opt.rect.top()
+// =========================================================================
+
 void ChatBubbleDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
-                               const QModelIndex& index) const
+                                const QModelIndex& index) const
 {
-    // ★ 关键：所有 Y 坐标基于 opt.rect 的顶部
-    int baseY = opt.rect.top();
-    int w     = opt.rect.width();
+    // ── 卫语句：无效索引或空文本直接退出 ──
+    if (!index.isValid()) return;
+
+    QString text = index.data(kRoleText).toString();
+    if (text.isEmpty()) return;
+
+    QString time   = index.data(kRoleTime).toString();
+    QString sender = index.data(kRoleSender).toString();
+    bool    isSelf = index.data(kRoleIsSelf).toBool();
 
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
 
-    // ── 读取数据 ──
-    bool    isSelf = index.data(kRoleIsSelf).toBool();
-    QString sender = index.data(kRoleSender).toString();
-    QString text   = index.data(kRoleText).toString();
-    QString time   = index.data(kRoleTime).toString();
-    if (text.isEmpty()) { p->restore(); return; }
+    int topY = opt.rect.top();
+    int w    = opt.rect.width();
 
-    int maxBubbleW = bubbleMaxWidth(opt);
-    int textMaxW   = maxBubbleW - kPadH * 2;
+    // ── 计算气泡尺寸（与 calculateRowHeight 使用同一字体）──
+    int maxBubbleW = getBubbleMaxWidth(opt);
+    int textMaxW   = maxBubbleW - BUBBLE_PADDING_X * 2;
     if (textMaxW < 50) textMaxW = 50;
 
-    // ── 计算文字折行（与 calcRowHeight 共用同一套约束） ──
-    QFont textFont; textFont.setPointSize(11);
-    QFontMetrics tfm(textFont);
-    // boundingRect 用 textMaxW 限宽 + TextWordWrap 触发折行
-    QRect textR = tfm.boundingRect(QRect(0, 0, textMaxW, 10000),
+    QFontMetrics fm(m_textFont);
+    QRect textR = fm.boundingRect(QRect(0, 0, textMaxW, 10000),
                                    Qt::AlignLeft | Qt::TextWrapAnywhere, text);
-    // 气泡宽 = 文本实际宽度 + 内边距，但不能超过 textMaxW + padH*2
-    int bubbleW = qMin(textR.width(), textMaxW) + kPadH * 2;
-    int bubbleH = textR.height() + kPadV * 2;
+    int bubbleW = qMin(textR.width(), textMaxW) + BUBBLE_PADDING_X * 2;
+    int bubbleH = textR.height() + BUBBLE_PADDING_Y * 2;
+    int textH   = textR.height();
 
-    // ── 头像 X 坐标 ──
-    int avatarX = isSelf ? (w - kSideGap - kAvatarD) : kSideGap;
+    // ── X 坐标 ──
+    int avatarX = isSelf ? (w - SIDE_MARGIN - AVATAR_SIZE) : SIDE_MARGIN;
+    int bubbleX = isSelf ? (avatarX - AVATAR_GAP - bubbleW)
+                         : (avatarX + AVATAR_SIZE + AVATAR_GAP);
 
-    // ── 行1：居中时间 ──
-    QFont timeFont; timeFont.setPointSize(9);
-    p->setFont(timeFont);
-    p->setPen(QColor("#B0B0B0"));
-    p->drawText(QRect(0, baseY + 2, w, 16), Qt::AlignHCenter, time);
-    int y = baseY + 22;
-
-    // ── 行2：昵称 ──
-    QFont nameFont; nameFont.setPointSize(10); nameFont.setBold(true);
-    p->setFont(nameFont);
-    p->setPen(QColor("#999999"));
-    int nameW = w - kSideGap * 2 - kAvatarD - kAvatarGap;
-    if (isSelf)
-        p->drawText(QRect(kSideGap, y, nameW, 14), Qt::AlignRight, sender);
-    else
-        p->drawText(QRect(avatarX + kAvatarD + kAvatarGap, y, nameW, 14),
-                    Qt::AlignLeft, sender);
-    y += 16;
-
-    // ── 行3：圆角气泡 ──
-    int bubbleX = isSelf ? (avatarX - kAvatarGap - bubbleW)
-                         : (avatarX + kAvatarD + kAvatarGap);
-    int bubbleY = y;
-    QColor bubbleBg = isSelf ? QColor("#1677FF") : QColor("#FFFFFF");
-    p->setPen(isSelf ? Qt::NoPen : QPen(QColor("#E5E6EB"), 1));
-    p->setBrush(bubbleBg);
-    p->drawRoundedRect(bubbleX, bubbleY, bubbleW, bubbleH, kBubbleR, kBubbleR);
-
-    // ── 气泡内文字（绘制矩形宽度 = textMaxW，与 boundingRect 约束一致） ──
-    p->setFont(textFont);
-    p->setPen(isSelf ? Qt::white : QColor("#333333"));
-    p->drawText(QRect(bubbleX + kPadH, bubbleY + kPadV,
-                      textMaxW, textR.height() + kPadV),
-                Qt::AlignLeft | Qt::TextWrapAnywhere, text);
-
-    // ── 圆形头像 ──
-    QColor avatarBg = isSelf ? QColor("#1677FF") : QColor("#87D068");
-    p->setPen(Qt::NoPen);
-    p->setBrush(avatarBg);
-    p->drawEllipse(avatarX, bubbleY, kAvatarD, kAvatarD);
-
-    QFont avatarFont; avatarFont.setPointSize(14);
-    avatarFont.setBold(true);
-    p->setFont(avatarFont);
-    p->setPen(Qt::white);
-    QString face = sender.isEmpty() ? "?" : sender.left(1);
-    p->drawText(QRect(avatarX, bubbleY, kAvatarD, kAvatarD),
-                Qt::AlignCenter, face);
+    // ── 绘制 ──
+    drawTime(p, topY, w, time);
+    drawSenderName(p, topY, avatarX, w, isSelf, sender);
+    drawBubble(p, topY, bubbleX, bubbleW, bubbleH, textMaxW, textH, isSelf, text);
+    drawAvatar(p, topY, avatarX, isSelf, sender);
 
     p->restore();
+}
+
+// =========================================================================
+// 子步骤 1：居中时间戳
+// =========================================================================
+
+void ChatBubbleDelegate::drawTime(QPainter* p, int topY, int width,
+                                   const QString& time) const
+{
+    p->setFont(m_timeFont);
+    p->setPen(QColor("#B0B0B0"));
+    p->drawText(QRect(0, topY + TIME_Y, width, TIME_H), Qt::AlignHCenter, time);
+}
+
+// =========================================================================
+// 子步骤 2：发送者昵称（自己靠右，别人靠左，对齐头像侧）
+// =========================================================================
+
+void ChatBubbleDelegate::drawSenderName(QPainter* p, int topY, int avatarX,
+                                         int width, bool isSelf,
+                                         const QString& sender) const
+{
+    if (sender.isEmpty()) return;
+
+    p->setFont(m_nameFont);
+    p->setPen(QColor("#999999"));
+
+    int nameW = width - SIDE_MARGIN * 2 - AVATAR_SIZE - AVATAR_GAP;
+    int nameX = isSelf ? SIDE_MARGIN
+                       : (avatarX + AVATAR_SIZE + AVATAR_GAP);
+    p->drawText(QRect(nameX, topY + NAME_Y, nameW, NAME_H),
+                isSelf ? Qt::AlignRight : Qt::AlignLeft, sender);
+}
+
+// =========================================================================
+// 子步骤 3：圆角气泡 + 折行文字
+// =========================================================================
+
+void ChatBubbleDelegate::drawBubble(QPainter* p, int topY, int bubbleX,
+                                     int bubbleW, int bubbleH,
+                                     int textMaxW, int textH,
+                                     bool isSelf, const QString& text) const
+{
+    int bubbleY = topY + BUBBLE_TOP;
+
+    // 气泡背景：自己蓝底无边，别人白底灰边
+    p->setPen(isSelf ? Qt::NoPen : QPen(QColor("#E5E6EB"), 1));
+    p->setBrush(isSelf ? QColor("#1677FF") : QColor("#FFFFFF"));
+    p->drawRoundedRect(bubbleX, bubbleY, bubbleW, bubbleH, BUBBLE_RADIUS, BUBBLE_RADIUS);
+
+    // 气泡内文字
+    p->setFont(m_textFont);
+    p->setPen(isSelf ? Qt::white : QColor("#333333"));
+    // 绘制高度设为 textH + BUBBLE_PADDING_Y，给折行文字留足垂直空间
+    p->drawText(QRect(bubbleX + BUBBLE_PADDING_X, bubbleY + BUBBLE_PADDING_Y,
+                      textMaxW, textH + BUBBLE_PADDING_Y),
+                Qt::AlignLeft | Qt::TextWrapAnywhere, text);
+}
+
+// =========================================================================
+// 子步骤 4：圆形头像 + 首字母
+// =========================================================================
+
+void ChatBubbleDelegate::drawAvatar(QPainter* p, int topY, int avatarX,
+                                     bool isSelf, const QString& sender) const
+{
+    int avatarY = topY + BUBBLE_TOP;   // 头像与气泡顶部对齐
+
+    p->setPen(Qt::NoPen);
+    p->setBrush(isSelf ? QColor("#1677FF") : QColor("#87D068"));
+    p->drawEllipse(avatarX, avatarY, AVATAR_SIZE, AVATAR_SIZE);
+
+    p->setFont(m_avatarFont);
+    p->setPen(Qt::white);
+    QString initial = sender.isEmpty() ? "?" : sender.left(1);
+    p->drawText(QRect(avatarX, avatarY, AVATAR_SIZE, AVATAR_SIZE),
+                Qt::AlignCenter, initial);
 }

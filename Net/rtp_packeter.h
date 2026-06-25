@@ -36,10 +36,10 @@ struct FuABuffer {
 class RtpPacketer
 {
 public:
-    // 一次解析 RTP 包头全部字段（大小端转换在此统一处理）
+    //解析RTP包头
     static RtpHeader readHeader(const unsigned char* data, int len);
 
-    // 封包：编码负载 → RTP 包列表（H.264 > MTU 时 FU-A 分片）
+    //封包(H.264 > MTU 时FU-A分片)
     static QList<QByteArray> pack(
         const unsigned char* payload, int payloadLen,
         unsigned char pt,
@@ -47,11 +47,11 @@ public:
         unsigned int ssrc,
         unsigned short mtu = 1400);
 
-    // 解包：原始 UDP 数据 → 完整编码帧（FU-A 分片由调用方的 fuABuffers 重组）
+    //解包(FU-A分片重组)
     static RtpPacket unpack(const unsigned char* data, int len,
                             map<unsigned int, FuABuffer>& fuABuffers);
 
-    // RTP/RTCP 判别：PT 200-204 为 RTCP
+    //RTP/RTCP判别：PT 200-204为RTCP
     static bool isRtcp(const unsigned char* data, int len) {
         return len >= 2 && (data[1] & 0x7F) >= 200 && (data[1] & 0x7F) <= 204;
     }

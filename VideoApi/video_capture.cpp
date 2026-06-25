@@ -97,7 +97,7 @@ void VideoCapture::drawEffect(QImage& frame)
         cv::Mat mat(frame.height(), frame.width(), CV_8UC3,
                     const_cast<uchar*>(frame.bits()), frame.bytesPerLine());
         cv::cvtColor(mat, mat, cv::COLOR_RGB2BGR);
-        FaceDetector::detectAndDisplay(mat, faces);
+        if (m_pFaceDetect) m_pFaceDetect->find(mat, faces);
         cv::cvtColor(mat, mat, cv::COLOR_BGR2RGB);
         if (!faces.empty()) {
             m_faces = faces;
@@ -128,7 +128,10 @@ void VideoCapture::slot_open()
         return;
     }
 
-    FaceDetector::FaceDetectInit();
+    if (!m_pFaceDetect) {
+        m_pFaceDetect.reset(new FaceDetector());
+        m_pFaceDetect->init();
+    }
 
     if (m_pEncoder) m_pEncoder->slot_requestKeyFrame();
 

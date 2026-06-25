@@ -183,11 +183,11 @@ void Kernel::initRtcp()
 
     // 注册本地 SSRC（发送端统计 + 自适应参数）
     if (m_ssrcCamera > 0)
-        m_pRtcpManager->addLocalStream(m_ssrcCamera, RTCP_STREAM_CAMERA, CAMERA_BITRATE);
+        m_pRtcpManager->addLocalStream(m_ssrcCamera, RtcpManager::STREAM_CAMERA, CAMERA_BITRATE);
     if (m_ssrcScreen > 0)
-        m_pRtcpManager->addLocalStream(m_ssrcScreen, RTCP_STREAM_SCREEN, SCREEN_BITRATE);
+        m_pRtcpManager->addLocalStream(m_ssrcScreen, RtcpManager::STREAM_SCREEN, SCREEN_BITRATE);
     if (m_ssrcAudio > 0)
-        m_pRtcpManager->addLocalStream(m_ssrcAudio, RTCP_STREAM_CAMERA, 0);  // 音频不调码率
+        m_pRtcpManager->addLocalStream(m_ssrcAudio, RtcpManager::STREAM_CAMERA, 0);  // 音频不调码率
 
     // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
@@ -218,7 +218,7 @@ void Kernel::initRtcp()
     // 启动 RTCP 定时器（3 秒间隔）
     m_pRtcpTimer = new QTimer(this);
     connect(m_pRtcpTimer, &QTimer::timeout, this, &Kernel::slot_rtcpTick);
-    m_pRtcpTimer->start(RTCP_INTERVAL_MS);
+    m_pRtcpTimer->start(RtcpManager::INTERVAL_MS);
 
     TRACE("RTCP manager started: cameraSsrc=%u screenSsrc=%u audioSsrc=%u",
           m_ssrcCamera, m_ssrcScreen, m_ssrcAudio);
@@ -281,7 +281,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     if (ssrcCamera) {
         auto camCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
             if (m_pMeetingDlg) {
-                VideoDec* dec = m_pMeetingDlg->getVideoDecoder();
+                VideoDec* dec = m_pMeetingDlg->getCameraDecoder();
                 if (dec) {
                     QByteArray pkt(payload);
                     QMetaObject::invokeMethod(dec, "slot_decode",
@@ -292,7 +292,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
         mediator->registerSsrc(ssrcCamera, nullptr, camCb);
         // 注册后重置解码器，确保首帧为关键帧
         if (m_pMeetingDlg) {
-            VideoDec* dec = m_pMeetingDlg->getVideoDecoder();
+            VideoDec* dec = m_pMeetingDlg->getCameraDecoder();
             if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
         }
         // 向该成员请求摄像头 IDR，确保解码器重置后立即收到 I 帧
@@ -308,7 +308,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     if (ssrcScreen) {
         auto screenCb = [this](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
             if (m_pMeetingDlg) {
-                VideoDec* dec = m_pMeetingDlg->getVideoDecoderScreen();
+                VideoDec* dec = m_pMeetingDlg->getScreenDecoder();
                 if (dec) {
                     QByteArray pkt(payload);
                     QMetaObject::invokeMethod(dec, "slot_decode",
@@ -319,7 +319,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
         mediator->registerSsrc(ssrcScreen, nullptr, screenCb);
         // 注册后重置解码器，确保首帧为关键帧
         if (m_pMeetingDlg) {
-            VideoDec* dec = m_pMeetingDlg->getVideoDecoderScreen();
+            VideoDec* dec = m_pMeetingDlg->getScreenDecoder();
             if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
         }
         // 向该成员请求屏幕共享 IDR，确保解码器重置后立即收到 I 帧
@@ -375,7 +375,7 @@ void Kernel::dealMeetingNackRq(const char* data, int len)
 
     for (unsigned short i = 0; i < nack->count; i++) {
         unsigned short lostSeq = nack->firstLostSeq + i;
-        QByteArray pkt = m_pRtpRetrans->findPacket(nack->ssrc, lostSeq);
+        QByteArray pkt = m_pRtpRetrans->getPacket(nack->ssrc, lostSeq);
         if (!pkt.isEmpty()) {
             mediator->sendData(pkt.constData(), pkt.size());
             TRACE("NACK_RESEND ssrc=%u seq=%u len=%d", nack->ssrc, lostSeq, pkt.size());
@@ -396,17 +396,17 @@ void Kernel::slot_rtcpTick()
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
 
     // RTCP 发送回调：直接通过 UDP 发出
-    RtcpSendFunc sendFunc = [mediator](const unsigned char* data, int len) {
+    RtcpManager::SendFunc sendFunc = [mediator](const unsigned char* data, int len) {
         mediator->sendData(reinterpret_cast<const char*>(data), len);
     };
 
     // 1. 发送 SR（每个本地 SSRC）
-    m_pRtcpManager->sendAllSR(sendFunc);
+    m_pRtcpManager->sendAllSenderReports(sendFunc);
 
     // 2. 发送 RR（每个远端 SSRC，用本地第一个 SSRC 作为 reporter）
     unsigned int reporterSsrc = m_ssrcAudio > 0 ? m_ssrcAudio
                               : (m_ssrcCamera > 0 ? m_ssrcCamera : m_ssrcScreen);
-    m_pRtcpManager->sendAllRR(reporterSsrc, sendFunc);
+    m_pRtcpManager->sendAllReceiverReports(reporterSsrc, sendFunc);
 
     TRACE("RTCP_TICK #%d SR+RR sent (audioSsrc=%u camSsrc=%u screenSsrc=%u)",
           m_rtcpTickCount, m_ssrcAudio, m_ssrcCamera, m_ssrcScreen);
@@ -415,15 +415,15 @@ void Kernel::slot_rtcpTick()
     if (!m_pMeetingDlg) return;
 
     for (int round = 0; round < 10; ++round) {
-        auto dec = m_pRtcpManager->checkAdaptation();
-        if (dec.recommendedBitrate <= 0 || dec.ssrc == 0) break;
-        TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.recommendedBitrate / 1000);
+        auto dec = m_pRtcpManager->tuneBitrate();
+        if (dec.bitrate <= 0 || dec.ssrc == 0) break;
+        TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.bitrate / 1000);
         if (dec.ssrc == m_ssrcCamera) {
-            m_pMeetingDlg->setCameraBitrate(dec.recommendedBitrate);
-            m_pRtcpManager->updateBitrate(m_ssrcCamera, dec.recommendedBitrate);
+            m_pMeetingDlg->setCameraBitrate(dec.bitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcCamera, dec.bitrate);
         } else if (dec.ssrc == m_ssrcScreen) {
-            m_pMeetingDlg->setScreenBitrate(dec.recommendedBitrate);
-            m_pRtcpManager->updateBitrate(m_ssrcScreen, dec.recommendedBitrate);
+            m_pMeetingDlg->setScreenBitrate(dec.bitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcScreen, dec.bitrate);
         }
     }
 }
@@ -1041,7 +1041,7 @@ bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,
         const auto& pkt = pkts[i];
         mediator->sendData(pkt.constData(), pkt.size());
         if (m_pRtpRetrans) {
-            m_pRtpRetrans->storePacket(ssrc, startSeq + i, pkt);
+            m_pRtpRetrans->savePacket(ssrc, startSeq + i, pkt);
         }
     }
     return true;
@@ -1144,8 +1144,8 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
     }
     // 根据 VideoStreamType 分轨：STREAM_SCREEN→辅流解码器, STREAM_CAMERA→主流解码器
     VideoDec* decoder = (rq->videoSource == STREAM_SCREEN)
-        ? m_pMeetingDlg->getVideoDecoderScreen()
-        : m_pMeetingDlg->getVideoDecoder();
+        ? m_pMeetingDlg->getScreenDecoder()
+        : m_pMeetingDlg->getCameraDecoder();
     if (decoder) {
         QByteArray packetData(rq->data, rq->dataLen);
         QMetaObject::invokeMethod(decoder, "slot_decode", Qt::QueuedConnection,

@@ -16,7 +16,7 @@ struct MeetingRecord {
 };
 
 namespace Ui {
-class FriendList;
+    class FriendList;
 }
 
 class FriendList : public QWidget

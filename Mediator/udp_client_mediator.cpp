@@ -86,7 +86,7 @@ void UDPClientMediator::processPacket(QByteArray data, uint recvMs) {
     // RTCP 包 → 交给 RtcpManager 处理
     if (RtpPacketer::isRtcp(raw, len)) {
         if (m_pRtcpManager) {
-            m_pRtcpManager->handleRtcp(raw, len, recvMs);
+            m_pRtcpManager->processRtcpPacket(raw, len, recvMs);
         }
         return;
     }
@@ -100,10 +100,10 @@ void UDPClientMediator::processPacket(QByteArray data, uint recvMs) {
     }
 
     // 视频丢包检测
-    unsigned short firstLost = 0, count = 0;
-    if (m_pRtpRetrans && m_lossCallback && hdr.ssrc > 0 && hdr.pt != PT_OPUS
-        && m_pRtpRetrans->checkLoss(hdr.ssrc, hdr.seq, firstLost, count)) {
-        m_lossCallback(hdr.ssrc, firstLost, count);
+    if (m_pRtpRetrans && m_lossCallback && hdr.ssrc > 0 && hdr.pt != PT_OPUS) {
+        auto range = m_pRtpRetrans->checkLoss(hdr.ssrc, hdr.seq);
+        if (range.lossCount > 0)
+            m_lossCallback(hdr.ssrc, range.startSeq, range.lossCount);
     }
 
     // RTP 解包 → 按 PT 路由

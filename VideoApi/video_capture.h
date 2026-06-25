@@ -12,6 +12,8 @@
 #include <opencv2/imgproc.hpp>
 #include "video_enc.h"
 
+class FaceDetector;
+
 using namespace std;
 
 // 特效类型
@@ -60,6 +62,7 @@ private:
     unique_ptr<VideoEnc> m_pEncoder;
 
     // 特效 & 人脸检测
+    unique_ptr<FaceDetector> m_pFaceDetect;
     bool m_isFaceDetect = false;
     int  m_effectType   = EffectNone;
     QImage m_imgRabbit;

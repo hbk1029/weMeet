@@ -1,161 +1,179 @@
-﻿#pragma once
+#pragma once
 #include <map>
 #include <functional>
 #include <QByteArray>
+#include <QMutex>
 using namespace std;
-
-// RTCP Payload Type（与 RTP PT 96-98 区分，200-204 为 RTCP 固定范围）
-#define PT_RTCP_SR      (200)
-#define PT_RTCP_RR      (201)
-#define RTCP_INTERVAL_MS (3000)    // RTCP 报告间隔 3 秒
-
-// AIMD 参数
-#define RTCP_ADAPT_MIN_BITRATE        (100000)   // 最低 100kbps
-#define RTCP_ADAPT_MAX_CAMERA_BITRATE (6000000)  // 摄像头最高 6Mbps（初始 5Mbps）
-#define RTCP_ADAPT_MAX_SCREEN_BITRATE (5000000)  // 屏幕共享最高 5Mbps（初始 4Mbps）
-#define RTCP_ADAPT_CAMERA_STEP        (100000)   // 摄像头加性增加步长 100kbps
-#define RTCP_ADAPT_SCREEN_STEP        (150000)   // 屏幕加性增加步长 150kbps
-#define RTCP_ADAPT_LOSS_THRESHOLD_HI  (0.05f)    // 丢包率 >5% 触发乘性减少
-#define RTCP_ADAPT_LOSS_THRESHOLD_LO  (0.02f)    // 丢包率 <2% 触发加性增加
-#define RTCP_ADAPT_DECREASE_FACTOR    (0.8f)     // 乘性减少因子
-#define RTCP_ADAPT_HI_CONSECUTIVE     (1)        // 立即响应高丢包
-#define RTCP_ADAPT_LO_CONSECUTIVE     (3)        // 连续低丢包次数才触发上调
-
-// 流类型（用于码率边界判断）
-enum RtcpStreamType {
-    RTCP_STREAM_CAMERA = 0,
-    RTCP_STREAM_SCREEN = 1
-};
-
-// 发送统计（per 本地 SSRC）
-struct SendStats {
-    unsigned int  pktCount    = 0;   // 累计发送 RTP 包数
-    unsigned int  octetCount  = 0;   // 累计发送字节数（RTP 头+载荷）
-    unsigned int  lastRtpTs   = 0;   // 最近一次 RTP 时间戳
-    int           streamType  = 0;   // STREAM_CAMERA / STREAM_SCREEN
-    int           currentBitrate = 0; // 当前编码码率（bps）
-    // AIMD 状态
-    int  consecutiveHiLoss = 0;      // 连续高丢包计数
-    int  consecutiveLoLoss = 0;      // 连续低丢包计数
-    float lastLossRate      = -1.0f; // -1=尚未收到 RR 反馈，不进行 AIMD 调整
-};
-
-// 接收统计（per 远端 SSRC）
-struct RecvStats {
-    unsigned int  pktCount     = 0;   // 累计接收 RTP 包数
-    unsigned int  octetCount   = 0;   // 累计接收字节数
-    unsigned short maxSeq      = 0;   // 已收到最大序号
-    unsigned short baseSeq     = 0;   // 初始序号（首个收到的包）
-    bool     baseSeqSet        = false; // 是否已设置初始序号
-    unsigned int  cycles       = 0;   // 序号回绕次数
-    unsigned int  expectedPrior= 0;   // 上次报告时的期待包数
-    unsigned int  receivedPrior= 0;   // 上次报告时的实收包数
-    // 抖动计算（RFC 3550）
-    unsigned int  lastRtpTs    = 0;   // 最近一次 RTP 时间戳
-    unsigned int  lastRecvTime = 0;   // 最近一次本地接收时间（ms）
-    unsigned int  jitter       = 0;   // 当前抖动（timestamp units）
-    bool     firstPkt          = true; // 首个包标记
-    unsigned int  clockRate    = 0;   // 时钟频率 48000(音频)/90000(视频)，从首个 RTP 包 PT 判定
-    // LSR/DLSR
-    unsigned int  lastSRNtpMsw = 0;   // 最近收到的 SR 的 NTP MSW
-    unsigned int  lastSRNtpLsw = 0;   // 最近收到的 SR 的 NTP LSW
-    unsigned int  lastSRRecvTime = 0; // 收到该 SR 的本地时间（ms）
-};
-
-// RTCP SR 时钟映射：将发送端 captureMs 转换为接收端本地时间
-struct ClockMap {
-    qint64 senderNtpMs = 0;      // 发送端 NTP 绝对时间（ms）
-    qint64 senderRtpTs = 0;      // 发送端 RTP 时间戳（对应上述 NTP 时刻）
-    qint64 receiverLocalMs = 0;  // 接收端本地单调时间（收到 SR 时）
-    unsigned int clockRate = 0;  // 时钟频率：48000(音频) 或 90000(视频)
-    bool valid = false;
-};
-
-// RTCP 发送回调：传 raw 字节由 Kernel 通过 UDPClientMediator 发出
-typedef function<void(const unsigned char* data, int len)> RtcpSendFunc;
 
 class RtcpManager
 {
 public:
-    RtcpManager();
-    ~RtcpManager();
+    // =========================================================================
+    // RTCP 协议常量（RFC 3550）
+    // =========================================================================
 
-    // ---- 发送端统计（发送 RTP 包后调用，rtpTs 用于 SR 报告）----
-    void recordSent(unsigned int ssrc, int pktSize, unsigned int rtpTs);
+    static constexpr unsigned char PT_SR = 200;              // Sender Report
+    static constexpr unsigned char PT_RR = 201;              // Receiver Report
+    static constexpr int HEADER_MIN  = 8;                    // RTCP 头最小字节数
+    static constexpr int SR_BYTES    = 28;                   // SR 包大小
+    static constexpr int RR_BYTES    = 32;                   // RR 包大小（含 1 个 report block）
+    static constexpr unsigned char VERSION = 2;              // RTCP 协议版本号
 
-    // ---- 接收端统计（收到 RTP 包后调用，pt 用于区分时钟频率）----
-    void recordReceived(unsigned int ssrc, unsigned short seq, int pktSize,
-                       unsigned int rtpTs, unsigned int recvTimeMs, unsigned char pt);
+    // NTP epoch: 1900-01-01 比 Unix epoch 早 2208988800 秒
+    static constexpr unsigned long long NTP_DELTA_SEC = 2208988800ULL;
 
-    // ---- 注册本地流（发送 SR 前必须调用）----
-    void addLocalStream(unsigned int ssrc, int streamType, int currentBitrate);
+    // RTP 序号是 16-bit，差值超过半个空间（32768）判定为回绕
+    static constexpr unsigned short SEQ_WRAP_GAP = 32768;
+    static constexpr unsigned int   SEQ_MODULUS  = 65536;
 
-    // ---- 注销本地流 ----
-    void unaddLocalStream(unsigned int ssrc);
+    static constexpr unsigned int CLOCK_AUDIO = 48000;
+    static constexpr unsigned int CLOCK_VIDEO = 90000;
 
-    // ---- 清除远端流统计（远端退出时调用）----
+    // RFC 3550 抖动平滑公式：J_new = J_old + (|D| - J_old) / 16
+    static constexpr int JITTER_ALPHA = 16;
+
+    // DLSR 时间单位：1/65536 秒
+    static constexpr unsigned int DLSR_SCALE = 65536;
+
+    // RTCP 报告间隔：局域网环境 3 秒足够
+    static constexpr int INTERVAL_MS = 3000;
+
+    // =========================================================================
+    // AIMD 码率自适应参数
+    // =========================================================================
+
+    static constexpr int   BITRATE_MIN         = 100000;    // 绝对下限 100kbps
+    static constexpr int   BITRATE_MAX_CAMERA  = 6000000;   // 摄像头上限
+    static constexpr int   BITRATE_MAX_SCREEN  = 5000000;   // 屏幕共享上限
+    static constexpr int   BITRATE_STEP_CAMERA = 100000;    // 加性增加步长
+    static constexpr int   BITRATE_STEP_SCREEN = 150000;
+    static constexpr float LOSS_HI             = 0.05f;     // 丢包 > 5% 触发降码率
+    static constexpr float LOSS_LO             = 0.02f;     // 丢包 < 2% 触发升码率
+    static constexpr float DECREASE_FACTOR     = 0.80f;     // 乘性因子
+    static constexpr int   HI_STREAK           = 1;         // 高丢包连续次数阈值
+    static constexpr int   LO_STREAK           = 3;         // 低丢包连续次数阈值
+
+    // =========================================================================
+    // 类型定义
+    // =========================================================================
+
+    enum StreamType { STREAM_CAMERA = 0, STREAM_SCREEN = 1 };
+
+    typedef function<void(const unsigned char*, int)> SendFunc;
+
+    // 发送端统计（本地 SSRC → 对端反馈的丢包率 + AIMD 状态）
+    struct SendStats {
+        unsigned int packetCount      = 0;
+        unsigned int byteCount        = 0;
+        unsigned int lastRtpTimestamp = 0;
+        int          streamType       = STREAM_CAMERA;
+        int          currentBitrate   = 0;
+        int          highLossStreak   = 0;       // 连续高丢包次数
+        int          lowLossStreak    = 0;       // 连续低丢包次数
+        float        lastLossRate     = -1.0f;   // -1 = 还没收到对端 RR
+    };
+
+    // 接收端统计（远端 SSRC → 本地收包质量）
+    struct RecvStats {
+        unsigned int  packetCount           = 0;
+        unsigned int  byteCount             = 0;
+        unsigned short maxSeq               = 0;
+        unsigned short baseSeq              = 0;
+        bool          baseSeqSet            = false;
+        unsigned int  cycles                = 0;        // 序号回绕圈数
+        unsigned int  lastExpected          = 0;        // 上次 RR 时的预期总包数
+        unsigned int  lastReceived          = 0;        // 上次 RR 时的实收总包数
+        unsigned int  lastRtpTimestamp      = 0;
+        unsigned int  lastRecvTimeMs        = 0;
+        unsigned int  jitter                = 0;        // RFC 3550 抖动（timestamp 单位）
+        bool          hasReceivedFirstPacket = false;    // 是否已收到第一个包
+        unsigned int  clockRate             = 0;        // 48000 或 90000
+        unsigned int  lastSrNtpHigh         = 0;        // 最近 SR 的 NTP 秒（高 32 位）
+        unsigned int  lastSrNtpLow          = 0;        // 最近 SR 的 NTP 小数（低 32 位）
+        unsigned int  lastSrRecvMs          = 0;        // 收到该 SR 的本地时间
+    };
+
+    // 时钟映射：通过 SR 包中的 (NTP 绝对时间, RTP ts) 建立发送端→接收端时间转换
+    struct ClockMap {
+        qint64       senderNtpMs     = 0;
+        qint64       senderRtpTs     = 0;
+        qint64       receiverLocalMs = 0;
+        unsigned int clockRate       = 0;
+        bool         valid           = false;
+    };
+
+    struct BitrateDecision {
+        unsigned int ssrc    = 0;
+        int          bitrate = 0;    // 0 = 不需要调整
+    };
+
+    // =========================================================================
+    // 公有接口
+    // =========================================================================
+
+    RtcpManager()  = default;
+    ~RtcpManager() = default;
+
+    // 发送端：每次 sendto 之后调用，记录发送的包数和字节数
+    void recordSent(unsigned int ssrc, int bytes, unsigned int rtpTimestamp);
+
+    // 接收端：每次收到 RTP 包后调用，更新丢包/抖动统计
+    void recordReceived(unsigned int ssrc, unsigned short seq, int bytes,
+                        unsigned int rtpTimestamp, unsigned int recvMs, unsigned char pt);
+
+    // 本地流的注册和注销
+    void addLocalStream(unsigned int ssrc, int streamType, int bitrate);
+    void removeLocalStream(unsigned int ssrc);
+
+    // 远端流注销（对端退出会议时调用）
     void removeRemoteStream(unsigned int ssrc);
 
-    // ---- 生成并发送 SR（遍历所有本地 SSRC）----
-    void sendAllSR(RtcpSendFunc sendFunc);
+    // 定时发送 RTCP 报告：遍历所有本地流发 SR，遍历所有远端流发 RR
+    void sendAllSenderReports(SendFunc send);
+    void sendAllReceiverReports(unsigned int reporterSsrc, SendFunc send);
 
-    // ---- 生成并发送 RR（遍历所有远端 SSRC）----
-    void sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc);
+    // 处理收到的 RTCP 包（SR → 更新时钟映射，RR → 更新丢包率）
+    bool processRtcpPacket(const unsigned char* data, int len, unsigned int recvMs);
 
-    // ---- 处理收到的 RTCP 包 ----
-    // 返回 true 表示该包是 RTCP 且已处理
-    bool handleRtcp(const unsigned char* data, int len, unsigned int recvTimeMs);
-
-    // ---- 时钟映射：发送端 captureMs → 接收端本地时间（ms）----
-    // 通过 RTCP SR 的 (NTP 绝对时间, RTP ts) 映射建立转换
-    // 返回 -1 表示该 SSRC 尚无有效 SR 映射
+    // 发送端 captureMs → 接收端本地时间（ms），返回 -1 表示尚无 SR 映射
     qint64 senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs);
 
-    // ---- 接收抖动（ms），用于视频抖动缓冲 ----
+    // 查询接收抖动（ms），供视频抖动缓冲/音画同步使用
     int jitterMs(unsigned int ssrc) const;
 
-    // ---- AIMD 自适应决策 ----
-    // 返回 (ssrc, recommendedBitrate) 对；仅在有变更时返回非零码率
-    struct AdaptDecision {
-        unsigned int ssrc;
-        int  recommendedBitrate;  // 0=无需调整
-    };
-    AdaptDecision checkAdaptation();
+    // AIMD 决策：根据丢包率返回一条码率调整建议，每次调用只返回一个流
+    BitrateDecision tuneBitrate();
 
-    // ---- 更新当前码率（编码器外部通知）----
+    // 编码器应用新码率后回调，更新内部基准值
     void updateBitrate(unsigned int ssrc, int bitrate);
 
 private:
-    // 发送统计：本地 SSRC → stats
-    map<unsigned int, SendStats> m_sendStats;
+    // NTP 时间戳：高 32 位 = 秒（1900 年起算），低 32 位 = 小数（2^32 分之一）
+    struct NtpTime { unsigned int high; unsigned int low; };
 
-    // 接收统计：远端 SSRC → stats
-    map<unsigned int, RecvStats> m_recvStats;
+    static NtpTime     getCurrentNtp();        // 返回当前 NTP 时间
+    static unsigned int steadyNowMs();         // 单调毫秒时钟（仅本地差值用）
 
-    // 时钟映射：远端 SSRC → 发送端→接收端 时间转换参数
-    map<unsigned int, ClockMap> m_clockMaps;
+    // 构建 RTCP 包（纯函数，不碰成员变量）
+    static QByteArray buildSenderReport(unsigned int ssrc, unsigned int packetCount,
+                                        unsigned int byteCount, unsigned int rtpTimestamp);
+    static QByteArray buildReceiverReport(unsigned int reporterSsrc, unsigned int reporteeSsrc,
+                                          unsigned char fracLost, unsigned int extMaxSeq,
+                                          unsigned int jitter, unsigned int lsr, unsigned int dlsr);
 
-    // NTP 时间戳（RTCP 协议用 64-bit NTP 格式）
-    void readNtpTimestamp(unsigned int& msw, unsigned int& lsw);
+    // RFC 3550 丢包统计
+    static unsigned int calcExpected(const RecvStats& r);
+    static float        calcLossRate(const RecvStats& r);
+    static unsigned char calcFractionLost(const RecvStats& r);
 
-    // 构建 SR 包（28 字节，不含 RTP 头——RTCP 自带 SSRC）
-    QByteArray buildSR(unsigned int ssrc, unsigned int pktCount, unsigned int octetCount,
-                       unsigned int rtpTs);
+    // AIMD 流类型 → 参数查表
+    static int maxBitrateFor(int streamType);
+    static int stepFor(int streamType);
 
-    // 构建 RR + 1 report block（32 字节）
-    QByteArray buildRR(unsigned int reporterSsrc, unsigned int reporteeSsrc,
-                       unsigned char fracLost, unsigned int extMaxSeq, unsigned int jitter,
-                       unsigned int lsr, unsigned int dlsr);
+    // ---- 核心数据（QMutex 保护）----
+    map<unsigned int, SendStats> m_senders;      // 本地 SSRC → 发送统计
+    map<unsigned int, RecvStats> m_receivers;    // 远端 SSRC → 接收统计
+    map<unsigned int, ClockMap>  m_clockMaps;    // 远端 SSRC → 时钟映射
 
-    // 计算丢包率
-    float lossRate(const RecvStats& stats);
-    // AIMD 流类型 → 参数映射
-    static int maxBitrate(int streamType);
-    static int increaseStep(int streamType);
-
-    // 计算 fraction lost（8-bit 定点，对应 RR 的 fraction lost 字段）
-    unsigned char fractionLost(const RecvStats& stats);
-
-    // 计算 expected packets
-    unsigned int expectedPackets(const RecvStats& stats);
+    mutable QMutex m_mutex;
 };
