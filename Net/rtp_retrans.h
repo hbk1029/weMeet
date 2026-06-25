@@ -23,7 +23,7 @@ public:
                    unsigned short& firstLost, unsigned short& count);
 
     void cleanSsrc(unsigned int ssrc);  // 清理发送缓冲和接收端 lastSeq
-    void setUdpMediator(NetMediator* p) { m_pUdp = p; }
+    void setMediator(NetMediator* mediator) { m_pMediator = mediator; }
 
 private:
     static constexpr int RING_SIZE = 256;
@@ -41,5 +41,5 @@ private:
 
     map<unsigned int, SendBuf> m_sendBufs;       // 发送端：每个 SSRC 的环形缓冲
     map<unsigned int, unsigned short> m_lastSeqs; // 接收端：每个 SSRC 上次收到的 seq
-    NetMediator* m_pUdp = nullptr;               // 用于重传时的 UDP 发送
+    NetMediator* m_pMediator = nullptr;               // 用于重传时的 UDP 发送
 };

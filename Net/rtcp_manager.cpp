@@ -198,7 +198,7 @@ void RtcpManager::sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc)
         auto& r = kv.second;
         if (!r.baseSeqSet) continue;  // 未收到过包，不发送
 
-        unsigned char fracLost = calcFractionLost(r);
+        unsigned char fracLost = fractionLost(r);
         unsigned int extMaxSeq = r.cycles * 65536u + r.maxSeq;
         unsigned int jitter = r.jitter;
         unsigned int lsr = (r.lastSRNtpMsw << 16) | ((r.lastSRNtpLsw >> 16) & 0xFFFF);
@@ -220,7 +220,7 @@ void RtcpManager::sendAllRR(unsigned int reporterSsrc, RtcpSendFunc sendFunc)
 }
 
 // ---- 预期的总包数 ----
-unsigned int RtcpManager::expectedPackets(const RtcpRecvStats& stats)
+unsigned int RtcpManager::expectedPackets(const RecvStats& stats)
 {
     if (!stats.baseSeqSet) return 0;
     unsigned int extMax = stats.cycles * 65536u + stats.maxSeq;
@@ -228,7 +228,7 @@ unsigned int RtcpManager::expectedPackets(const RtcpRecvStats& stats)
 }
 
 // ---- 计算丢包率 ----
-float RtcpManager::calcLossRate(const RtcpRecvStats& stats)
+float RtcpManager::lossRate(const RecvStats& stats)
 {
     unsigned int expected = expectedPackets(stats);
     if (expected == 0) return 0.0f;
@@ -237,7 +237,7 @@ float RtcpManager::calcLossRate(const RtcpRecvStats& stats)
 }
 
 // ---- fraction lost（8 位定点，0-255 映射到 0.0-1.0）----
-unsigned char RtcpManager::calcFractionLost(const RtcpRecvStats& stats)
+unsigned char RtcpManager::fractionLost(const RecvStats& stats)
 {
     unsigned int expected = expectedPackets(stats);
     if (expected == 0) return 0;
@@ -271,7 +271,7 @@ bool RtcpManager::handleRtcp(const unsigned char* data, int len, unsigned int re
         // 更新该远端流的 LSR 信息（首次收到 SR 时预创建条目）
         auto it = m_recvStats.find(senderSsrc);
         if (it == m_recvStats.end()) {
-            it = m_recvStats.emplace(senderSsrc, RtcpRecvStats{}).first;
+            it = m_recvStats.emplace(senderSsrc, RecvStats{}).first;
         }
         it->second.lastSRNtpMsw = ntpMsw;
         it->second.lastSRNtpLsw = ntpLsw;
@@ -331,12 +331,12 @@ int RtcpManager::jitterMs(unsigned int ssrc) const
 }
 
 // ---- AIMD 流类型参数映射 ----
-int RtcpManager::getMaxBitrate(int streamType) {
+int RtcpManager::maxBitrate(int streamType) {
     return (streamType == RTCP_STREAM_SCREEN)
         ? RTCP_ADAPT_MAX_SCREEN_BITRATE : RTCP_ADAPT_MAX_CAMERA_BITRATE;
 }
 
-int RtcpManager::getIncreaseStep(int streamType) {
+int RtcpManager::increaseStep(int streamType) {
     return (streamType == RTCP_STREAM_SCREEN)
         ? RTCP_ADAPT_SCREEN_STEP : RTCP_ADAPT_CAMERA_STEP;
 }
@@ -361,7 +361,7 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation()
             s.consecutiveLoLoss = 0;
             if (s.consecutiveHiLoss >= RTCP_ADAPT_HI_CONSECUTIVE) {
                 newRate = static_cast<int>(s.currentBitrate * RTCP_ADAPT_DECREASE_FACTOR);
-                int maxRate = getMaxBitrate(s.streamType);
+                int maxRate = maxBitrate(s.streamType);
                 if (newRate < RTCP_ADAPT_MIN_BITRATE) newRate = RTCP_ADAPT_MIN_BITRATE;
                 if (newRate > maxRate) newRate = maxRate;
                 shouldAdjust = true;
@@ -370,8 +370,8 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation()
             s.consecutiveLoLoss++;
             s.consecutiveHiLoss = 0;
             if (s.consecutiveLoLoss >= RTCP_ADAPT_LO_CONSECUTIVE) {
-                newRate = s.currentBitrate + getIncreaseStep(s.streamType);
-                int maxRate = getMaxBitrate(s.streamType);
+                newRate = s.currentBitrate + increaseStep(s.streamType);
+                int maxRate = maxBitrate(s.streamType);
                 if (newRate > maxRate) newRate = maxRate;
                 shouldAdjust = true;
             }

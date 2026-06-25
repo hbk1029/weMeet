@@ -28,7 +28,7 @@ enum RtcpStreamType {
 };
 
 // 发送统计（per 本地 SSRC）
-struct RtcpSendStats {
+struct SendStats {
     unsigned int  pktCount    = 0;   // 累计发送 RTP 包数
     unsigned int  octetCount  = 0;   // 累计发送字节数（RTP 头+载荷）
     unsigned int  lastRtpTs   = 0;   // 最近一次 RTP 时间戳
@@ -41,7 +41,7 @@ struct RtcpSendStats {
 };
 
 // 接收统计（per 远端 SSRC）
-struct RtcpRecvStats {
+struct RecvStats {
     unsigned int  pktCount     = 0;   // 累计接收 RTP 包数
     unsigned int  octetCount   = 0;   // 累计接收字节数
     unsigned short maxSeq      = 0;   // 已收到最大序号
@@ -63,7 +63,7 @@ struct RtcpRecvStats {
 };
 
 // RTCP SR 时钟映射：将发送端 captureMs 转换为接收端本地时间
-struct SenderClockMap {
+struct ClockMap {
     qint64 senderNtpMs = 0;      // 发送端 NTP 绝对时间（ms）
     qint64 senderRtpTs = 0;      // 发送端 RTP 时间戳（对应上述 NTP 时刻）
     qint64 receiverLocalMs = 0;  // 接收端本地单调时间（收到 SR 时）
@@ -127,13 +127,13 @@ public:
 
 private:
     // 发送统计：本地 SSRC → stats
-    map<unsigned int, RtcpSendStats> m_sendStats;
+    map<unsigned int, SendStats> m_sendStats;
 
     // 接收统计：远端 SSRC → stats
-    map<unsigned int, RtcpRecvStats> m_recvStats;
+    map<unsigned int, RecvStats> m_recvStats;
 
     // 时钟映射：远端 SSRC → 发送端→接收端 时间转换参数
-    map<unsigned int, SenderClockMap> m_clockMaps;
+    map<unsigned int, ClockMap> m_clockMaps;
 
     // NTP 时间戳（RTCP 协议用 64-bit NTP 格式）
     void getNtpTimestamp(unsigned int& msw, unsigned int& lsw);
@@ -148,14 +148,14 @@ private:
                        unsigned int lsr, unsigned int dlsr);
 
     // 计算丢包率
-    float calcLossRate(const RtcpRecvStats& stats);
+    float lossRate(const RecvStats& stats);
     // AIMD 流类型 → 参数映射
-    static int getMaxBitrate(int streamType);
-    static int getIncreaseStep(int streamType);
+    static int maxBitrate(int streamType);
+    static int increaseStep(int streamType);
 
     // 计算 fraction lost（8-bit 定点，对应 RR 的 fraction lost 字段）
-    unsigned char calcFractionLost(const RtcpRecvStats& stats);
+    unsigned char fractionLost(const RecvStats& stats);
 
     // 计算 expected packets
-    unsigned int expectedPackets(const RtcpRecvStats& stats);
+    unsigned int expectedPackets(const RecvStats& stats);
 };

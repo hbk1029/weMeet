@@ -195,7 +195,7 @@ void Kernel::initRtcpManager()
 
     // 视频丢包检测 → 向发送端请求 IDR（比 NACK 分片重传更可靠，尤其 FU-A 帧）
     m_pRtpRetrans.reset(new RtpRetrans());
-    m_pRtpRetrans->setUdpMediator(m_pUdpMediator.get());
+    m_pRtpRetrans->setMediator(m_pUdpMediator.get());
     mediator->setRtpRetrans(m_pRtpRetrans.get());
     mediator->setLossCallback([this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
         // 查找丢失 SSRC 对应的 userId
