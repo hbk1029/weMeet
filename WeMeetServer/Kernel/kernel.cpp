@@ -185,7 +185,6 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     //拆包
     _STRU_LOGIN_RQ* rq = (_STRU_LOGIN_RQ*)data;
-    cout << "tel:" << rq->tel << " password:" << rq->pass << endl;
     //校验
     //电话号是否存在
     char sql[1024] = "";

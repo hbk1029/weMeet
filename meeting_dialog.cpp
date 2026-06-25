@@ -21,9 +21,6 @@
 #include <cmath>
 #include <QTextDocument>
 #include <QComboBox>
-#include <QFileDialog>
-#include <QDesktopServices>
-#include <QUrl>
 #include <QDir>
 #include "VideoApi/media_recorder.h"
 

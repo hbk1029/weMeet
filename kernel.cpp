@@ -5,7 +5,6 @@
 #include"./Mediator/udp_client_mediator.h"
 #include"./Net/rtp_packeter.h"
 #include"friend_request_list_dialog.h"
-#include"VideoApi/video_enc.h"
 #include"VideoApi/video_dec.h"
 #include<QSettings>
 #include<QTimer>
@@ -16,7 +15,6 @@
 #include<QFile>
 #include<QTextStream>
 #include<QCoreApplication>
-#include<QDir>
 using namespace std;
 
 // 从 exe 同目录的 server.conf 读取服务端 IP，失败时返回 _DEF_SERVER_IP
