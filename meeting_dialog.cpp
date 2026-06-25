@@ -270,8 +270,8 @@ void MeetingDialog::initVideoPipe()
     m_pVideoDecScreen = std::make_unique<VideoDec>(nullptr);
     m_hasRemoteScreen = false;
     m_remoteScreenStopped = false;
-    m_pVideoWrite = std::make_unique<OpenGLRender>(ui->wdg_videoArea);
-    m_pVideoWriteLocal = std::make_unique<OpenGLRender>(ui->wdg_videoArea);
+    m_pVideoWrite = std::make_unique<OpenGLRenderer>(ui->wdg_videoArea);
+    m_pVideoWriteLocal = std::make_unique<OpenGLRenderer>(ui->wdg_videoArea);
 
     // 远端摄像头解码 → 音频同步 → 节拍器统一渲染
     connect(m_pVideoDec.get(), &VideoDec::sig_decodedFrame, this,
@@ -297,7 +297,7 @@ void MeetingDialog::initVideoPipe()
             m_pVideoWriteLocal->raise();
             m_hasRemoteScreen = true;
         }
-        m_pVideoWrite->slot_updateFrame(img);
+        m_pVideoWrite->slot_setFrame(img);
         recordVideoFrame(img, true);  // 屏幕共享源
     });
 
@@ -318,7 +318,7 @@ void MeetingDialog::initVideoPipe()
 
     // 屏幕共享本地预览 → 主视频区
     connect(m_pScreenShare.get(), &ScreenShare::sig_localPreviewFrame,
-            m_pVideoWrite.get(), &OpenGLRender::slot_updateFrame);
+            m_pVideoWrite.get(), &OpenGLRenderer::slot_setFrame);
     connect(m_pScreenShare.get(), &ScreenShare::sig_localPreviewFrame, this,
             [this](QImage img) {
         recordVideoFrame(img, true);  // 本地屏幕共享源
@@ -326,7 +326,7 @@ void MeetingDialog::initVideoPipe()
 
     // 本地摄像头预览 → 画中画（QImage 直通，绕过 H.264 色度丢失）
     connect(m_pVideoCap.get(), &VideoCapture::sig_localPreviewFrame,
-            m_pVideoWriteLocal.get(), &OpenGLRender::slot_updateFrame);
+            m_pVideoWriteLocal.get(), &OpenGLRenderer::slot_setFrame);
     // 本地摄像头预览 → 录制器（仅无远端流时启用，限 25fps 防 PTS 冲突）
     connect(m_pVideoCap.get(), &VideoCapture::sig_localPreviewFrame, this,
             [this](QImage img) {
@@ -509,11 +509,11 @@ void MeetingDialog::slot_renderTick()
         m_pendingCameraImg = QImage();
         if (m_hasRemoteScreen) {
             m_pVideoWriteLocal->setVisible(true);
-            m_pVideoWriteLocal->slot_updateFrame(frame);
+            m_pVideoWriteLocal->slot_setFrame(frame);
             updateVideoLayout();
         } else {
             m_pVideoWriteLocal->setVisible(false);
-            m_pVideoWrite->slot_updateFrame(frame);
+            m_pVideoWrite->slot_setFrame(frame);
             recordVideoFrame(frame);
         }
     }
@@ -523,7 +523,7 @@ void MeetingDialog::slot_renderTick()
         m_lastScreenRenderMs = now;
         QImage frame = m_pendingScreenImg;
         m_pendingScreenImg = QImage();
-        m_pVideoWrite->slot_updateFrame(frame);
+        m_pVideoWrite->slot_setFrame(frame);
         recordVideoFrame(frame, true);  // 屏幕暂存帧
     }
 }
@@ -592,7 +592,7 @@ void MeetingDialog::removeMember(int userId)
     m_mapMemberIsCreator.erase(userId);
     m_mutedUserIds.erase(userId);
     //远端视频画面清空（两路解码器）
-    if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
+    if (m_pVideoWrite) m_pVideoWrite->slot_clear();
     m_hasRemoteScreen = false;
     if (m_pVideoDecScreen)
         QMetaObject::invokeMethod(m_pVideoDecScreen.get(), "slot_reset", Qt::QueuedConnection);
@@ -605,7 +605,7 @@ void MeetingDialog::clearRemoteVideo()
     m_pendingCameraImg = QImage();
     m_pVideoWriteLocal->setVisible(false);
     if (!m_hasRemoteScreen && m_pVideoWrite) {
-        m_pVideoWrite->slot_clearFrame();
+        m_pVideoWrite->slot_clear();
     }
     // 同步排空解码器（对标 clearRemoteScreenVideo）
     if (m_pVideoDec) {
@@ -616,7 +616,7 @@ void MeetingDialog::clearRemoteVideo()
     // 残留帧可能已设置 m_pendingCameraImg 并渲染，再次清空
     m_pendingCameraImg = QImage();
     if (!m_hasRemoteScreen && m_pVideoWrite) {
-        m_pVideoWrite->slot_clearFrame();
+        m_pVideoWrite->slot_clear();
     }
     TRACE("VIDEO clearRemoteVideo DONE");
 }
@@ -643,7 +643,7 @@ void MeetingDialog::clearRemoteScreenVideo()
 
     // 4. 覆盖残留帧的直接渲染结果
     m_pendingScreenImg = QImage();
-    if (m_pVideoWrite) m_pVideoWrite->slot_clearFrame();
+    if (m_pVideoWrite) m_pVideoWrite->slot_clear();
     m_hasRemoteScreen = false;
     m_remoteScreenStopped = true;
     TRACE("VIDEO remote screen stream ended, restored single layout");
@@ -783,7 +783,7 @@ void MeetingDialog::on_pb_camera_clicked()
         if (!m_isScreenSharing)
             m_pVideoWriteLocal->setVisible(false);
         else
-            m_pVideoWriteLocal->slot_clearFrame();  // 清空本地预览残留，远端摄像头帧会重填
+            m_pVideoWriteLocal->slot_clear();  // 清空本地预览残留，远端摄像头帧会重填
         ui->pb_camera->setText(QString::fromUtf8("摄像头"));
         m_isVideoOn = false;
         Q_EMIT sig_videoFrame(QByteArray(), STREAM_CAMERA);
@@ -810,7 +810,7 @@ void MeetingDialog::on_pb_screenShare_clicked()
         // 排空主线程事件队列中残留的编码完成信号（QueuedConnection），
         // 确保所有 UDP RTP 帧先于 TCP 空帧发出
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-        m_pVideoWrite->slot_clearFrame();
+        m_pVideoWrite->slot_clear();
         if (!m_isVideoOn) m_pVideoWriteLocal->setVisible(false);
         m_isScreenSharing = false;
         ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));

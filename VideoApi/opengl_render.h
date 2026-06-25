@@ -1,4 +1,4 @@
-#ifndef OPENGL_RENDER_H
+﻿#ifndef OPENGL_RENDER_H
 #define OPENGL_RENDER_H
 
 #define USE_OPENGL
@@ -9,16 +9,16 @@
 #include <QOpenGLFunctions>
 #include <QImage>
 
-class OpenGLRender : public QOpenGLWidget, protected QOpenGLFunctions
+class OpenGLRenderer : public QOpenGLWidget, protected QOpenGLFunctions
 {
     Q_OBJECT
 public:
-    explicit OpenGLRender(QWidget *parent = nullptr);
-    ~OpenGLRender();
+    explicit OpenGLRenderer(QWidget *parent = nullptr);
+    ~OpenGLRenderer();
 
 public slots:
-    void slot_updateFrame(QImage img);  // 接收解码后的图像（来自 VideoDec）
-    void slot_clearFrame();             // 清空画面
+    void slot_setFrame(QImage frame);
+    void slot_clear();
 
 protected:
     void initializeGL() override;
@@ -26,7 +26,7 @@ protected:
     void resizeGL(int w, int h) override;
 
 private:
-    QImage m_image;
+    QImage m_frame;
     bool m_hasFrame;
 };
 

@@ -43,7 +43,7 @@ public:
     //获取音频播放对象
     AudioPlayback* getAudioPlayback() { return m_pAudioPlay.get(); }
     //获取视频显示对象
-    OpenGLRender* getVideoWrite() { return m_pVideoWrite.get(); }
+    OpenGLRenderer* getVideoWrite() { return m_pVideoWrite.get(); }
     VideoDec* getVideoDecoder() { return m_pVideoDec.get(); }
     VideoDec* getVideoDecoderScreen() { return m_pVideoDecScreen.get(); }  // 第二路解码器（屏幕共享）
     bool isScreenSharing() const { return m_isScreenSharing; }
@@ -140,8 +140,8 @@ private:
     std::unique_ptr<VideoCapture>  m_pVideoCap;
     std::unique_ptr<VideoDec> m_pVideoDec;   // H.264 解码 Worker 线程（远端摄像头）
     std::unique_ptr<VideoDec> m_pVideoDecScreen;  // H.264 解码 Worker 线程（远端屏幕共享）
-    std::unique_ptr<OpenGLRender> m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
-    std::unique_ptr<OpenGLRender> m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
+    std::unique_ptr<OpenGLRenderer> m_pVideoWrite;       // 对方画面/屏幕共享（主视频区）
+    std::unique_ptr<OpenGLRenderer> m_pVideoWriteLocal;  // 本地/远端摄像头画中画（右上角覆盖层）
     std::unique_ptr<ScreenShare> m_pScreenShare;       // 屏幕共享采集+编码
     bool m_isVideoOn;
     bool m_isScreenSharing;            // 当前是否在屏幕共享模式

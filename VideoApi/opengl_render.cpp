@@ -1,35 +1,35 @@
-#include "opengl_render.h"
+﻿#include "opengl_render.h"
 
 #ifdef USE_OPENGL
 
 #include "tracelog.h"
 #include <QPainter>
 
-OpenGLRender::OpenGLRender(QWidget *parent)
+OpenGLRenderer::OpenGLRenderer(QWidget *parent)
     : QOpenGLWidget(parent), m_hasFrame(false)
 {
     setMinimumSize(160, 120);
 }
 
-OpenGLRender::~OpenGLRender()
+OpenGLRenderer::~OpenGLRenderer()
 {
 }
 
-void OpenGLRender::initializeGL()
+void OpenGLRenderer::initializeGL()
 {
     initializeOpenGLFunctions();
     glClearColor(0.102f, 0.102f, 0.180f, 1.0f);
 }
 
-void OpenGLRender::paintGL()
+void OpenGLRenderer::paintGL()
 {
     glClear(GL_COLOR_BUFFER_BIT);
 
-    bool hasFrame = m_hasFrame && !m_image.isNull();
+    bool hasFrame = m_hasFrame && !m_frame.isNull();
 
     QPainter painter(this);
     if (hasFrame) {
-        painter.drawImage(rect(), m_image);
+        painter.drawImage(rect(), m_frame);
     } else {
         painter.fillRect(rect(), QColor(0x1A, 0x1A, 0x2E));
         painter.setPen(QColor(0x66, 0x66, 0x66));
@@ -37,23 +37,23 @@ void OpenGLRender::paintGL()
     }
 }
 
-void OpenGLRender::resizeGL(int w, int h)
+void OpenGLRenderer::resizeGL(int w, int h)
 {
     glViewport(0, 0, w, h);
 }
 
-void OpenGLRender::slot_updateFrame(QImage img)
+void OpenGLRenderer::slot_setFrame(QImage frame)
 {
-    if (img.isNull()) return;
+    if (frame.isNull()) return;
 
-    m_image = img;
+    m_frame = frame;
     m_hasFrame = true;
     update();
 }
 
-void OpenGLRender::slot_clearFrame()
+void OpenGLRenderer::slot_clear()
 {
-    m_image = QImage();
+    m_frame = QImage();
     m_hasFrame = false;
     update();
 }
