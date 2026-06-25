@@ -1,4 +1,4 @@
-#include "screen_share.h"
+﻿#include "screen_share.h"
 #include "tracelog.h"
 #include <QGuiApplication>
 #include <QScreen>
@@ -88,7 +88,7 @@ void ScreenShare::slot_start()
     m_pendingCount.store(0, memory_order_release);
 
     if (m_pVideoEncoder) {
-        QMetaObject::invokeMethod(m_pVideoEncoder.get(), &VideoEnc::resetCounters,
+        QMetaObject::invokeMethod(m_pVideoEncoder.get(), &VideoEnc::slot_resetStats,
                                   Qt::QueuedConnection);
         QMetaObject::invokeMethod(m_pVideoEncoder.get(), &VideoEnc::slot_requestKeyFrame,
                                   Qt::QueuedConnection);

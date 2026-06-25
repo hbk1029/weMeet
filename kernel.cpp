@@ -284,7 +284,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
                 VideoDec* dec = m_pMeetingDlg->getVideoDecoder();
                 if (dec) {
                     QByteArray pkt(payload);
-                    QMetaObject::invokeMethod(dec, "slot_decodePacket",
+                    QMetaObject::invokeMethod(dec, "slot_decode",
                         Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
                 }
             }
@@ -311,7 +311,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
                 VideoDec* dec = m_pMeetingDlg->getVideoDecoderScreen();
                 if (dec) {
                     QByteArray pkt(payload);
-                    QMetaObject::invokeMethod(dec, "slot_decodePacket",
+                    QMetaObject::invokeMethod(dec, "slot_decode",
                         Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
                 }
             }
@@ -1148,7 +1148,7 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
         : m_pMeetingDlg->getVideoDecoder();
     if (decoder) {
         QByteArray packetData(rq->data, rq->dataLen);
-        QMetaObject::invokeMethod(decoder, "slot_decodePacket", Qt::QueuedConnection,
+        QMetaObject::invokeMethod(decoder, "slot_decode", Qt::QueuedConnection,
                                   Q_ARG(QByteArray, packetData), Q_ARG(qint64, 0));
     }
 }

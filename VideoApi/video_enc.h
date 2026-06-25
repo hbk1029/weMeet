@@ -1,17 +1,4 @@
-#ifndef VIDEO_ENC_H
-#define VIDEO_ENC_H
-
-#define USE_H264
-
-// ---- 视频编码参数 ----
-#define FRAME_RATE (25)          // 摄像头帧率
-#define SCREEN_FRAME_RATE (25)   // 屏幕共享帧率
-#define SCREEN_WIDTH (1280)      // 屏幕共享采集宽度
-#define SCREEN_HEIGHT (720)      // 屏幕共享采集高度
-#define CAMERA_BITRATE  (5000000)   // 摄像头 5Mbps（640×480 @25fps）
-#define SCREEN_BITRATE  (5000000)   // 屏幕共享 5Mbps（1280×720 @25fps）
-
-#ifdef USE_H264
+﻿#pragma once
 
 #include <QObject>
 #include <QImage>
@@ -32,49 +19,48 @@ extern "C" {
 #pragma GCC diagnostic pop
 #endif
 
+// ---- 视频编码参数 ----
+constexpr int FRAME_RATE         = 25;
+constexpr int SCREEN_FRAME_RATE  = 25;
+constexpr int SCREEN_WIDTH       = 1280;
+constexpr int SCREEN_HEIGHT      = 720;
+constexpr int CAMERA_BITRATE     = 5000000;  // 摄像头 5Mbps（640×480 @25fps）
+constexpr int SCREEN_BITRATE     = 5000000;  // 屏幕共享 5Mbps（1280×720 @25fps）
+
 class VideoEnc : public QObject
 {
     Q_OBJECT
 public:
-    // profile: "baseline"(无CABAC) / "main"(CABAC)
-    // fps: 编码器 time_base={1,fps}
-    // tune: "zerolatency"(低延迟,摄像头) / "stillimage"(高清晰度,屏幕共享)
-    // preset: "fast"(默认) / "superfast"(屏幕共享,降低编码耗时防积压)
     explicit VideoEnc(int width, int height, int bitrate = 400000,
-                         const char* profile = "baseline", int fps = 15,
-                         const char* tune = "zerolatency",
-                         const char* preset = "fast",
-                         QObject *parent = nullptr);
+                      const char* profile = "baseline", int fps = 15,
+                      const char* tune = "zerolatency",
+                      const char* preset = "fast",
+                      QObject *parent = nullptr);
     ~VideoEnc();
 
 signals:
     void sig_videoFrame(QByteArray data);
-    void sig_frameDone();  // 一帧编码完成（无论成功失败），用于背压/统计
+    void sig_frameDone();
 
 public:
-    int  bitrate() const { return m_pCodecCtx ? m_pCodecCtx->bit_rate : 0; }
+    int bitrate() const { return m_pCodec ? m_pCodec->bit_rate : 0; }
 
 public slots:
-    void setBitrate(int bitrate);  // 运行时动态调整码率（RTCP 自适应，可跨线程调用）
-    void resetCounters();          // 重置错误/帧计数器（启停时调用，可跨线程调用）
-    void slot_encode(QImage img);  // 接收 RGB888 QImage，sws_scale 直接转 YUV 后送编码器
-    void slot_requestKeyFrame();   // 请求下一帧编码为 IDR（切换视频源时调用）
-    void slot_flush();             // 排空编码器内部缓冲（停止时调用，发送残留包）
+    void setBitrate(int bitrate);
+    void slot_resetStats();
+    void slot_encode(QImage img);
+    void slot_requestKeyFrame();
+    void slot_flush();
 
 private:
-    AVCodecContext* m_pCodecCtx;
-    AVFrame* m_pVideoFrame;
-    uint8_t* m_pFrameBuffer;
-    SwsContext* m_pSwsCtx;
-    int m_width;
-    int m_height;
-    bool m_requestKeyFrame;  // 下一帧强制 IDR
+    AVCodecContext* m_pCodec  = nullptr;
+    AVFrame*        m_pFrame  = nullptr;
+    uint8_t*        m_pFrameBuffer = nullptr;
+    SwsContext*     m_pScaler = nullptr;
+    int m_width  = 0;
+    int m_height = 0;
+    bool m_requestKeyFrame = false;
 
-    // 可重置计数器（避免 static 导致启停后状态残留）
-    int m_sendErrCount = 0;
-    int m_recvErrCount = 0;
+    int m_errSend    = 0;
+    int m_errReceive = 0;
 };
-
-#endif // USE_H264
-
-#endif // VIDEO_ENC_H
