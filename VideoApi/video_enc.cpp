@@ -199,4 +199,7 @@ void VideoEnc::slot_encode(QImage img)
         av_packet_unref(&pkt);
     }
     av_packet_unref(&pkt);
+    m_encCount++;
+    if (m_encCount % 50 == 0)
+        qDebug() << "[H264] encode" << m_encCount << "frames errSend=" << m_errSend << "errRecv=" << m_errReceive;
 }

@@ -44,6 +44,8 @@ ScreenShare::~ScreenShare()
 
 void ScreenShare::slot_stop()
 {
+    TRACE("SCREEN stop: frames=%d skipped=%d pending=%d",
+          m_frameCount, m_skipCount, m_pendingCount.load());
     m_isRunning.store(false, memory_order_release);
     m_pTimer->stop();
     m_pendingCount.store(0, memory_order_release);
@@ -82,6 +84,8 @@ void ScreenShare::closeAll(int timeoutMs)
 
 void ScreenShare::slot_start()
 {
+    TRACE("SCREEN start: timer=%dms width=%d height=%d",
+          1000 / SCREEN_FRAME_RATE, SCREEN_WIDTH, SCREEN_HEIGHT);
     m_isRunning.store(true, memory_order_release);
     m_frameCount = 0;
     m_skipCount = 0;
@@ -111,8 +115,9 @@ void ScreenShare::slot_capture()
     QPixmap pixmap = screen->grabWindow(0);
     if (pixmap.isNull()) return;
 
-    // 不做 CPU 缩放，原始分辨率直接发给 Worker 线程
-    // FFmpeg sws_scale 在 Worker 线程执行缩放+格式转换，SIMD 加速
+    // GPU 加速缩放 → 编码器期望的分辨率（QPixmap::scaled 走硬件路径）
+    pixmap = pixmap.scaled(SCREEN_WIDTH, SCREEN_HEIGHT,
+                           Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     QImage image = pixmap.toImage().convertToFormat(QImage::Format_RGB888);
     if (image.isNull()) return;
     image.setDevicePixelRatio(1.0);
@@ -127,6 +132,10 @@ void ScreenShare::slot_capture()
 
     m_pendingCount.fetch_add(1, memory_order_release);
     Q_EMIT sig_encodeFrame(image);
+
+    if (m_frameCount % 50 == 0)
+        TRACE("SCREEN cap #%d pending=%d skip=%d",
+              m_frameCount, m_pendingCount.load(), m_skipCount);
 }
 
 void ScreenShare::slot_frameDone()

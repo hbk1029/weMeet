@@ -1103,6 +1103,17 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
         ? m_pMeetingDlg->screenCaptureMs()
         : m_pMeetingDlg->cameraCaptureMs();
     unsigned int ts = static_cast<unsigned int>(captureMs * 90);
+
+    // 周期诊断：每 50 帧打印一次
+    {
+        static int camCnt = 0, scrCnt = 0;
+        int& cnt = (videoSource == STREAM_SCREEN) ? scrCnt : camCnt;
+        cnt++;
+        if (cnt % 50 == 0)
+            TRACE("VIDEO_SEND stream=%d #%d seq=%u len=%d ssrc=%u",
+                  videoSource, cnt, seq, data.size(), ssrc);
+    }
+
     if (sendRtpPacket(data, pt, seq, ts, ssrc)) return;
 
     // 降级：走 TCP

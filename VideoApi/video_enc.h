@@ -61,6 +61,7 @@ private:
     int m_height = 0;
     bool m_requestKeyFrame = false;
 
+    int m_encCount   = 0;
     int m_errSend    = 0;
     int m_errReceive = 0;
 };
