@@ -243,9 +243,9 @@ void MeetingDialog::initAudioPipe()
     // ──── StatsCollector 接线 ────
     if (StatsCollector::isEnabled()) {
         connect(this, &MeetingDialog::sig_meetingAudio,
-                StatsCollector::instance(), &StatsCollector::onAudioSent);
+                StatsCollector::instance(), &StatsCollector::countAudioTx);
         connect(m_pAudioPlay.get(), &AudioPlayback::sig_remotePcmForMix,
-                StatsCollector::instance(), &StatsCollector::onAudioRecv);
+                StatsCollector::instance(), &StatsCollector::countAudioRx);
     }
 }
 
@@ -341,11 +341,11 @@ void MeetingDialog::initVideoPipe()
     // ──── StatsCollector 接线 ────
     if (StatsCollector::isEnabled()) {
         connect(this, &MeetingDialog::sig_videoFrame,
-                StatsCollector::instance(), &StatsCollector::onVideoSent);
+                StatsCollector::instance(), &StatsCollector::countVideoTx);
         connect(m_pVideoDec.get(), &VideoDec::sig_decodedFrame,
-                StatsCollector::instance(), &StatsCollector::onCameraFrameRecv);
+                StatsCollector::instance(), &StatsCollector::countCameraRx);
         connect(m_pVideoDecScreen.get(), &VideoDec::sig_decodedFrame,
-                StatsCollector::instance(), &StatsCollector::onScreenFrameRecv);
+                StatsCollector::instance(), &StatsCollector::countScreenRx);
     }
 
 }

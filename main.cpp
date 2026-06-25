@@ -3,6 +3,7 @@
 #include "tracelog.h"
 #include "stats_collector.h"
 #include <QApplication>
+#include <QDebug>
 
 // SDL 的 SDL_main.h 会 #define main SDL_main，必须取消
 #undef main
