@@ -69,11 +69,11 @@ MeetingDialog::MeetingDialog(QWidget *parent)
 
     // 音视频录制器（独立 Worker 线程，不传 parent 避免 moveToThread 冲突）
     m_pMediaRecorder = std::make_unique<MediaRecorder>(nullptr);
-    connect(m_pMediaRecorder.get(), &MediaRecorder::sig_recordingStarted, this,
+    connect(m_pMediaRecorder.get(), &MediaRecorder::sig_recordingStart, this,
             [this](const QString &) {
         appendSystemMsg(QString::fromUtf8("开始录制"));
     });
-    connect(m_pMediaRecorder.get(), &MediaRecorder::sig_recordingStopped, this,
+    connect(m_pMediaRecorder.get(), &MediaRecorder::sig_recordingStop, this,
             [this](const QString &) {
         appendSystemMsg(QString::fromUtf8("录制已停止"));
     });
@@ -105,7 +105,7 @@ MeetingDialog::~MeetingDialog()
     // 使用 BlockingQueuedConnection 确保 Worker 线程完成 drain+close 后才 delete
     if (m_pMediaRecorder) {
         if (m_pMediaRecorder->isRecording()) {
-            QMetaObject::invokeMethod(m_pMediaRecorder.get(), "processStop",
+            QMetaObject::invokeMethod(m_pMediaRecorder.get(), "slot_stop",
                                       Qt::BlockingQueuedConnection);
         }
         m_pMediaRecorder.reset();

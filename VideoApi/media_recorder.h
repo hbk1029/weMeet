@@ -50,51 +50,51 @@ public:
     void pushVideo(const QImage &image);
 
 signals:
-    void sig_recordingStarted(const QString &filePath);
-    void sig_recordingStopped(const QString &filePath);
+    void sig_recordingStart(const QString &filePath);
+    void sig_recordingStop(const QString &filePath);
     void sig_recordingError(const QString &error);
 
 private slots:
-    void processStart(const QString &filePath, int width, int height, int fps);
-    void processStop();
-    void processAudio(QByteArray pcmData);
-    void processVideo(QImage image);
+    void slot_start(const QString &filePath, int width, int height, int fps);
+    void slot_stop();
+    void slot_encodeAudio(QByteArray pcmData);
+    void slot_encodeVideo(QImage image);
 
 private:
     bool openMp4(const QString &filePath);
-    bool setupAudio();   // 首次创建，后续复用（避免重复 avcodec_open2）
-    bool setupVideo();
-    void flushData();
+    bool openAudio();   // 首次创建，后续复用（避免重复 avcodec_open2）
+    bool openVideo();
+    void flush();
     void closeMp4();           // 停止录制时关文件+写trailer，保留编码器
-    void cleanup();           // 析构时彻底释放所有 FFmpeg 资源
-    void writeToFile(AVPacket *pkt, AVStream *stream);
+    void closeAll();           // 析构时彻底释放所有 FFmpeg 资源
+    void writeFile(AVPacket *pkt, AVStream *stream);
     bool encodeAudio(const int16_t* s16Buf);  // S16→FLTP→AAC编码→MP4混流，返回false需中断外层循环
-    static constexpr int bytesPerSample = 2;       // S16 = 2字节/采样
+    static constexpr int BYTES_PER_SAMPLE = 2;       // S16 = 2字节/采样
 
     unique_ptr<QThread> m_pWorkerThread;
     atomic<bool> m_isRecording{false};
 
     // FFmpeg 资源
-    AVFormatContext *m_pFmtCtx = nullptr;
+    AVFormatContext *m_pFormat = nullptr;
     AVStream        *m_pAudioStream = nullptr;
     AVStream        *m_pVideoStream = nullptr;
-    AVCodecContext  *m_pAudioEncCtx = nullptr;
-    AVCodecContext  *m_pVideoEncCtx = nullptr;
-    SwsContext      *m_pSwsCtx = nullptr;      // RGB→YUV420P
-    SwrContext      *m_pSwrCtx = nullptr;      // S16→FLTP（AAC 需要浮点采样）
+    AVCodecContext  *m_pAudioEncoder = nullptr;
+    AVCodecContext  *m_pVideoEncoder = nullptr;
+    SwsContext      *m_pScaler = nullptr;      // RGB→YUV420P
+    SwrContext      *m_pResampler = nullptr;      // S16→FLTP（AAC 需要浮点采样）
     AVFrame         *m_pAudioFrame = nullptr;
     AVFrame         *m_pVideoFrame = nullptr;
-    uint8_t         *m_pVideoFrameBuf = nullptr;
-    AVPacket         m_pkt;                    // 复用，每帧 pack/unref
+    uint8_t         *m_pVideoBuffer = nullptr;
+    AVPacket         m_pPacket;                    // 复用，每帧 pack/unref
 
     // PTS: 音频帧计数器 + 视频用 QElapsedTimer 单调时钟（不受 NTP 校时影响）
     int64_t m_audioPts = 0;
-    QElapsedTimer m_elapsedTimer;
-    bool m_headerWritten = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer
+    QElapsedTimer m_videoClock;
+    bool m_hasHeader = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer
 
     QString  m_filePath;
     QByteArray m_audioBuffer;  // PCM 累积缓冲：960→1024 samples
-    int m_audioBufOffset = 0;   // 读游标，避免频繁 remove(0,n) 搬运数据
+    int m_readPos = 0;   // 读游标，避免频繁 remove(0,n) 搬运数据
 
     // 日志计数器（成员变量替代 static，多次录制可重置）
     int m_vidSendErrCount = 0, m_vidRecvErrCount = 0;
@@ -102,19 +102,19 @@ private:
     int m_audioSzErrCount = 0, m_swrErrCount = 0, m_audioSendErrCount = 0, m_audioRecvErrCount = 0;
     int m_writeErrCount = 0;
 
-    static constexpr int audioSampleRate = 48000;
-    static constexpr int audioChannels = 1;
-    static constexpr int audioFrameSamples = 960;   // 输入帧大小 20ms@48kHz（外部接口）
-    static constexpr int aacFrameSamples = 1024;     // AAC 编码器原生帧大小
-    static constexpr int audioBitrate = 192000;
-    static constexpr int videoWidth = 960;
-    static constexpr int videoHeight = 540;
-    static constexpr int videoFps = 25;
-    static constexpr int videoBitrate = 5000000;
+    static constexpr int AUDIO_SAMPLE_RATE = 48000;
+    static constexpr int AUDIO_CHANNELS = 1;
+    static constexpr int PCM_FRAME_SAMPLES = 960;   // 输入帧大小 20ms@48kHz（外部接口）
+    static constexpr int AAC_FRAME_SAMPLES = 1024;     // AAC 编码器原生帧大小
+    static constexpr int AUDIO_BITRATE = 192000;
+    static constexpr int VIDEO_WIDTH = 960;
+    static constexpr int VIDEO_HEIGHT = 540;
+    static constexpr int VIDEO_FPS = 25;
+    static constexpr int VIDEO_BITRATE = 5000000;
     // 动态分辨率（录制启动时根据视频源设定，覆盖上面默认值）
-    int m_recWidth = videoWidth;
-    int m_recHeight = videoHeight;
-    int m_recFps = videoFps;
+    int m_recWidth = VIDEO_WIDTH;
+    int m_recHeight = VIDEO_HEIGHT;
+    int m_recFps = VIDEO_FPS;
 };
 
 #endif // MEDIA_RECORDER_H
