@@ -1,4 +1,4 @@
-#include "audio_playback.h"
+﻿#include "audio_playback.h"
 #include "audio_dsp.h"
 #include "tracelog.h"
 #include <QDebug>
@@ -153,13 +153,13 @@ void AudioPlayback::insertSilence(int gap, qint64 captureMs)
 void AudioPlayback::feedAecSilence()
 {
     if (m_pDSP && m_pDSP->isInit())
-        m_pDSP->enqueuePlaybackSilence();
+        m_pDSP->slot_addSilence();
 }
 
 void AudioPlayback::feedAecPlayback(const int16_t* pcm, int bytes)
 {
     if (m_pDSP && m_pDSP->isInit())
-        m_pDSP->queuePlayback(reinterpret_cast<const spx_int16_t*>(pcm));
+        m_pDSP->slot_addPlayback(reinterpret_cast<const spx_int16_t*>(pcm));
     Q_UNUSED(bytes);
 }
 
