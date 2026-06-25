@@ -75,13 +75,10 @@ public:
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 
-    void registerStreamSsrcs(unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS,
-                              int userId, int meetingId);
+    void registerSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen,
+                       int userId, int meetingId);
     bool isMeetingCreator(int meetingId, int userId);
-    void storeMemberUdpInfo(int userId, int meetingId, unsigned short udpPort,
-                            unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS);
-    void registerUdpAddr(int userId, int meetingId, unsigned short udpPort, int sockfd);
-    void removeMemberMaps(int meetingId, int userId);
+    void removeMember(int meetingId, int userId);
     int generateMeetingCode();
     void broadcastToMeeting(int meetingCode, const char* data, int len, int excludeSockfd);
 };

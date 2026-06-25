@@ -583,7 +583,7 @@ void Kernel::getInfoById(int userId, _STRU_FRIEND_INFO* info) {
 
 // 生成9位不重复会议号
 // 注册用户所有媒体流的 SSRC 到 UDPServer（创建/加入会议共用）
-void Kernel::registerStreamSsrcs(unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS,
+void Kernel::registerSsrc(unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS,
                                   int userId, int meetingId)
 {
     if (!m_pUdpServer) return;
@@ -595,29 +595,7 @@ void Kernel::registerStreamSsrcs(unsigned int ssrcA, unsigned int ssrcC, unsigne
 }
 
 // 校验用户是否是指定会议的创建者
-void Kernel::storeMemberUdpInfo(int userId, int meetingId, unsigned short udpPort,
-                                     unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS)
-{
-    MemberUdpInfo info{};
-    info.udpPort = udpPort;
-    info.ssrcAudio = ssrcA;
-    info.ssrcCamera = ssrcC;
-    info.ssrcScreen = ssrcS;
-    m_mapMemberUdp[meetingId][userId] = info;
-}
-
-void Kernel::registerUdpAddr(int userId, int meetingId, unsigned short udpPort, int sockfd)
-{
-    if (!m_pUdpServer || udpPort == 0) return;
-    sockaddr_in clientAddr{};
-    socklen_t addrLen = sizeof(clientAddr);
-    if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
-        clientAddr.sin_port = htons(udpPort);
-        m_pUdpServer->addMemberAddr(userId, meetingId, clientAddr);
-    }
-}
-
-void Kernel::removeMemberMaps(int meetingId, int userId)
+void Kernel::removeMember(int meetingId, int userId)
 {
     if (m_mapMeetingMembers.count(meetingId) > 0) {
         auto& vec = m_mapMeetingMembers[meetingId];
@@ -722,12 +700,18 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     strcpy(memberInfo.userName, rq->userName);
     m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
 
-    registerStreamSsrcs(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
+    registerSsrc(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
                         rq->userId, meetingCode);
 
-    storeMemberUdpInfo(rq->userId, meetingCode, rq->udpPort,
-                       rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen);
-    registerUdpAddr(rq->userId, meetingCode, rq->udpPort, sockfd);
+    m_mapMemberUdp[meetingCode][rq->userId] = {rq->udpPort, rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen};
+    if (m_pUdpServer && rq->udpPort > 0) {
+        sockaddr_in clientAddr{};
+        socklen_t addrLen = sizeof(clientAddr);
+        if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
+            clientAddr.sin_port = htons(rq->udpPort);
+            m_pUdpServer->addMemberAddr(rq->userId, meetingCode, clientAddr);
+        }
+    }
 }
 
 // 处理加入会议请求
@@ -827,12 +811,18 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         notify.ssrcScreen = rq->ssrcScreen;
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), sockfd);
 
-        registerStreamSsrcs(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
+        registerSsrc(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
                             rq->userId, rq->meetingId);
 
-        storeMemberUdpInfo(rq->userId, rq->meetingId, rq->udpPort,
-                           rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen);
-        registerUdpAddr(rq->userId, rq->meetingId, rq->udpPort, sockfd);
+        m_mapMemberUdp[rq->meetingId][rq->userId] = {rq->udpPort, rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen};
+        if (m_pUdpServer && rq->udpPort > 0) {
+            sockaddr_in clientAddr{};
+            socklen_t addrLen = sizeof(clientAddr);
+            if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
+                clientAddr.sin_port = htons(rq->udpPort);
+                m_pUdpServer->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
+            }
+        }
     }
 }
 
@@ -847,7 +837,7 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     m_sql.UpdateMysql(sql);
     {
         lock_guard<mutex> lock(m_mutex);
-        removeMemberMaps(rq->meetingId, rq->userId);
+        removeMember(rq->meetingId, rq->userId);
     }
 
     // 清理退会用户的 SSRC 路由
@@ -1077,7 +1067,7 @@ void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
     // 从内存移除 + 清理禁言状态
     {
         lock_guard<mutex> lock(m_mutex);
-        removeMemberMaps(rq->meetingId, rq->targetUserId);
+        removeMember(rq->meetingId, rq->targetUserId);
     }
     if (m_pUdpServer) {
         m_pUdpServer->removeUserFromMeeting(rq->targetUserId, rq->meetingId);
