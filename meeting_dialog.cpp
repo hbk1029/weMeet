@@ -51,8 +51,8 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     connect(ui->cb_funnyPic, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int index) {
         if (m_pVideoCap) {
-            QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_setFunnyPic", Qt::QueuedConnection, Q_ARG(int, index));
-            QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_faceDetect", Qt::QueuedConnection, Q_ARG(bool, index != 0));
+            QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_setEffect", Qt::QueuedConnection, Q_ARG(int, index));
+            QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_setFaceDetect", Qt::QueuedConnection, Q_ARG(bool, index != 0));
         }
     });
 
@@ -252,7 +252,7 @@ void MeetingDialog::initAudioPipe()
 void MeetingDialog::initVideoPipe()
 {
     if (m_pVideoCap) {
-        QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_closeCamera", Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_close", Qt::BlockingQueuedConnection);
         m_pVideoCap.reset();
     }
     if (m_pScreenShare) {
@@ -775,7 +775,7 @@ void MeetingDialog::on_pb_camera_clicked()
 {
     if (m_isVideoOn) {
         // 跨线程调用：VideoCapture 在 Worker 线程
-        QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_closeCamera", Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_close", Qt::BlockingQueuedConnection);
         // 排空主线程事件队列中残留的编码完成信号（QueuedConnection），
         // 确保所有 UDP RTP 帧先于 TCP 空帧发出，消除跨协议竞态
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -789,7 +789,7 @@ void MeetingDialog::on_pb_camera_clicked()
         Q_EMIT sig_videoFrame(QByteArray(), STREAM_CAMERA);
     } else {
         // 不再关屏幕共享，两者可同时使用
-        QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_openCamera", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_pVideoCap.get(), "slot_open", Qt::QueuedConnection);
         m_pVideoWriteLocal->setVisible(true);
         updateVideoLayout();  // 画中画定位到右上角
         ui->pb_camera->setText(QString::fromUtf8("关闭摄像头"));
@@ -862,7 +862,7 @@ void MeetingDialog::on_pb_record_clicked()
         if (m_isScreenSharing) {
             recW = SCREEN_WIDTH; recH = SCREEN_HEIGHT; recFps = SCREEN_FRAME_RATE;
         } else {
-            recW = IMAGE_WIDTH; recH = IMAGE_HEIGHT; recFps = FRAME_RATE;
+            recW = VideoCapture::IMAGE_WIDTH; recH = VideoCapture::IMAGE_HEIGHT; recFps = FRAME_RATE;
         }
         m_pMediaRecorder->start(filePath, recW, recH, recFps);
         m_remoteAudioBufs.clear();
