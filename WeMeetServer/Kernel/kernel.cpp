@@ -1171,8 +1171,6 @@ void Kernel::dealGetFriendRequestsRq(const char* data, int len, int sockfd) {
 void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
     (void)len;
     _STRU_FRIEND_REQUEST_ACTION_RQ* rq = (_STRU_FRIEND_REQUEST_ACTION_RQ*)data;
-    cerr << "[DEAL_FR_ACTION] requestId=" << rq->requestId << " action=" << rq->action
-         << " userId=" << rq->userId << " size=" << sizeof(_STRU_FRIEND_REQUEST_ACTION_RQ) << endl;
 
     _STRU_FRIEND_REQUEST_ACTION_RS rs;
     rs.requestId = rq->requestId;
@@ -1182,11 +1180,8 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
     //验证请求是否存在
     sprintf(sql, "select id, from_user_id, to_user_id from t_friend_requests where id = %d and status = 0;",
             rq->requestId);
-    cerr << "[DEAL_FR_ACTION] SQL=" << sql << endl;
     list<string> lstStr;
-    bool selectOk = m_sql.SelectMysql(sql, 3, lstStr);
-    cerr << "[DEAL_FR_ACTION] selectOk=" << selectOk << " empty=" << lstStr.empty() << endl;
-    if (!selectOk || lstStr.empty()) {
+    if (!m_sql.SelectMysql(sql, 3, lstStr) || lstStr.empty()) {
         cerr << "[DEAL_FR_ACTION] 请求不存在或已处理" << endl;
         rs.result = 1;
         m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
