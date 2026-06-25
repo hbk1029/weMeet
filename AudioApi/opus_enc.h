@@ -1,5 +1,4 @@
-#ifndef OPUS_ENCODER_H
-#define OPUS_ENCODER_H
+#pragma once
 
 #include <QObject>
 #include <memory>
@@ -15,17 +14,19 @@ public:
     explicit OpusEnc(QObject *parent = nullptr);
     ~OpusEnc();
 
+    static constexpr int SAMPLES_PER_FRAME = 960;
+    static constexpr int MIN_PCM_BYTES     = SAMPLES_PER_FRAME * 2;  // S16 = 2 字节
+    static constexpr int MAX_ENCODED_SIZE  = 4096;
+
 signals:
-    void sig_encodedData(const QByteArray& data);  // QByteArray 跨线程安全深拷贝
+    void sig_encodedData(const QByteArray& data);
 
 public slots:
-    void slot_encode(QByteArray pcmData);
+    void slot_encode(QByteArray pcm);
 
 private:
-    std::unique_ptr<::OpusEncoder, decltype(&opus_encoder_destroy)> m_pEncoder{nullptr, opus_encoder_destroy};
-    QByteArray m_encodedBuffer;  // 编码缓冲区，生命周期与对象一致，跨线程信号安全
-    int m_encSkipCount = 0;
-    int m_encCount = 0;
+    std::unique_ptr<::OpusEncoder, decltype(&opus_encoder_destroy)> m_pOpus{nullptr, opus_encoder_destroy};
+    QByteArray m_buffer;  // 预分配编码缓冲
+    int m_skipCount = 0;
+    int m_frameCount = 0;
 };
-
-#endif // OPUS_ENCODER_H

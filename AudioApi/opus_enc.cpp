@@ -5,42 +5,41 @@
 OpusEnc::OpusEnc(QObject *parent) : QObject(parent)
 {
     int err;
-    m_pEncoder.reset(opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &err));
+    m_pOpus.reset(opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &err));
     if (err != OPUS_OK) {
-        qDebug() << "Opus encoder create error:" << opus_strerror(err);
+        qDebug() << "[OpusEnc] create failed:" << opus_strerror(err);
         return;
     }
-    opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_BITRATE(32000));  // 显式 32kbps VoIP 语音码率
-    opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_INBAND_FEC(1));   // 带内 FEC：解码端已实现丢包检测+双解码恢复
-    opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_PACKET_LOSS_PERC(10));     // 告知编码器预期丢包率，影响码率分配策略
-    // 预分配编码缓冲区，避免每帧 resize
-    m_encodedBuffer.resize(4096);
+    opus_encoder_ctl(m_pOpus.get(), OPUS_SET_BITRATE(32000));
+    opus_encoder_ctl(m_pOpus.get(), OPUS_SET_INBAND_FEC(1));
+    opus_encoder_ctl(m_pOpus.get(), OPUS_SET_PACKET_LOSS_PERC(10));
+
+    m_buffer.resize(MAX_ENCODED_SIZE);
 }
 
 OpusEnc::~OpusEnc() = default;
 
-void OpusEnc::slot_encode(QByteArray pcmData)
+void OpusEnc::slot_encode(QByteArray pcm)
 {
-    int len = pcmData.size();
-    if (!m_pEncoder || len < 1920) {
-        if (++m_encSkipCount <= 3)
-            qDebug() << "[OPUS_ENC] skip: enc=" << (m_pEncoder!=nullptr) << " len=" << len;
+    if (!m_pOpus || pcm.size() < MIN_PCM_BYTES) {
+        if (++m_skipCount <= 3)
+            qDebug() << "[OpusEnc] skip: ready=" << (m_pOpus != nullptr) << " len=" << pcm.size();
         return;
     }
 
-    int nbBytes = opus_encode(m_pEncoder.get(),
-                               (const opus_int16*)pcmData.constData(),
-                               960,
-                               (unsigned char*)m_encodedBuffer.data(),
-                               m_encodedBuffer.size());
-    if (nbBytes < 0) {
-        qDebug() << "[OPUS_ENC] encode error:" << opus_strerror(nbBytes);
+    int bytes = opus_encode(m_pOpus.get(),
+                            reinterpret_cast<const opus_int16*>(pcm.constData()),
+                            SAMPLES_PER_FRAME,
+                            reinterpret_cast<unsigned char*>(m_buffer.data()),
+                            m_buffer.size());
+    if (bytes < 0) {
+        qDebug() << "[OpusEnc] encode error:" << opus_strerror(bytes);
         return;
     }
 
-    m_encCount++;
-    if (m_encCount <= 3 || m_encCount % 100 == 0)
-        TRACE("OPUS_ENC #%d pcm=%dB -> opus=%dB thread=%lu", m_encCount, len, nbBytes, GetCurrentThreadId());
+    m_frameCount++;
+    if (m_frameCount <= 3 || m_frameCount % 100 == 0)
+        TRACE("OPUS_ENC #%d pcm=%dB -> opus=%dB", m_frameCount, pcm.size(), bytes);
 
-    Q_EMIT sig_encodedData(m_encodedBuffer.left(nbBytes));  // left() 创建子集副本，防止悬空
+    Q_EMIT sig_encodedData(m_buffer.left(bytes));
 }
