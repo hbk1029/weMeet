@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <QObject>
 #include <memory>
@@ -29,7 +29,7 @@ private:
     // fec=0 正常解码 / fec=1 从前一帧冗余恢复丢失帧
     void performDecode(const QByteArray& data, int fec, qint64 captureMs);
 
-    std::unique_ptr<::OpusDecoder, decltype(&opus_decoder_destroy)> m_pOpus{nullptr, opus_decoder_destroy};
+    std::unique_ptr<::OpusDecoder, decltype(&opus_decoder_destroy)> m_pDecoder{nullptr, opus_decoder_destroy};
     int m_callCount = 0;
     int m_errCount  = 0;
     int m_frameCount = 0;

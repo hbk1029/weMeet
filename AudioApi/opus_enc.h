@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <QObject>
 #include <memory>
@@ -25,7 +25,7 @@ public slots:
     void slot_encode(QByteArray pcm);
 
 private:
-    std::unique_ptr<::OpusEncoder, decltype(&opus_encoder_destroy)> m_pOpus{nullptr, opus_encoder_destroy};
+    std::unique_ptr<::OpusEncoder, decltype(&opus_encoder_destroy)> m_pEncoder{nullptr, opus_encoder_destroy};
     QByteArray m_buffer;  // 预分配编码缓冲
     int m_skipCount = 0;
     int m_frameCount = 0;

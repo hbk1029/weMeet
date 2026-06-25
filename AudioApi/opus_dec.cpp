@@ -1,11 +1,11 @@
-#include "opus_dec.h"
+﻿#include "opus_dec.h"
 #include "tracelog.h"
 #include <QDebug>
 
 OpusDec::OpusDec(QObject *parent) : QObject(parent)
 {
     int err;
-    m_pOpus.reset(opus_decoder_create(48000, 1, &err));
+    m_pDecoder.reset(opus_decoder_create(48000, 1, &err));
     if (err != OPUS_OK) {
         qDebug() << "[OpusDec] create failed:" << opus_strerror(err);
     }
@@ -16,7 +16,7 @@ OpusDec::~OpusDec() = default;
 void OpusDec::slot_decode(QByteArray data, qint64 captureMs)
 {
     m_callCount++;
-    if (!m_pOpus) {
+    if (!m_pDecoder) {
         if (m_callCount <= 3) TRACE("OPUS_DEC_ERR no decoder");
         return;
     }
@@ -29,7 +29,7 @@ void OpusDec::slot_decode(QByteArray data, qint64 captureMs)
 
 void OpusDec::slot_decodeFec(QByteArray data, qint64 captureMs)
 {
-    if (!m_pOpus || data.isEmpty()) return;
+    if (!m_pDecoder || data.isEmpty()) return;
     performDecode(data, 1, captureMs);
 }
 
@@ -37,7 +37,7 @@ void OpusDec::performDecode(const QByteArray& data, int fec, qint64 captureMs)
 {
     opus_int16 buf[MAX_FRAME_SIZE];
 
-    int samples = opus_decode(m_pOpus.get(),
+    int samples = opus_decode(m_pDecoder.get(),
                               reinterpret_cast<const unsigned char*>(data.constData()),
                               data.size(),
                               buf, MAX_FRAME_SIZE, fec);
