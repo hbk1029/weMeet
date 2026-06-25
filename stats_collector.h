@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <QObject>
 #include <QByteArray>
 #include <QImage>
@@ -19,18 +19,18 @@ public:
     static void enable(bool on) { s_enabled = on; }
     static bool isEnabled() { return s_enabled; }
 
-    void startSession(const QString& filePath);
-    void stopSession();
+    void start(const QString& filePath);
+    void stop();
 
     // 音频播放队列深度
-    void setQueueDepth(int depth) { m_audioQueueDepth = depth; }
+    void setAudioQueue(int depth) { m_audioQueueDepth = depth; }
 
 public slots:
-    void countAudioTx(const QByteArray& data);
-    void countAudioRx(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/);
-    void countVideoTx(const QByteArray& data, int videoSource);
-    void countCameraRx(const QImage& /*img*/, qint64 /*captureMs*/);
-    void countScreenRx(const QImage& /*img*/, qint64 /*captureMs*/);
+    void countSentAudio(const QByteArray& data);
+    void countReceivedAudio(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/);
+    void countSentVideo(const QByteArray& data, int videoSource);
+    void countCameraFrame(const QImage& /*img*/, qint64 /*captureMs*/);
+    void countScreenFrame(const QImage& /*img*/, qint64 /*captureMs*/);
 
 private slots:
     void tick();  // 每秒触发：输出 JSONL → 重置计数器

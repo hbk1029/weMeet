@@ -11,7 +11,7 @@ StatsCollector* StatsCollector::instance()
     return &inst;
 }
 
-void StatsCollector::startSession(const QString& filePath)
+void StatsCollector::start(const QString& filePath)
 {
     if (!s_enabled) return;
     m_file.setFileName(filePath);
@@ -28,7 +28,7 @@ void StatsCollector::startSession(const QString& filePath)
     qDebug() << "[StatsCollector] 会话开始:" << filePath;
 }
 
-void StatsCollector::stopSession()
+void StatsCollector::stop()
 {
     if (!s_enabled) return;
     m_timer.stop();
@@ -42,19 +42,19 @@ void StatsCollector::stopSession()
 
 // ──── 信号计数槽 ────
 
-void StatsCollector::countAudioTx(const QByteArray& data)
+void StatsCollector::countSentAudio(const QByteArray& data)
 {
     m_audioSent.packets++;
     m_audioSent.bytes += data.size();
 }
 
-void StatsCollector::countAudioRx(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/)
+void StatsCollector::countReceivedAudio(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/)
 {
     m_audioRecv.packets++;
     m_audioRecv.bytes += data.size();
 }
 
-void StatsCollector::countVideoTx(const QByteArray& data, int videoSource)
+void StatsCollector::countSentVideo(const QByteArray& data, int videoSource)
 {
     if (videoSource == 0) { // STREAM_CAMERA
         m_cameraSent.packets++;
@@ -65,12 +65,12 @@ void StatsCollector::countVideoTx(const QByteArray& data, int videoSource)
     }
 }
 
-void StatsCollector::countCameraRx(const QImage& /*img*/, qint64 /*captureMs*/)
+void StatsCollector::countCameraFrame(const QImage& /*img*/, qint64 /*captureMs*/)
 {
     m_cameraRecv.packets++;
 }
 
-void StatsCollector::countScreenRx(const QImage& /*img*/, qint64 /*captureMs*/)
+void StatsCollector::countScreenFrame(const QImage& /*img*/, qint64 /*captureMs*/)
 {
     m_screenRecv.packets++;
 }

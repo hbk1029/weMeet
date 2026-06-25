@@ -190,7 +190,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         QString path = QString("C:/temp/stats_%1_%2.jsonl")
             .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"))
             .arg(QCoreApplication::applicationPid());
-        StatsCollector::instance()->startSession(path);
+        StatsCollector::instance()->start(path);
     }
 }
 
@@ -243,9 +243,9 @@ void MeetingDialog::initAudioPipe()
     // ──── StatsCollector 接线 ────
     if (StatsCollector::isEnabled()) {
         connect(this, &MeetingDialog::sig_meetingAudio,
-                StatsCollector::instance(), &StatsCollector::countAudioTx);
+                StatsCollector::instance(), &StatsCollector::countSentAudio);
         connect(m_pAudioPlay.get(), &AudioPlayback::sig_remotePcmForMix,
-                StatsCollector::instance(), &StatsCollector::countAudioRx);
+                StatsCollector::instance(), &StatsCollector::countReceivedAudio);
     }
 }
 
@@ -341,11 +341,11 @@ void MeetingDialog::initVideoPipe()
     // ──── StatsCollector 接线 ────
     if (StatsCollector::isEnabled()) {
         connect(this, &MeetingDialog::sig_videoFrame,
-                StatsCollector::instance(), &StatsCollector::countVideoTx);
+                StatsCollector::instance(), &StatsCollector::countSentVideo);
         connect(m_pVideoDec.get(), &VideoDec::sig_decodedFrame,
-                StatsCollector::instance(), &StatsCollector::countCameraRx);
+                StatsCollector::instance(), &StatsCollector::countCameraFrame);
         connect(m_pVideoDecScreen.get(), &VideoDec::sig_decodedFrame,
-                StatsCollector::instance(), &StatsCollector::countScreenRx);
+                StatsCollector::instance(), &StatsCollector::countScreenFrame);
     }
 
 }
@@ -729,7 +729,7 @@ void MeetingDialog::on_pb_send_clicked()
 void MeetingDialog::on_pb_exit_clicked()
 {
     m_pTimer->stop();
-    if (StatsCollector::isEnabled()) StatsCollector::instance()->stopSession();
+    if (StatsCollector::isEnabled()) StatsCollector::instance()->stop();
     // 正在录制则自动停止
     if (m_pMediaRecorder->isRecording()) {
         m_pMediaRecorder->stopRecording();
