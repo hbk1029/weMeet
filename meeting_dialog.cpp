@@ -34,11 +34,11 @@ static constexpr const char* btnGray =
 MeetingDialog::MeetingDialog(QWidget *parent)
     : QWidget(parent), ui(new Ui::MeetingDialog),
       m_pTimer(nullptr), m_elapsedSec(0), m_meetingId(0), m_isCreator(false),
-      m_isCameraOn(false), m_isScreenOn(false), m_hasRemoteScreen(false),
-      m_isSelfOff(false),
-      m_pRecordTimer(nullptr), m_recordSec(0),
+      m_selectedMemberId(0),
       m_isSidebarVisible(true),
-      m_selectedMemberId(0), m_isHostOff(false)
+      m_isCameraOn(false), m_isScreenOn(false), m_hasRemoteScreen(false),
+      m_isSelfOff(false), m_isHostOff(false),
+      m_pRecordTimer(nullptr), m_recordSec(0)
 {
     ui->setupUi(this);
 

@@ -90,12 +90,13 @@ QStringList Kernel::listAccounts()
 }
 
 Kernel::Kernel(QObject *parent) :
-    QObject(parent), m_pLoginDlg(nullptr),
-    m_pFriendList(nullptr), m_pMeetingDlg(nullptr), m_currentMeetingId(0),
-    m_myId(0), m_name()
-    , m_pRtcpTimer(nullptr)
-    , m_ssrcAudio(0), m_ssrcCamera(0), m_ssrcScreen(0)
-    , m_udpLocalPort(0)
+    QObject(parent),
+    m_pRtcpTimer(nullptr),
+    m_ssrcAudio(0), m_ssrcCamera(0), m_ssrcScreen(0),
+    m_udpLocalPort(0),
+    m_pLoginDlg(nullptr),
+    m_pFriendList(nullptr),
+    m_myId(0), m_name(), m_pMeetingDlg(nullptr), m_currentMeetingId(0)
 {
     setProtocol();
     m_pTcpMediator = std::make_unique<TCPClientMediator>();

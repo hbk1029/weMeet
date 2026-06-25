@@ -157,6 +157,7 @@ private:
     std::map<int, bool> m_mapMemberIsCreator;
     std::set<int> m_mutedUserIds;
     int m_selectedMemberId;
+    bool m_isSidebarVisible;
     std::unique_ptr<AudioCapture>  m_pAudioCapture;
     std::unique_ptr<AudioPlayback> m_pAudioPlayer;
     std::unique_ptr<OpusEnc>   m_pAudioEncoder;
@@ -218,7 +219,6 @@ private:
     // 音频 DSP
     std::unique_ptr<AudioDSP> m_pAudioDSP;
     // 侧边栏
-    bool m_isSidebarVisible;
     static constexpr int SYNC_WINDOW_CAMERA_MS = 200;
     static constexpr int SYNC_WINDOW_SCREEN_MS = 250;
 

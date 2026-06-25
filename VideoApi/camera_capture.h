@@ -57,7 +57,7 @@ private:
     QTimer* m_pCaptureTimer = nullptr;
     QTimer* m_pEncodeTimer  = nullptr;
     QImage  m_frame;
-    cv::CameraCapture m_camera;
+    cv::VideoCapture m_camera;
     QThread* m_pWorkerThread = nullptr;
     unique_ptr<VideoEnc> m_pEncoder;
 
