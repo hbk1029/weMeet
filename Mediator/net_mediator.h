@@ -2,13 +2,13 @@
 #include <QObject>
 #include <memory>
 
-class INet;
+class Net;
 
-class INetMediator : public QObject {
+class NetMediator : public QObject {
     Q_OBJECT
 public:
-    INetMediator() = default;
-    ~INetMediator() override;
+    NetMediator() = default;
+    ~NetMediator() override;
 	//打开网络
 	virtual bool openNet() = 0;
 	//关闭网络
@@ -21,7 +21,7 @@ public:
     virtual void transmitData(const char* data, int len) = 0;
 
 protected:
-    std::unique_ptr<INet> m_INet;
+    std::unique_ptr<Net> m_pNet;
 
 signals:
     //发送数据的信号

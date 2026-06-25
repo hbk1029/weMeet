@@ -4,7 +4,7 @@
 #include"friend_list.h"
 #include"friend_item.h"
 #include"./Net/def.h"
-#include"./Mediator/inet_mediator.h"
+#include"./Mediator/net_mediator.h"
 #include"./Mediator/udp_client_mediator.h"
 #include"./Net/rtcp_manager.h"
 #include"./Net/rtp_retrans.h"
@@ -78,8 +78,8 @@ signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
 private:
-    std::unique_ptr<INetMediator> m_pTcpMediator;
-    std::unique_ptr<INetMediator> m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
+    std::unique_ptr<NetMediator> m_pTcpMediator;
+    std::unique_ptr<NetMediator> m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
 
     //RTCP自适应码率
     std::unique_ptr<RtcpManager> m_pRtcpManager;

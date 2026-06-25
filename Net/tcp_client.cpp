@@ -80,7 +80,7 @@ void TCPClient::recvData() {
 			}
 		}
 		//成功接收, 把数据转发到中介者类
-		m_INetMedia->transmitData(recvBuf.data(), offset);
+		m_pMediator->transmitData(recvBuf.data(), offset);
 	}
 	m_isRunning = 0; //确保退出循环后标记为停止
 }
@@ -106,8 +106,8 @@ void TCPClient::setServerAddr(const char* ip, unsigned short port) {
 	m_serverPort = port;
 }
 
-TCPClient::TCPClient(INetMediator* mediator) {
-    m_INetMedia = mediator;
+TCPClient::TCPClient(NetMediator* mediator) {
+    m_pMediator = mediator;
 }
 
 TCPClient::~TCPClient() {

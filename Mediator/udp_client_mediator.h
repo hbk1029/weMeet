@@ -1,7 +1,7 @@
 ﻿#ifndef UDP_CLIENT_MEDIATOR_H
 #define UDP_CLIENT_MEDIATOR_H
 
-#include "inet_mediator.h"
+#include "net_mediator.h"
 #include "../Net/rtp_packeter.h"
 #include "../Net/byte_order.h"
 #include <map>
@@ -17,14 +17,14 @@ typedef std::function<void(unsigned int ssrc, const QByteArray& payload, qint64 
 class RtcpManager;
 class RtpRetrans;
 
-class UDPClientMediator : public INetMediator
+class UDPClientMediator : public NetMediator
 {
     Q_OBJECT
 public:
     explicit UDPClientMediator();
     ~UDPClientMediator();
 
-    // INetMediator 接口
+    // NetMediator 接口
     bool openNet() override;
     void closeNet() override;
     bool sendData(const char* data, int len) override;

@@ -1,15 +1,15 @@
 ﻿#include "udp_client.h"
-#include "../Mediator/inet_mediator.h"
+#include "../Mediator/net_mediator.h"
 #include <cstring>
 #include <thread>
 #include <vector>
 using namespace std;
 
 // 构造函数：保存中介者指针，初始化成员
-UDPClient::UDPClient(INetMediator* mediator)
-    : INet(), m_localPort(0), m_serverPort(0)
+UDPClient::UDPClient(NetMediator* mediator)
+    : Net(), m_localPort(0), m_serverPort(0)
 {
-    m_INetMedia = mediator;
+    m_pMediator = mediator;
 }
 
 // 初始化 UDP socket：创建、设置选项、绑定随机端口、启动接收线程
@@ -67,7 +67,7 @@ void UDPClient::setServerAddr(const char* ip, unsigned short port)
 }
 
 // 发送数据：通过 UDP 发送到预设的服务器地址
-// 参数 to 未使用（UDP 无连接，目标由 setServerAddr 指定），保留以兼容 INet 接口
+// 参数 to 未使用（UDP 无连接，目标由 setServerAddr 指定），保留以兼容 Net 接口
 bool UDPClient::sendData(const char* data, int len)
 {
     if (!data || len <= 0 || m_sock == INVALID_SOCKET) return false;
@@ -90,8 +90,8 @@ void UDPClient::recvData()
             break;
         }
         // 转发有效数据到中介者
-        if (m_INetMedia && ret > 0) {
-            m_INetMedia->transmitData(buf.data(), ret);
+        if (m_pMediator && ret > 0) {
+            m_pMediator->transmitData(buf.data(), ret);
         }
     }
 }

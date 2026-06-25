@@ -56,7 +56,7 @@ SOURCES += \
     VideoApi/video_enc.cpp \
     VideoApi/screen_share.cpp \
     VideoApi/media_recorder.cpp \
-    Mediator/inet_mediator.cpp \
+    Mediator/net_mediator.cpp \
     Mediator/tcp_client_mediator.cpp \
     Net/tcp_client.cpp \
     Net/udp_client.cpp \
@@ -87,9 +87,9 @@ SOURCES += \
 
 HEADERS += \
     tracelog.h \
-    Mediator/inet_mediator.h \
+    Mediator/net_mediator.h \
     Mediator/tcp_client_mediator.h \
-    Net/inet.h \
+    Net/net.h \
     Net/tcp_client.h \
     Net/udp_client.h \
     Net/rtp_packeter.h \

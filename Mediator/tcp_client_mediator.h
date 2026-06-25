@@ -1,9 +1,9 @@
 ﻿#pragma once
-#include"inet_mediator.h"
+#include"net_mediator.h"
 
 class TCPClient;
 
-class TCPClientMediator : public INetMediator {
+class TCPClientMediator : public NetMediator {
     Q_OBJECT
 public:
     TCPClientMediator();

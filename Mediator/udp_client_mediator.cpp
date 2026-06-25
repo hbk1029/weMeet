@@ -8,34 +8,34 @@
 
 UDPClientMediator::UDPClientMediator()
 {
-    m_INet = std::make_unique<UDPClient>(this);
+    m_pNet = std::make_unique<UDPClient>(this);
 }
 
 UDPClientMediator::~UDPClientMediator() { closeNet(); }
 
 unsigned short UDPClientMediator::localPort() const {
-    auto* udp = static_cast<UDPClient*>(m_INet.get());
+    auto* udp = static_cast<UDPClient*>(m_pNet.get());
     return udp ? udp->localPort() : 0;
 }
 
 void UDPClientMediator::setServerAddr(const char* ip, unsigned short port) {
-    auto* udp = static_cast<UDPClient*>(m_INet.get());
+    auto* udp = static_cast<UDPClient*>(m_pNet.get());
     if (udp) udp->setServerAddr(ip, port);
 }
 
 bool UDPClientMediator::openNet() {
-    return m_INet->initNet();
+    return m_pNet->initNet();
 }
 
 void UDPClientMediator::closeNet() {
-    m_INet->uninitNet();
+    m_pNet->uninitNet();
     m_pendingPackets.clear();
     m_pendingTotal = 0;
 }
 
 // 发送 RTP 包（UDP sendto，非阻塞，直接发送）
 bool UDPClientMediator::sendData(const char* data, int len) {
-    bool ok = m_INet->sendData(data, len);
+    bool ok = m_pNet->sendData(data, len);
 
     // RTCP 统计：记录发送（仅 RTP 包，不记录 RTCP 包自己）
     const auto* raw = reinterpret_cast<const unsigned char*>(data);

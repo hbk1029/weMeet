@@ -4,21 +4,21 @@
 #include <atomic>
 #include <thread>
 
-class INetMediator;
+class NetMediator;
 
-class INet {
+class Net {
 public:
 	virtual bool initNet() = 0;
 	virtual bool sendData(const char* data, int len) = 0;
 	virtual void recvData() = 0;
 	virtual void uninitNet() = 0;
 
-	INet() : m_sock(INVALID_SOCKET), m_isRunning(0), m_INetMedia(nullptr) {}
-	virtual ~INet() = default;
+	Net() : m_sock(INVALID_SOCKET), m_isRunning(0), m_pMediator(nullptr) {}
+	virtual ~Net() = default;
 
 protected:
 	SOCKET m_sock;
 	std::atomic<int> m_isRunning;
 	std::thread m_recvThread;
-	INetMediator* m_INetMedia;
+	NetMediator* m_pMediator;
 };

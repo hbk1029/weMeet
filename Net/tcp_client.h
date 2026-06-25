@@ -1,9 +1,9 @@
 ﻿#pragma once
-#include"inet.h"
+#include"net.h"
 #include<string>
 #include"def.h"
 
-class TCPClient :public INet {
+class TCPClient :public Net {
 public:
     bool initNet() override;
 	bool sendData(const char* data, int len) override;
@@ -12,7 +12,7 @@ public:
     void uninitNet() override;
 	void setServerAddr(const char* ip, unsigned short port = _DEF_TCP_PORT);
 
-    TCPClient(INetMediator* mediator);
+    TCPClient(NetMediator* mediator);
 	~TCPClient();
 
 private:

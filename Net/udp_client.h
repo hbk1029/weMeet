@@ -1,14 +1,14 @@
 ﻿#pragma once
-#include "inet.h"
+#include "net.h"
 #include <string>
 
 // UDP 客户端网络层：绑定随机端口，与服务器进行 UDP 收发
-class UDPClient : public INet
+class UDPClient : public Net
 {
 public:
-    explicit UDPClient(INetMediator* mediator);
+    explicit UDPClient(NetMediator* mediator);
 
-    // ---- INet 接口 ----
+    // ---- Net 接口 ----
     bool initNet() override;                        // 创建 UDP socket，绑定端口，启动接收线程
     bool sendData(const char* data, int len) override; // 向预设服务器地址发送数据
     void recvData() override;                       // 接收线程主循环
