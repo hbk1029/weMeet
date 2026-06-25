@@ -13,14 +13,14 @@
 #include <map>
 #include <set>
 #include <memory>
-#include"VideoApi/video_capture.h"
+#include"VideoApi/camera_capture.h"
 #include "AudioApi/audio_capture.h"
 #include "AudioApi/audio_playback.h"
 #include "AudioApi/opus_enc.h"
 #include "AudioApi/audio_dsp.h"
 #include "VideoApi/opengl_render.h"
 #include "VideoApi/video_dec.h"
-#include "VideoApi/screen_share.h"
+#include "VideoApi/screen_capture.h"
 
 namespace Ui {
 class MeetingDialog;
@@ -75,7 +75,7 @@ public:
     //被主持人禁言/解除（控制麦克风）
     void setMutedByHost(bool muted);
     //清空远端视频
-    void clearRemoteVideo();
+    void clearRemoteCameraVideo();
     void clearRemoteScreenVideo();
     //添加系统消息
     void appendSystemMsg(QString msg);
@@ -139,13 +139,13 @@ private:
 
     // 音视频同步
     void updateVideoLayout();
-    bool isAudioStalled(qint64 audioPos);
+    bool isAudioStalled(qint64 audioPlayTime);
     bool syncCameraFrame(QImage& img, qint64& captureMs);
-    bool syncScreenFrame(QImage img, qint64 captureMs);
+    bool syncScreenFrame(qint64 captureMs);
 
     // 初始化拆分
     void initAudioPipe();
-    void initVideoPipe();
+    void initCameraPipe();
     void initMeetingLayout();
 
     Ui::MeetingDialog *ui;
@@ -160,13 +160,13 @@ private:
     std::unique_ptr<AudioCapture>  m_pAudioCapture;
     std::unique_ptr<AudioPlayback> m_pAudioPlayer;
     std::unique_ptr<OpusEnc>   m_pAudioEncoder;
-    std::unique_ptr<VideoCapture>  m_pVideoCapture;
+    std::unique_ptr<CameraCapture>  m_pCameraCapture;
     std::unique_ptr<VideoDec> m_pCameraDecoder;
     std::unique_ptr<VideoDec> m_pScreenDecoder;
     std::unique_ptr<OpenGLRenderer> m_pMainRenderer;
     std::unique_ptr<OpenGLRenderer> m_pPipRenderer;
-    std::unique_ptr<ScreenShare> m_pScreenCapture;
-    bool m_isVideoOn;
+    std::unique_ptr<ScreenCapture> m_pScreenCapture;
+    bool m_isCameraOn;
     bool m_isScreenOn;
     bool m_hasRemoteScreen;
     bool m_remoteScreenStopped = false;
@@ -182,18 +182,18 @@ private:
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
     // 视频帧暂存队列
-    struct HeldFrame {
+    struct PendingFrame {
         QImage img;
         qint64 captureMs = 0;
-        qint64 heldSinceMs = 0;
+        qint64 queueTimeMs = 0;
     };
-    std::deque<HeldFrame> m_heldFrames;
-    static constexpr size_t kMaxHeldFrames = 12;
-    static constexpr int kHeldTimeoutMs = 1000;
+    std::deque<PendingFrame> m_pendingFrames;
+    static constexpr size_t MAX_PENDING_FRAMES = 12;
+    static constexpr int PENDING_TIMEOUT_MS = 1000;
     // 音频停滞检测
-    qint64 m_lastAudioPos = 0;
+    qint64 m_lastAudioPlayTime = 0;
     int m_audioStallFrames = 0;
-    static constexpr int kAudioStallMax = 15;
+    static constexpr int AUDIO_STALL_MAX = 15;
     // 渲染节拍器
     QTimer* m_renderTimer = nullptr;
     QElapsedTimer m_renderClock;
@@ -202,8 +202,8 @@ private:
     qint64 m_lastLocalRecMs = 0;
     QImage m_pendingCameraImg;
     QImage m_pendingScreenImg;
-    static constexpr int kCameraFrameIntervalMs = 40;
-    static constexpr int kScreenFrameIntervalMs = 40;
+    static constexpr int CAMERA_FRAME_INTERVAL_MS = 40;
+    static constexpr int SCREEN_FRAME_INTERVAL_MS = 40;
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;
@@ -214,13 +214,13 @@ private:
         qint64 lastUpdateMs = 0;
     };
     std::map<unsigned int, RemoteAudioBuf> m_remoteAudioBufs;
-    static constexpr int kRemoteAudioTimeoutMs = 500;
+    static constexpr int REMOTE_AUDIO_TIMEOUT_MS = 500;
     // 音频 DSP
     std::unique_ptr<AudioDSP> m_pAudioDSP;
     // 侧边栏
     bool m_isSidebarVisible;
-    static constexpr int kSyncWindowMs = 200;
-    static constexpr int kSyncWindowScreenMs = 250;
+    static constexpr int SYNC_WINDOW_CAMERA_MS = 200;
+    static constexpr int SYNC_WINDOW_SCREEN_MS = 250;
 
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;

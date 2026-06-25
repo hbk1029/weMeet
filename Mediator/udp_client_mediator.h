@@ -67,9 +67,9 @@ private:
         unsigned int recvTimeMs;
     };
     std::map<unsigned int, std::deque<PendingPacket>> m_pendingPackets;
-    static constexpr size_t kMaxPendingPerSsrc = 30;
-    static constexpr size_t kMaxPendingTotal = 150;
-    static constexpr unsigned int kPendingTimeoutMs = 3000;
+    static constexpr size_t MAX_PENDING_PER_SSRC = 30;
+    static constexpr size_t MAX_PENDING_TOTAL = 150;
+    static constexpr unsigned int PENDING_TIMEOUT_MS = 3000;
     size_t m_pendingTotal = 0;
 
 private slots:

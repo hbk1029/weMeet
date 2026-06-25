@@ -6,10 +6,10 @@
 #include <QTime>
 #include <QLineEdit>
 
-static constexpr int kRoleText   = Qt::UserRole;
-static constexpr int kRoleIsSelf = Qt::UserRole + 1;
-static constexpr int kRoleTime   = Qt::UserRole + 2;
-static constexpr int kRoleSender = Qt::UserRole + 3;
+static constexpr int ROLE_TEXT   = Qt::UserRole;
+static constexpr int ROLE_IS_SELF = Qt::UserRole + 1;
+static constexpr int ROLE_TIME   = Qt::UserRole + 2;
+static constexpr int ROLE_SENDER = Qt::UserRole + 3;
 
 ChatDialog::ChatDialog(int friendId, const QString& friendName, QWidget* parent)
     : QDialog(parent)
@@ -67,10 +67,10 @@ void ChatDialog::addMessageRow(const QString& sender, const QString& text,
     QString displayText = QString("%1  %2: %3").arg(timeStr, sender, text);
 
     QStandardItem* item = new QStandardItem(displayText);
-    item->setData(text,     kRoleText);
-    item->setData(isSelf,   kRoleIsSelf);
-    item->setData(timeStr,  kRoleTime);
-    item->setData(sender,   kRoleSender);
+    item->setData(text,     ROLE_TEXT);
+    item->setData(isSelf,   ROLE_IS_SELF);
+    item->setData(timeStr,  ROLE_TIME);
+    item->setData(sender,   ROLE_SENDER);
     item->setEditable(false);
 
     m_pModel->appendRow(item);

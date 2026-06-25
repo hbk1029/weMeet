@@ -125,7 +125,7 @@ void UDPClientMediator::processPacket(QByteArray data, uint recvMs) {
     if (it == m_ssrcMap.end()) {
         // SSRC 未注册：缓冲等待（B 加入时 UDP 包先于 TCP MEMBER_INFO 到达）
         auto& q = m_pendingPackets[pkt.header.ssrc];
-        if (q.size() < kMaxPendingPerSsrc && m_pendingTotal < kMaxPendingTotal) {
+        if (q.size() < MAX_PENDING_PER_SSRC && m_pendingTotal < MAX_PENDING_TOTAL) {
             q.push_back({pkt.payload, pkt.header.pt, pkt.header.seq, captureMs, recvMs});
             ++m_pendingTotal;
             if (m_recvCount <= 5)
@@ -165,7 +165,7 @@ void UDPClientMediator::registerSsrc(unsigned int ssrc, RtpCallback audioCb, Rtp
     unsigned int nowMs = recvTimeMs();
     auto qit = m_pendingPackets.begin();
     while (qit != m_pendingPackets.end()) {
-        while (!qit->second.empty() && nowMs - qit->second.front().recvTimeMs > kPendingTimeoutMs) {
+        while (!qit->second.empty() && nowMs - qit->second.front().recvTimeMs > PENDING_TIMEOUT_MS) {
             qit->second.pop_front();
             --m_pendingTotal;
         }

@@ -123,7 +123,7 @@ void FriendList::on_pb_settings_clicked()
 {
     QMenu menu;
     menu.setStyleSheet(
-        QString(kMenuBase) + " font-family: Microsoft YaHei; font-size: 13px; }"
+        QString(MENU_STYLE_BASE) + " font-family: Microsoft YaHei; font-size: 13px; }"
         "QMenu::item { padding: 8px 32px 8px 16px; color: #333; }"
         "QMenu::item:selected { background: #F0F5FF; color: #1677FF; }"
         "QMenu::separator { height: 1px; background: #E5E6EB; margin: 4px 8px; }"
@@ -248,7 +248,7 @@ void FriendList::on_lw_friendList_customContextMenuRequested(const QPoint& pos)
 
     QMenu menu(this);
     menu.setStyleSheet(
-        QString(kMenuBase) + "; }"
+        QString(MENU_STYLE_BASE) + "; }"
         "QMenu::item { padding: 8px 24px; font-size: 14px; font-family: Microsoft YaHei; color: #333; }"
         "QMenu::item:hover { background: #F0F5FF; color: #FF4D4F; }");
     QAction* deleteAction = menu.addAction(QString::fromUtf8("删除好友"));
@@ -359,7 +359,7 @@ void FriendList::rebuildHistoryList()
         return;
     }
     stack->setCurrentIndex(0);
-    const char* kColors[] = {"#1677FF","#52C41A","#722ED1","#FA8C16","#13C2C2","#EB2F96"};
+    const char* AVATAR_COLORS[] = {"#1677FF","#52C41A","#722ED1","#FA8C16","#13C2C2","#EB2F96"};
     for (const auto& rec : m_meetingHistory) {
         int ci = rec.id.toInt() % 6;
         QListWidgetItem* item = new QListWidgetItem();
@@ -377,7 +377,7 @@ void FriendList::rebuildHistoryList()
         avatar->setAlignment(Qt::AlignCenter);
         avatar->setStyleSheet(QString(
             "background: %1; color: white; border-radius: 18px;"
-            "font-size: 14px; font-weight: bold; font-family: Microsoft YaHei;").arg(kColors[ci]));
+            "font-size: 14px; font-weight: bold; font-family: Microsoft YaHei;").arg(AVATAR_COLORS[ci]));
         row->addWidget(avatar);
 
         QVBoxLayout* textCol = new QVBoxLayout();

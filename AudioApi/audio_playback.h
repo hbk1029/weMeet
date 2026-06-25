@@ -34,7 +34,7 @@ public:
 
     // 音视频同步
     qint64 currentPlaybackTimeMs() const { return m_currentPlaybackMs.load(memory_order_acquire); }
-    qint64 bufferedDelayMs() const {
+    qint64 bufferTimeMs() const {
         qint64 latest  = m_latestEnqueuedMs.load(memory_order_acquire);
         qint64 playing = m_currentPlaybackMs.load(memory_order_acquire);
         return latest > playing ? latest - playing : 0;
@@ -44,7 +44,7 @@ public:
     void recvRemoteAudio(QByteArray data, qint64 captureMs = 0, unsigned int ssrc = 0,
                          unsigned short seq = 0);
 
-    static constexpr int PREBUF_TARGET     = 5;
+    static constexpr int MIN_QUEUE_SIZE     = 5;
     static constexpr int MAX_QUEUE_SIZE    = 15;
     static constexpr int FRAME_BYTES       = 960 * sizeof(int16_t);
     static constexpr int FRAME_DURATION_MS = 20;

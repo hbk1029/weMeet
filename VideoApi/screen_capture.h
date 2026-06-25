@@ -11,12 +11,12 @@
 
 using namespace std;
 
-class ScreenShare : public QObject
+class ScreenCapture : public QObject
 {
     Q_OBJECT
 public:
-    explicit ScreenShare(QObject *parent = nullptr);
-    ~ScreenShare();
+    explicit ScreenCapture(QObject *parent = nullptr);
+    ~ScreenCapture();
 
 signals:
     void sig_videoFrame(QByteArray data);

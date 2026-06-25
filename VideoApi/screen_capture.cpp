@@ -1,4 +1,4 @@
-﻿#include "screen_share.h"
+﻿#include "screen_capture.h"
 #include "tracelog.h"
 #include <QGuiApplication>
 #include <QScreen>
@@ -7,11 +7,11 @@
 
 using namespace std;
 
-ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
+ScreenCapture::ScreenCapture(QObject *parent) : QObject(parent),
     m_pTimer(nullptr), m_pWorkerThread(nullptr)
 {
     m_pTimer = new QTimer(this);
-    connect(m_pTimer, &QTimer::timeout, this, &ScreenShare::slot_capture);
+    connect(m_pTimer, &QTimer::timeout, this, &ScreenCapture::slot_capture);
 
     m_pWorkerThread = new QThread(this);
     m_pWorkerThread->setObjectName("ScreenEncodeThread");
@@ -21,17 +21,17 @@ ScreenShare::ScreenShare(QObject *parent) : QObject(parent),
                                             "zerolatency", "superfast", nullptr);
     m_pVideoEncoder->moveToThread(m_pWorkerThread);
 
-    connect(this, &ScreenShare::sig_encodeFrame,
+    connect(this, &ScreenCapture::sig_encodeFrame,
             m_pVideoEncoder.get(), &VideoEnc::slot_encode);
     connect(m_pVideoEncoder.get(), &VideoEnc::sig_frameDone,
-            this, &ScreenShare::slot_frameDone);
+            this, &ScreenCapture::slot_frameDone);
     connect(m_pVideoEncoder.get(), &VideoEnc::sig_videoFrame,
-            this, &ScreenShare::sig_videoFrame);
+            this, &ScreenCapture::sig_videoFrame);
 
     m_pWorkerThread->start();
 }
 
-ScreenShare::~ScreenShare()
+ScreenCapture::~ScreenCapture()
 {
     closeAll(3000);
     // 编码器在 Worker 线程，由 closeAll 排队 deleteLater
@@ -42,7 +42,7 @@ ScreenShare::~ScreenShare()
     }
 }
 
-void ScreenShare::slot_stop()
+void ScreenCapture::slot_stop()
 {
     TRACE("SCREEN stop: frames=%d skipped=%d pending=%d",
           m_frameCount, m_skipCount, m_pendingCount.load());
@@ -56,7 +56,7 @@ void ScreenShare::slot_stop()
     }
 }
 
-void ScreenShare::closeAll(int timeoutMs)
+void ScreenCapture::closeAll(int timeoutMs)
 {
     m_isRunning.store(false, memory_order_release);
     m_pTimer->stop();
@@ -72,7 +72,7 @@ void ScreenShare::closeAll(int timeoutMs)
     m_pWorkerThread->quit();
 
     if (!m_pWorkerThread->wait(timeoutMs)) {
-        qWarning() << "[ScreenShare] Worker thread blocked, force terminating";
+        qWarning() << "[ScreenCapture] Worker thread blocked, force terminating";
         m_pWorkerThread->terminate();
         m_pWorkerThread->wait(1000);
     }
@@ -82,7 +82,7 @@ void ScreenShare::closeAll(int timeoutMs)
     m_skipCount = 0;
 }
 
-void ScreenShare::slot_start()
+void ScreenCapture::slot_start()
 {
     TRACE("SCREEN start: timer=%dms width=%d height=%d",
           1000 / SCREEN_FRAME_RATE, SCREEN_WIDTH, SCREEN_HEIGHT);
@@ -100,7 +100,7 @@ void ScreenShare::slot_start()
     m_pTimer->start(1000 / SCREEN_FRAME_RATE);
 }
 
-void ScreenShare::slot_capture()
+void ScreenCapture::slot_capture()
 {
     if (!m_isRunning.load(memory_order_acquire)) return;
 
@@ -138,12 +138,12 @@ void ScreenShare::slot_capture()
               m_frameCount, m_pendingCount.load(), m_skipCount);
 }
 
-void ScreenShare::slot_frameDone()
+void ScreenCapture::slot_frameDone()
 {
     m_pendingCount.fetch_sub(1, memory_order_release);
 }
 
-void ScreenShare::slot_requestKeyFrame()
+void ScreenCapture::slot_requestKeyFrame()
 {
     if (m_pVideoEncoder) {
         QMetaObject::invokeMethod(m_pVideoEncoder.get(), &VideoEnc::slot_requestKeyFrame,
@@ -151,7 +151,7 @@ void ScreenShare::slot_requestKeyFrame()
     }
 }
 
-void ScreenShare::setBitrate(int bitrate)
+void ScreenCapture::setBitrate(int bitrate)
 {
     if (m_pVideoEncoder) {
         QMetaObject::invokeMethod(m_pVideoEncoder.get(), "setBitrate",

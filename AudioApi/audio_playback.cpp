@@ -73,11 +73,11 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
             lock_guard<mutex> lck(audio->m_mutex);
             qsz = static_cast<int>(audio->m_playbackQueue.size());
         }
-        if (qsz >= PREBUF_TARGET) {
+        if (qsz >= MIN_QUEUE_SIZE) {
             audio->m_isBuffered.store(true, memory_order_release);
         } else {
             if (audio->m_callbackCount <= 3 || audio->m_callbackCount % 100 == 0)
-                TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", audio->m_callbackCount, qsz, PREBUF_TARGET);
+                TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", audio->m_callbackCount, qsz, MIN_QUEUE_SIZE);
             audio->feedAecSilence();
             return;
         }

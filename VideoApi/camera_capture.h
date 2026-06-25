@@ -21,12 +21,12 @@ constexpr int EffectNone   = 0;
 constexpr int EffectRabbit = 1;
 constexpr int EffectHat    = 2;
 
-class VideoCapture : public QObject
+class CameraCapture : public QObject
 {
     Q_OBJECT
 public:
-    explicit VideoCapture(QObject *parent = nullptr);
-    ~VideoCapture();
+    explicit CameraCapture(QObject *parent = nullptr);
+    ~CameraCapture();
 
     static constexpr int IMAGE_WIDTH  = 640;
     static constexpr int IMAGE_HEIGHT = 480;
@@ -57,7 +57,7 @@ private:
     QTimer* m_pCaptureTimer = nullptr;
     QTimer* m_pEncodeTimer  = nullptr;
     QImage  m_frame;
-    cv::VideoCapture m_camera;
+    cv::CameraCapture m_camera;
     QThread* m_pWorkerThread = nullptr;
     unique_ptr<VideoEnc> m_pEncoder;
 

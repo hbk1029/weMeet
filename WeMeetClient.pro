@@ -50,11 +50,11 @@ SOURCES += \
     AudioApi/opus_enc.cpp \
     AudioApi/opus_dec.cpp \
     AudioApi/audio_dsp.cpp \
-    VideoApi/video_capture.cpp \
+    VideoApi/camera_capture.cpp \
     VideoApi/video_dec.cpp \
     VideoApi/opengl_render.cpp \
     VideoApi/video_enc.cpp \
-    VideoApi/screen_share.cpp \
+    VideoApi/screen_capture.cpp \
     VideoApi/media_recorder.cpp \
     Mediator/net_mediator.cpp \
     Mediator/tcp_client_mediator.cpp \
@@ -114,11 +114,11 @@ HEADERS += \
     AudioApi/opus_enc.h \
     AudioApi/opus_dec.h \
     AudioApi/audio_dsp.h \
-    VideoApi/video_capture.h \
+    VideoApi/camera_capture.h \
     VideoApi/video_dec.h \
     VideoApi/opengl_render.h \
     VideoApi/video_enc.h \
-    VideoApi/screen_share.h \
+    VideoApi/screen_capture.h \
     VideoApi/media_recorder.h \
     stats_collector.h
 

@@ -12,5 +12,5 @@ inline void applyWidgetProperty(QWidget* widget, const char* name, const QVarian
 }
 
 // QMenu 公共底色样式（各菜单按需拼接 item/separator 部分）
-constexpr const char* kMenuBase =
+constexpr const char* MENU_STYLE_BASE =
     "QMenu { background: white; border: 1px solid #E5E6EB; border-radius: 8px; padding: 4px;";

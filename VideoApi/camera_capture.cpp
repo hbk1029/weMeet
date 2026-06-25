@@ -1,4 +1,4 @@
-﻿#include "video_capture.h"
+﻿#include "camera_capture.h"
 #include "tracelog.h"
 #include "face_detect.h"
 #include <QDebug>
@@ -6,19 +6,19 @@
 
 using namespace std;
 
-VideoCapture::VideoCapture(QObject *parent) : QObject(parent)
+CameraCapture::CameraCapture(QObject *parent) : QObject(parent)
 {
     m_imgRabbit.load(":/images/tuer.png");
     m_imgHat.load(":/images/hat.png");
 
     m_pWorkerThread = new QThread(this);
-    m_pWorkerThread->setObjectName("VideoCaptureThread");
-    connect(m_pWorkerThread, &QThread::started, this, &VideoCapture::slot_init);
+    m_pWorkerThread->setObjectName("CameraCaptureThread");
+    connect(m_pWorkerThread, &QThread::started, this, &CameraCapture::slot_init);
     this->moveToThread(m_pWorkerThread);
     m_pWorkerThread->start();
 }
 
-VideoCapture::~VideoCapture()
+CameraCapture::~CameraCapture()
 {
     if (m_pCaptureTimer) m_pCaptureTimer->stop();
     if (m_pEncodeTimer)  m_pEncodeTimer->stop();
@@ -34,23 +34,23 @@ VideoCapture::~VideoCapture()
     }
 }
 
-void VideoCapture::slot_init()
+void CameraCapture::slot_init()
 {
     m_pCaptureTimer = new QTimer(this);
-    connect(m_pCaptureTimer, &QTimer::timeout, this, &VideoCapture::slot_capture);
+    connect(m_pCaptureTimer, &QTimer::timeout, this, &CameraCapture::slot_capture);
 
     m_pEncodeTimer = new QTimer(this);
     m_pEncodeTimer->setTimerType(Qt::PreciseTimer);
-    connect(m_pEncodeTimer, &QTimer::timeout, this, &VideoCapture::slot_encode);
+    connect(m_pEncodeTimer, &QTimer::timeout, this, &CameraCapture::slot_encode);
 
     m_pEncoder = make_unique<VideoEnc>(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE,
                                        "baseline", FRAME_RATE,
                                        "zerolatency", "superfast", nullptr);
     connect(m_pEncoder.get(), &VideoEnc::sig_videoFrame,
-            this, &VideoCapture::sig_videoFrame);
+            this, &CameraCapture::sig_videoFrame);
 }
 
-void VideoCapture::slot_capture()
+void CameraCapture::slot_capture()
 {
     cv::Mat frame;
     if (!m_camera.read(frame) || frame.empty()) {
@@ -80,14 +80,14 @@ void VideoCapture::slot_capture()
     m_frame = img;
 }
 
-void VideoCapture::slot_encode()
+void CameraCapture::slot_encode()
 {
     if (m_frame.isNull()) return;
     m_pEncoder->slot_encode(m_frame);
     m_frameCount++;
 }
 
-void VideoCapture::drawEffect(QImage& frame)
+void CameraCapture::drawEffect(QImage& frame)
 {
     if (!m_isFaceDetect || m_effectType == EffectNone) return;
 
@@ -119,11 +119,11 @@ void VideoCapture::drawEffect(QImage& frame)
     }
 }
 
-void VideoCapture::slot_open()
+void CameraCapture::slot_open()
 {
     m_camera.open(0);
     if (!m_camera.isOpened()) {
-        qWarning() << "[VideoCapture] 摄像头打开失败";
+        qWarning() << "[CameraCapture] 摄像头打开失败";
         if (m_pCaptureTimer) m_pCaptureTimer->stop();
         return;
     }
@@ -139,7 +139,7 @@ void VideoCapture::slot_open()
     m_pEncodeTimer->start(38);     // 38ms 补偿抖动 → 稳定 25fps
 }
 
-void VideoCapture::slot_close()
+void CameraCapture::slot_close()
 {
     if (m_pCaptureTimer) m_pCaptureTimer->stop();
     if (m_pEncodeTimer)  m_pEncodeTimer->stop();
@@ -147,27 +147,27 @@ void VideoCapture::slot_close()
     m_faces.clear();
 }
 
-void VideoCapture::slot_requestKeyFrame()
+void CameraCapture::slot_requestKeyFrame()
 {
     if (m_pEncoder) {
         m_pEncoder->slot_requestKeyFrame();
     }
 }
 
-void VideoCapture::setBitrate(int bitrate)
+void CameraCapture::setBitrate(int bitrate)
 {
     if (m_pEncoder) {
         m_pEncoder->setBitrate(bitrate);
     }
 }
 
-void VideoCapture::slot_setFaceDetect(bool on)
+void CameraCapture::slot_setFaceDetect(bool on)
 {
     m_isFaceDetect = on;
     if (!on) m_faces.clear();
 }
 
-void VideoCapture::slot_setEffect(int type)
+void CameraCapture::slot_setEffect(int type)
 {
     m_effectType = type;
     if (type == EffectNone) m_faces.clear();

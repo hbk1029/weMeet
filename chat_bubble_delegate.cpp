@@ -4,8 +4,8 @@
 #include <QListView>
 
 // ── 数据角色（与 ChatDialog::addMessageRow 保持一致）──
-enum { kRoleText = Qt::UserRole, kRoleIsSelf = Qt::UserRole + 1,
-       kRoleTime = Qt::UserRole + 2, kRoleSender = Qt::UserRole + 3 };
+enum { ROLE_TEXT = Qt::UserRole, ROLE_IS_SELF = Qt::UserRole + 1,
+       ROLE_TIME = Qt::UserRole + 2, ROLE_SENDER = Qt::UserRole + 3 };
 
 // =========================================================================
 // 构造：预创建所有字体，paint 中不再 new QFont
@@ -64,7 +64,7 @@ int ChatBubbleDelegate::calculateRowHeight(const QString& text, int maxBubbleW) 
 QSize ChatBubbleDelegate::sizeHint(const QStyleOptionViewItem& option,
                                     const QModelIndex& index) const
 {
-    return QSize(-1, calculateRowHeight(index.data(kRoleText).toString(),
+    return QSize(-1, calculateRowHeight(index.data(ROLE_TEXT).toString(),
                                          getBubbleMaxWidth(option)));
 }
 
@@ -78,12 +78,12 @@ void ChatBubbleDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     // ── 卫语句：无效索引或空文本直接退出 ──
     if (!index.isValid()) return;
 
-    QString text = index.data(kRoleText).toString();
+    QString text = index.data(ROLE_TEXT).toString();
     if (text.isEmpty()) return;
 
-    QString time   = index.data(kRoleTime).toString();
-    QString sender = index.data(kRoleSender).toString();
-    bool    isSelf = index.data(kRoleIsSelf).toBool();
+    QString time   = index.data(ROLE_TIME).toString();
+    QString sender = index.data(ROLE_SENDER).toString();
+    bool    isSelf = index.data(ROLE_IS_SELF).toBool();
 
     p->save();
     p->setRenderHint(QPainter::Antialiasing);

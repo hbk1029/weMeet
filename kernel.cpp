@@ -162,11 +162,11 @@ Kernel* Kernel::getSingleInstance()
 void Kernel::resetLogCounters() {
     m_dispCount      = 0;
     m_audioRecvCount = 0;
-    m_videoRecvCount = 0;
-    m_videoSkipCount = 0;
+    m_cameraRecvCount = 0;
+    m_cameraSkipCount = 0;
     m_rtcpTickCount  = 0;
     m_audioSeq       = 0;
-    m_camSeq         = 0;
+    m_cameraSeq         = 0;
     m_screenSeq      = 0;
 }
 
@@ -1098,7 +1098,7 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
     unsigned int ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
     unsigned char pt   = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
 
-    unsigned short& seq = (videoSource == STREAM_SCREEN) ? m_screenSeq : m_camSeq;
+    unsigned short& seq = (videoSource == STREAM_SCREEN) ? m_screenSeq : m_cameraSeq;
     qint64 captureMs = (videoSource == STREAM_SCREEN)
         ? m_pMeetingDlg->screenCaptureMs()
         : m_pMeetingDlg->cameraCaptureMs();
@@ -1138,19 +1138,19 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
 
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
     if (!m_pMeetingDlg) return;
-    m_videoRecvCount++;
+    m_cameraRecvCount++;
     // 空帧：根据 StreamType 清空对应画面
     if (rq->dataLen == 0) {
         if (rq->videoSource == STREAM_SCREEN) {
             m_pMeetingDlg->clearRemoteScreenVideo();
         } else {
-            m_pMeetingDlg->clearRemoteVideo();
+            m_pMeetingDlg->clearRemoteCameraVideo();
         }
         return;
     }
     // 仅处理 H.264 编码帧
     if (rq->codec != 1) {
-        m_videoSkipCount++;
+        m_cameraSkipCount++;
         return;
     }
     // 根据 VideoStreamType 分轨：STREAM_SCREEN→辅流解码器, STREAM_CAMERA→主流解码器

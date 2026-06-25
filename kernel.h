@@ -118,10 +118,10 @@ private:
     int m_dispCount      = 0;  // slot_dealData 分派计数
     int m_rtcpTickCount = 0;  // RTCP 定时器计数
     int m_audioRecvCount = 0;  // dealMeetingAudioNotify 接收计数
-    int m_videoRecvCount = 0;  // dealMeetingVideoNotify 接收计数
-    int m_videoSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
+    int m_cameraRecvCount = 0;  // dealMeetingVideoNotify 接收计数
+    int m_cameraSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
     unsigned short m_audioSeq = 0;   // RTP 音频序列号（跨会议重置）
-    unsigned short m_camSeq   = 0;   // RTP 摄像头序列号
+    unsigned short m_cameraSeq   = 0;   // RTP 摄像头序列号
     unsigned short m_screenSeq = 0;  // RTP 屏幕共享序列号
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
