@@ -105,7 +105,7 @@ MeetingDialog::~MeetingDialog()
     // 使用 BlockingQueuedConnection 确保 Worker 线程完成 drain+close 后才 delete
     if (m_pMediaRecorder) {
         if (m_pMediaRecorder->isRecording()) {
-            QMetaObject::invokeMethod(m_pMediaRecorder.get(), "slot_stopRecording",
+            QMetaObject::invokeMethod(m_pMediaRecorder.get(), "processStop",
                                       Qt::BlockingQueuedConnection);
         }
         m_pMediaRecorder.reset();
@@ -732,7 +732,7 @@ void MeetingDialog::on_pb_exit_clicked()
     if (StatsCollector::isEnabled()) StatsCollector::instance()->stop();
     // 正在录制则自动停止
     if (m_pMediaRecorder->isRecording()) {
-        m_pMediaRecorder->stopRecording();
+        m_pMediaRecorder->stop();
         m_pRecordTimer->stop();
         ui->lb_recordTimer->setText("");
     }
@@ -849,7 +849,7 @@ void MeetingDialog::on_pb_record_clicked()
     if (!m_pMediaRecorder) return;
 
     if (m_pMediaRecorder->isRecording()) {
-        m_pMediaRecorder->stopRecording();
+        m_pMediaRecorder->stop();
         m_pRecordTimer->stop();
         ui->lb_recordTimer->setText("");
         ui->pb_record->setText(QString::fromUtf8("开始录制"));
@@ -864,7 +864,7 @@ void MeetingDialog::on_pb_record_clicked()
         } else {
             recW = IMAGE_WIDTH; recH = IMAGE_HEIGHT; recFps = FRAME_RATE;
         }
-        m_pMediaRecorder->startRecording(filePath, recW, recH, recFps);
+        m_pMediaRecorder->start(filePath, recW, recH, recFps);
         m_remoteAudioBufs.clear();
         // 录制计时器
         m_recordSec = 0;
@@ -936,7 +936,7 @@ void MeetingDialog::mixAudioFrames(QByteArray localPcm)
         mixedPtr[i] = static_cast<int16_t>(tanh(sum / 32768.0) * 32767.0);
     }
 
-    m_pMediaRecorder->writeAudioFrame(mixed);
+    m_pMediaRecorder->pushAudio(mixed);
 }
 
 // 录制视频帧，isScreenSource 区分来源，内部按"共享时录屏幕、否则录摄像头"策略过滤
@@ -944,7 +944,7 @@ void MeetingDialog::recordVideoFrame(QImage img, bool isScreenSource)
 {
     if (m_isScreenSharing != isScreenSource) return;
     if (m_pMediaRecorder->isRecording())
-        m_pMediaRecorder->writeVideoFrame(img);
+        m_pMediaRecorder->pushVideo(img);
 }
 
 bool MeetingDialog::eventFilter(QObject* obj, QEvent* event)
