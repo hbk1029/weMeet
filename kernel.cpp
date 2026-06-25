@@ -172,22 +172,22 @@ void Kernel::resetLogCounters() {
 
 // ---- RTCP 自适应码率 ----
 
-void Kernel::initRtcpManager()
+void Kernel::initRtcp()
 {
     if (!m_pUdpMediator || m_udpLocalPort == 0) return;  // UDP 未启动，跳过
 
     // 清理旧实例
-    cleanupRtcp();
+    uninitRtcp();
 
     m_pRtcpManager.reset(new RtcpManager());
 
     // 注册本地 SSRC（发送端统计 + 自适应参数）
     if (m_ssrcCamera > 0)
-        m_pRtcpManager->registerLocalStream(m_ssrcCamera, RTCP_STREAM_CAMERA, CAMERA_BITRATE);
+        m_pRtcpManager->addLocalStream(m_ssrcCamera, RTCP_STREAM_CAMERA, CAMERA_BITRATE);
     if (m_ssrcScreen > 0)
-        m_pRtcpManager->registerLocalStream(m_ssrcScreen, RTCP_STREAM_SCREEN, SCREEN_BITRATE);
+        m_pRtcpManager->addLocalStream(m_ssrcScreen, RTCP_STREAM_SCREEN, SCREEN_BITRATE);
     if (m_ssrcAudio > 0)
-        m_pRtcpManager->registerLocalStream(m_ssrcAudio, RTCP_STREAM_CAMERA, 0);  // 音频不调码率
+        m_pRtcpManager->addLocalStream(m_ssrcAudio, RTCP_STREAM_CAMERA, 0);  // 音频不调码率
 
     // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
@@ -224,7 +224,7 @@ void Kernel::initRtcpManager()
           m_ssrcCamera, m_ssrcScreen, m_ssrcAudio);
 }
 
-void Kernel::cleanupRtcp()
+void Kernel::uninitRtcp()
 {
     if (m_pRtcpTimer) {
         m_pRtcpTimer->stop();
@@ -420,10 +420,10 @@ void Kernel::slot_rtcpTick()
         TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.recommendedBitrate / 1000);
         if (dec.ssrc == m_ssrcCamera) {
             m_pMeetingDlg->setCameraBitrate(dec.recommendedBitrate);
-            m_pRtcpManager->updateLocalBitrate(m_ssrcCamera, dec.recommendedBitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcCamera, dec.recommendedBitrate);
         } else if (dec.ssrc == m_ssrcScreen) {
             m_pMeetingDlg->setScreenBitrate(dec.recommendedBitrate);
-            m_pRtcpManager->updateLocalBitrate(m_ssrcScreen, dec.recommendedBitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcScreen, dec.recommendedBitrate);
         }
     }
 }
@@ -773,7 +773,7 @@ void Kernel::dealMeetingCreateRs(const char* data, int len) {
     if (rs->result == 0) {
         m_currentMeetingId = rs->meetingId;
         resetLogCounters();  // 新会议开始，重置所有日志计数器
-        initRtcpManager();   // 启动 RTCP 自适应码率
+        initRtcp();   // 启动 RTCP 自适应码率
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, true);
     } else {
@@ -788,7 +788,7 @@ void Kernel::dealMeetingJoinRs(const char* data, int len) {
     if (rs->result == 0) {
         m_currentMeetingId = rs->meetingId;
         resetLogCounters();  // 加入新会议，重置所有日志计数器
-        initRtcpManager();   // 启动 RTCP 自适应码率
+        initRtcp();   // 启动 RTCP 自适应码率
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, rs->isCreator != 0);
     } else if (rs->result == 1) {
@@ -828,7 +828,7 @@ void Kernel::dealMeetingExitNotify(const char* data, int len) {
         m_pMeetingDlg = nullptr;
         m_pFriendList->updateMeetingStatus(QString::number(notify->meetingId), false);
         m_currentMeetingId = 0;
-        cleanupRtcp();
+        uninitRtcp();
         m_sessionClockStarted = false;  // 音视频同步：重置时钟
     } else {
         m_pMeetingDlg->removeMember(notify->userId);
@@ -839,7 +839,7 @@ void Kernel::dealMeetingExitNotify(const char* data, int len) {
             for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
                 if (it->second == notify->userId) {
                     // 同时清理 RTCP 远端统计
-                    if (m_pRtcpManager) m_pRtcpManager->unregisterRemoteStream(it->first);
+                    if (m_pRtcpManager) m_pRtcpManager->removeRemoteStream(it->first);
                     mediator->unregisterSsrc(it->first);
                     it = m_ssrcToUserId.erase(it);
                 } else {
@@ -957,7 +957,7 @@ void Kernel::slot_meetingExit() {
     }
     m_currentMeetingId = 0;
     // 清理 RTP/RTCP 状态
-    cleanupRtcp();
+    uninitRtcp();
     m_ssrcToUserId.clear();
     m_sessionClockStarted = false;  // 音视频同步：重置时钟
 }
@@ -971,7 +971,7 @@ void Kernel::slot_meetingEnd() {
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
-    cleanupRtcp();
+    uninitRtcp();
     m_sessionClockStarted = false;  // 音视频同步：重置时钟
 }
 

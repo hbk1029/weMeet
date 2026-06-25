@@ -61,7 +61,7 @@ static unsigned int recvTimeMs()
 // 收包线程：仅拷贝 + 排队，不碰任何业务状态
 // 主线程：  处理全部 RTP/RTCP 逻辑。两个线程之间只有 Qt 事件队列传递数据，零共享状态、零锁。
 //
-// 收包线程 (transmitData)           主线程 (processUdpPacket)
+// 收包线程 (transmitData)           主线程 (processPacket)
 // ─────────────────────            ──────────────────────────
 // recvfrom → 拷贝数据 →              解包 → 统计 → 丢包检测
 // invokeMethod(排队) ──────→           → 按 SSRC 路由回调
@@ -74,12 +74,12 @@ void UDPClientMediator::transmitData(const char* data, int len) {
     unsigned int nowMs = recvTimeMs();
 
     // 拷贝数据 + 排队到主线程。主线程处理所有业务逻辑
-    QMetaObject::invokeMethod(this, "processUdpPacket", Qt::QueuedConnection,
+    QMetaObject::invokeMethod(this, "processPacket", Qt::QueuedConnection,
                               Q_ARG(QByteArray, QByteArray(data, len)),
                               Q_ARG(uint, nowMs));
 }
 
-void UDPClientMediator::processUdpPacket(QByteArray data, uint recvMs) {
+void UDPClientMediator::processPacket(QByteArray data, uint recvMs) {
     const unsigned char* raw = reinterpret_cast<const unsigned char*>(data.constData());
     int len = data.size();
 

@@ -88,13 +88,13 @@ public:
                        unsigned int rtpTs, unsigned int recvTimeMs, unsigned char pt);
 
     // ---- 注册本地流（发送 SR 前必须调用）----
-    void registerLocalStream(unsigned int ssrc, int streamType, int currentBitrate);
+    void addLocalStream(unsigned int ssrc, int streamType, int currentBitrate);
 
     // ---- 注销本地流 ----
-    void unregisterLocalStream(unsigned int ssrc);
+    void unaddLocalStream(unsigned int ssrc);
 
     // ---- 清除远端流统计（远端退出时调用）----
-    void unregisterRemoteStream(unsigned int ssrc);
+    void removeRemoteStream(unsigned int ssrc);
 
     // ---- 生成并发送 SR（遍历所有本地 SSRC）----
     void sendAllSR(RtcpSendFunc sendFunc);
@@ -123,7 +123,7 @@ public:
     AdaptDecision checkAdaptation();
 
     // ---- 更新当前码率（编码器外部通知）----
-    void updateLocalBitrate(unsigned int ssrc, int bitrate);
+    void updateBitrate(unsigned int ssrc, int bitrate);
 
 private:
     // 发送统计：本地 SSRC → stats
@@ -136,7 +136,7 @@ private:
     map<unsigned int, ClockMap> m_clockMaps;
 
     // NTP 时间戳（RTCP 协议用 64-bit NTP 格式）
-    void getNtpTimestamp(unsigned int& msw, unsigned int& lsw);
+    void readNtpTimestamp(unsigned int& msw, unsigned int& lsw);
 
     // 构建 SR 包（28 字节，不含 RTP 头——RTCP 自带 SSRC）
     QByteArray buildSR(unsigned int ssrc, unsigned int pktCount, unsigned int octetCount,

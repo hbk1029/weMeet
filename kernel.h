@@ -127,8 +127,8 @@ private:
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void doLogoutCleanup();  // 登出公共清理：关窗口/清数据/重建网络
     unsigned int generateSsrc();  // 生成 30 位随机 SSRC
-    void initRtcpManager();       // 入会后启动 RTCP
-    void cleanupRtcp();           // 退出/结束会议时清理 RTCP
+    void initRtcp();       // 入会后启动 RTCP
+    void uninitRtcp();           // 退出/结束会议时清理 RTCP
     void ensureUdpReady();
     void sendJoinMeetingRequest(int meetingCode);
     bool sendRtpPacket(const QByteArray& data, unsigned char pt,

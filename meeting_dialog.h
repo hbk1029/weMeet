@@ -1,4 +1,4 @@
-#ifndef MEETINGDIALOG_H
+﻿#ifndef MEETINGDIALOG_H
 #define MEETINGDIALOG_H
 
 #include <QWidget>

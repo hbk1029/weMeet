@@ -11,7 +11,7 @@ using namespace std::chrono;
 // ---- 时间工具（chrono，跨平台兼容 MinGW）----
 
 // 获取当前 NTP 时间戳（1900-01-01 起算的 32.32 定点数）
-void RtcpManager::getNtpTimestamp(unsigned int& msw, unsigned int& lsw)
+void RtcpManager::readNtpTimestamp(unsigned int& msw, unsigned int& lsw)
 {
     auto now = system_clock::now();
     auto us = duration_cast<microseconds>(now.time_since_epoch()).count();
@@ -50,7 +50,7 @@ QByteArray RtcpManager::buildSR(unsigned int ssrc, unsigned int pktCount,
 
     // Sender info
     unsigned int ntpMsw, ntpLsw;
-    getNtpTimestamp(ntpMsw, ntpLsw);
+    readNtpTimestamp(ntpMsw, ntpLsw);
     writeBE32(buf + 8,  ntpMsw);
     writeBE32(buf + 12, ntpLsw);
     writeBE32(buf + 16, rtpTs);
@@ -152,7 +152,7 @@ void RtcpManager::recordReceived(unsigned int ssrc, unsigned short seq, int pktS
 }
 
 // ---- 注册本地流 ----
-void RtcpManager::registerLocalStream(unsigned int ssrc, int streamType, int currentBitrate)
+void RtcpManager::addLocalStream(unsigned int ssrc, int streamType, int currentBitrate)
 {
     auto& s = m_sendStats[ssrc];
     s.streamType = streamType;
@@ -165,13 +165,13 @@ void RtcpManager::registerLocalStream(unsigned int ssrc, int streamType, int cur
 }
 
 // ---- 注销本地流 ----
-void RtcpManager::unregisterLocalStream(unsigned int ssrc)
+void RtcpManager::unaddLocalStream(unsigned int ssrc)
 {
     m_sendStats.erase(ssrc);
 }
 
 // ---- 注销远端流 ----
-void RtcpManager::unregisterRemoteStream(unsigned int ssrc)
+void RtcpManager::removeRemoteStream(unsigned int ssrc)
 {
     m_recvStats.erase(ssrc);
     m_clockMaps.erase(ssrc);
@@ -400,7 +400,7 @@ RtcpManager::AdaptDecision RtcpManager::checkAdaptation()
 }
 
 // ---- 更新当前码率 ----
-void RtcpManager::updateLocalBitrate(unsigned int ssrc, int bitrate)
+void RtcpManager::updateBitrate(unsigned int ssrc, int bitrate)
 {
     auto it = m_sendStats.find(ssrc);
     if (it != m_sendStats.end()) {

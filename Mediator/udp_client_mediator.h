@@ -74,7 +74,7 @@ private:
 
 private slots:
     // 在主线程执行 RTP/RTCP 处理（收包线程只拷贝+排队，业务逻辑都在主线程）
-    Q_INVOKABLE void processUdpPacket(QByteArray data, uint recvMs);
+    Q_INVOKABLE void processPacket(QByteArray data, uint recvMs);
 };
 
 #endif
