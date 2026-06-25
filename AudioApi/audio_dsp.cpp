@@ -1,4 +1,4 @@
-#include "audio_dsp.h"
+﻿#include "audio_dsp.h"
 #include "tracelog.h"
 #include <QDebug>
 #include <cmath>
@@ -73,7 +73,7 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
     m_silence = QByteArray(frameSamples * 2, 0);
 
     // 初始化播放环形缓冲：30 帧（600ms），覆盖 AEC filter 500ms + 缓冲余量
-    m_playbackBuf.resize(kPlaybackBufCap * frameSamples);
+    m_playbackBuf.resize(playbackBufCap * frameSamples);
     m_playbackBuf.fill(0);
     m_pbWriteIdx = 0;
     m_pbFrameCount = 0;
@@ -81,7 +81,7 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
     m_isInit = true;
     m_agcGain = 1.0f;   // AGC 初始增益 = 1（不放大也不衰减）
     qDebug() << "[AudioDSP] 初始化完成 sr=" << sampleRate << "frame=" << frameSamples
-             << "tail=" << filterLength << "samples buffer=" << kPlaybackBufCap << "frames";
+             << "tail=" << filterLength << "samples buffer=" << playbackBufCap << "frames";
     return true;
 }
 
@@ -93,8 +93,8 @@ void AudioDSP::queuePlayback(const spx_int16_t* pcm)
     QMutexLocker lock(&m_pbMutex);
     int offset = m_pbWriteIdx * m_frameSamples;
     memcpy(&m_playbackBuf[offset], pcm, m_frameSamples * sizeof(spx_int16_t));
-    m_pbWriteIdx = (m_pbWriteIdx + 1) % kPlaybackBufCap;
-    if (m_pbFrameCount < kPlaybackBufCap)
+    m_pbWriteIdx = (m_pbWriteIdx + 1) % playbackBufCap;
+    if (m_pbFrameCount < playbackBufCap)
         m_pbFrameCount++;
 }
 
@@ -107,7 +107,7 @@ void AudioDSP::feedPlaybackToAec()
 
     if (m_pbFrameCount > 0) {
         // 消费最旧帧：writeIdx 指向下一个写入位置，最旧帧在 (writeIdx - frameCount + Cap) % Cap
-        int oldestIdx = (m_pbWriteIdx - m_pbFrameCount + kPlaybackBufCap) % kPlaybackBufCap;
+        int oldestIdx = (m_pbWriteIdx - m_pbFrameCount + playbackBufCap) % playbackBufCap;
         int offset = oldestIdx * m_frameSamples;
         speex_echo_playback(m_pEchoState, &m_playbackBuf[offset]);
         memset(&m_playbackBuf[offset], 0, m_frameSamples * sizeof(spx_int16_t));
@@ -139,64 +139,54 @@ void AudioDSP::processCapture(spx_int16_t* pcm)
 // 替代 Speex 内置 AGC，避免与 AEC 组合使用时静音
 // 管线位置：AEC → 降噪 → AGC → 编码
 
-float AudioDSP::computeRms(const spx_int16_t* pcm) const
+void AudioDSP::applyAGC(spx_int16_t* pcm)
 {
+    constexpr float targetRMS  = 3277.0f;
+    constexpr float noiseFloor = 500.0f;
+    constexpr float maxGain    = 3.0f;
+    constexpr float minGain    = 0.15f;
+    constexpr float deadZoneDB = 4.0f;
+    constexpr float attack     = 0.015f;
+    constexpr float release    = 0.01f;
+
+    // 计算 RMS
     float sumSq = 0.0f;
     for (int i = 0; i < m_frameSamples; i++) {
         float s = static_cast<float>(pcm[i]);
         sumSq += s * s;
     }
-    return sqrt(sumSq / m_frameSamples);
-}
+    float rms = sqrt(sumSq / m_frameSamples);
 
-void AudioDSP::applyGain(spx_int16_t* pcm, float gain) const
-{
-    for (int i = 0; i < m_frameSamples; i++) {
-        float s = static_cast<float>(pcm[i]) * gain;
-        if (s > 32767.0f)  s = 32767.0f;
-        if (s < -32768.0f) s = -32768.0f;
-        pcm[i] = static_cast<spx_int16_t>(s);
-    }
-}
+    bool needApply = true;
 
-void AudioDSP::updateAgcGain(float desired)
-{
-    constexpr float kDeadZoneDB  = 4.0f;
-    constexpr float kAttackCoef  = 0.015f;
-    constexpr float kReleaseCoef = 0.01f;
-
-    float currentDB = 20.0f * log10(m_agcGain);  // 用当前增益的 dB 与目标比较
-    float targetDB  = 20.0f * log10(desired);
-    if (fabs(currentDB - targetDB) <= kDeadZoneDB) return;
-
-    float coef = (desired > m_agcGain) ? kAttackCoef : kReleaseCoef;
-    m_agcGain = (1.0f - coef) * m_agcGain + coef * desired;
-}
-
-void AudioDSP::applyAGC(spx_int16_t* pcm)
-{
-    constexpr float kTargetRMS   = 3277.0f;
-    constexpr float kNoiseFloor  = 500.0f;
-    constexpr float kMaxGain     = 3.0f;
-    constexpr float kMinGain     = 0.15f;
-
-    float rms = computeRms(pcm);
-
-    if (rms < kNoiseFloor) {
+    if (rms < noiseFloor) {
+        // 噪声：缓慢回落增益到 1.0
         m_agcGain += (1.0f - m_agcGain) * 0.005f;
-        if (m_agcGain < 0.999f || m_agcGain > 1.001f)
-            applyGain(pcm, m_agcGain);
-        return;
+        needApply = (m_agcGain < 0.999f || m_agcGain > 1.001f);
+    } else {
+        // 计算目标增益并钳位
+        float desired = targetRMS / rms;
+        if (desired < minGain) desired = minGain;
+        if (desired > maxGain) desired = maxGain;
+
+        // 方向性平滑（攻快放慢）
+        float currentDB = 20.0f * log10(m_agcGain);
+        float targetDB  = 20.0f * log10(desired);
+        if (fabs(currentDB - targetDB) > deadZoneDB) {
+            float coef = (desired > m_agcGain) ? attack : release;
+            m_agcGain = (1.0f - coef) * m_agcGain + coef * desired;
+        }
+        needApply = !(m_agcGain > 0.998f && m_agcGain < 1.002f);
     }
 
-    float desired = kTargetRMS / rms;
-    if (desired < kMinGain) desired = kMinGain;
-    if (desired > kMaxGain) desired = kMaxGain;
-
-    updateAgcGain(desired);
-
-    if (m_agcGain > 0.998f && m_agcGain < 1.002f) return;
-    applyGain(pcm, m_agcGain);
+    if (needApply) {
+        for (int i = 0; i < m_frameSamples; i++) {
+            float s = static_cast<float>(pcm[i]) * m_agcGain;
+            if (s > 32767.0f)  s = 32767.0f;
+            if (s < -32768.0f) s = -32768.0f;
+            pcm[i] = static_cast<spx_int16_t>(s);
+        }
+    }
 }
 
 void AudioDSP::enqueuePlaybackSilence()
@@ -204,8 +194,8 @@ void AudioDSP::enqueuePlaybackSilence()
     if (!m_isInit) return;
     QMutexLocker lock(&m_pbMutex);
     // 推进写指针但不写入数据（缓冲初始化为零=静音）
-    m_pbWriteIdx = (m_pbWriteIdx + 1) % kPlaybackBufCap;
-    if (m_pbFrameCount < kPlaybackBufCap)
+    m_pbWriteIdx = (m_pbWriteIdx + 1) % playbackBufCap;
+    if (m_pbFrameCount < playbackBufCap)
         m_pbFrameCount++;
 }
 

@@ -25,8 +25,6 @@
 namespace Ui {
 class MeetingDialog;
 }
-
-class AudioDSP;
 class MediaRecorder;
 class RtcpManager;
 

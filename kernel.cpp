@@ -1051,7 +1051,7 @@ void Kernel::slot_meetingAudio(QByteArray data) {
     int len = data.size();
     if (m_currentMeetingId == 0 || len <= 0) return;
 
-    qint64 captureMs = m_pMeetingDlg ? m_pMeetingDlg->audioCaptureMs() : 0;
+    qint64 captureMs = m_pMeetingDlg->audioCaptureMs();
     unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
     if (sendRtpPacket(data, PT_OPUS, m_audioSeq, audioTs, m_ssrcAudio)) return;
 
@@ -1099,11 +1099,9 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
     unsigned char pt   = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
 
     unsigned short& seq = (videoSource == STREAM_SCREEN) ? m_screenSeq : m_camSeq;
-    qint64 captureMs = m_pMeetingDlg
-        ? (videoSource == STREAM_SCREEN
-            ? m_pMeetingDlg->screenCaptureMs()
-            : m_pMeetingDlg->cameraCaptureMs())
-        : 0;
+    qint64 captureMs = (videoSource == STREAM_SCREEN)
+        ? m_pMeetingDlg->screenCaptureMs()
+        : m_pMeetingDlg->cameraCaptureMs();
     unsigned int ts = static_cast<unsigned int>(captureMs * 90);
     if (sendRtpPacket(data, pt, seq, ts, ssrc)) return;
 

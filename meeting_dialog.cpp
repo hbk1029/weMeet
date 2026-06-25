@@ -366,8 +366,8 @@ void MeetingDialog::initMeetingLayout()
     if (ui->pb_endMeeting) ui->pb_endMeeting->setVisible(m_isCreator);
 
     ui->wdg_videoArea->installEventFilter(this);
-    if (m_pVideoWrite) m_pVideoWrite->installEventFilter(this);
-    if (m_pVideoWriteLocal) m_pVideoWriteLocal->installEventFilter(this);
+    m_pVideoWrite->installEventFilter(this);
+    m_pVideoWriteLocal->installEventFilter(this);
 
     m_pTimer->start(1000);
 

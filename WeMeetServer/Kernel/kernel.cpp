@@ -216,48 +216,46 @@ void Kernel::dealLoginRq(const char* data, int len, int sockfd) {
             return;
         }
         //密码相同, 登录成功
-        else {
-            rs.result = _DEF_LOGIN_SUCCESS;
-            rs.userId = userId;
-            strcpy(rs.userName, name.c_str());
-            //把当前用户的id和sockfd进行绑定
-            bool needKickOld = false;
-            int oldSockfd = -1;
-            {
-                lock_guard<mutex> lock(m_mutex);
-                if (m_mapIdToSockfd.count(userId) > 0) {
-                    oldSockfd = m_mapIdToSockfd[userId];
-                    if (oldSockfd != sockfd) {
-                        needKickOld = true;
-                        // 先更新映射到新 socket（防止 handleDisconnect 误清会议状态）
-                        m_mapIdToSockfd[userId] = sockfd;
-                    }
-                }
-                if (!needKickOld) {
+        rs.result = _DEF_LOGIN_SUCCESS;
+        rs.userId = userId;
+        strcpy(rs.userName, name.c_str());
+        //把当前用户的id和sockfd进行绑定
+        bool needKickOld = false;
+        int oldSockfd = -1;
+        {
+            lock_guard<mutex> lock(m_mutex);
+            if (m_mapIdToSockfd.count(userId) > 0) {
+                oldSockfd = m_mapIdToSockfd[userId];
+                if (oldSockfd != sockfd) {
+                    needKickOld = true;
+                    // 先更新映射到新 socket（防止 handleDisconnect 误清会议状态）
                     m_mapIdToSockfd[userId] = sockfd;
                 }
             }
-            // 锁外: 踢掉旧连接（先更新映射再关旧socket，handleDisconnect找不到旧sockfd不会误清会议）
-            if (needKickOld) {
-                cout << "[LOGIN] userId=" << userId << " already online (oldSockfd="
-                     << oldSockfd << "), kicking old connection" << endl;
-                // 同步发送踢下线通知（不能用异步 sendData，epoll 来不及发就被 close）
-                int notifyType = _DEF_FORCE_LOGOUT_NOTIFY;
-                int netLen = sizeof(notifyType);
-                send(oldSockfd, (const char*)&netLen, sizeof(int), MSG_NOSIGNAL);
-                send(oldSockfd, (const char*)&notifyType, sizeof(notifyType), MSG_NOSIGNAL);
-                shutdown(oldSockfd, SHUT_RDWR);
-                close(oldSockfd);
+            if (!needKickOld) {
+                m_mapIdToSockfd[userId] = sockfd;
             }
-            //更新用户在线状态到数据库
-            memset(sql, 0, sizeof(sql));
-            sprintf(sql, "update t_user set status = %d where id = %d;", _DEF_STATUS_ONLINE, userId);
-            m_sql.UpdateMysql(sql);
-            //发登录回复
-            m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
-            //获取当前登录用户的信息以及好友的信息, 并发送给客户端
-            getUserInfoAndFriendInfo(userId);
         }
+        // 锁外: 踢掉旧连接（先更新映射再关旧socket，handleDisconnect找不到旧sockfd不会误清会议）
+        if (needKickOld) {
+            cout << "[LOGIN] userId=" << userId << " already online (oldSockfd="
+                 << oldSockfd << "), kicking old connection" << endl;
+            // 同步发送踢下线通知（不能用异步 sendData，epoll 来不及发就被 close）
+            int notifyType = _DEF_FORCE_LOGOUT_NOTIFY;
+            int netLen = sizeof(notifyType);
+            send(oldSockfd, (const char*)&netLen, sizeof(int), MSG_NOSIGNAL);
+            send(oldSockfd, (const char*)&notifyType, sizeof(notifyType), MSG_NOSIGNAL);
+            shutdown(oldSockfd, SHUT_RDWR);
+            close(oldSockfd);
+        }
+        //更新用户在线状态到数据库
+        memset(sql, 0, sizeof(sql));
+        sprintf(sql, "update t_user set status = %d where id = %d;", _DEF_STATUS_ONLINE, userId);
+        m_sql.UpdateMysql(sql);
+        //发登录回复
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
+        //获取当前登录用户的信息以及好友的信息, 并发送给客户端
+        getUserInfoAndFriendInfo(userId);
         //锁外: 通知所有在线好友: 我上线了
         broadcastFriendStatus(userId, _DEF_STATUS_ONLINE);
     }
@@ -567,16 +565,8 @@ void Kernel::getInfoById(int userId, _STRU_FRIEND_INFO* info) {
         strcpy(info->feeling, feeling.c_str());
         //在线状态判断
         bool is_connect = (m_mapIdToSockfd.count(userId) > 0);
-        if (status == _DEF_STATUS_SHADOW) {
-            //隐身：无论Socket是否连接，对外都显示离线
-            info->status = _DEF_STATUS_OFFLINE;
-        } else if (status == _DEF_STATUS_ONLINE && is_connect) {
-            //在线且有Socket连接
-            info->status = _DEF_STATUS_ONLINE;
-        } else {
-            //其他情况：离线
-            info->status = _DEF_STATUS_OFFLINE;
-        }
+        info->status = (status == _DEF_STATUS_ONLINE && is_connect)
+            ? _DEF_STATUS_ONLINE : _DEF_STATUS_OFFLINE;
     }
 }
 

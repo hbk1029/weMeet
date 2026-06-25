@@ -56,13 +56,9 @@ private:
     // 自研 AGC：RMS-based 自动增益控制，替代 Speex 内置 AGC（与 AEC 组合会静音）
     float m_agcGain = 1.0f;
     void applyAGC(spx_int16_t* pcm);
-    // AGC 子步骤
-    float computeRms(const spx_int16_t* pcm) const;
-    void applyGain(spx_int16_t* pcm, float gain) const;
-    void updateAgcGain(float desired);
 
     // 播放环形缓冲：30 帧（600ms），覆盖 AEC filter 500ms + 缓冲余量
-    static constexpr int kPlaybackBufCap = 30;
+    static constexpr int playbackBufCap = 30;
     QVector<spx_int16_t> m_playbackBuf;
     int m_pbWriteIdx = 0;
     int m_pbFrameCount = 0;  // 缓冲中的帧数
