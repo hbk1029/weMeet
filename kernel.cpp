@@ -636,8 +636,8 @@ void Kernel::slot_closeProcess() {
     exit(0);
 }
 
-//登出公共清理：关闭会议/好友窗口 → 清好友数据 → 关闭网络 → 重建网络 → 显示登录窗
-void Kernel::doLogoutCleanup()
+//登出公共清理：关闭会议/好友窗口 → 清好友数据 → 关闭网络 → 重建网络
+void Kernel::cleanLogout()
 {
     // 1. 清理会议窗口
     if (m_pMeetingDlg) {
@@ -675,10 +675,11 @@ void Kernel::doLogoutCleanup()
 
 void Kernel::slot_logout()
 {
-    doLogoutCleanup();
+    // 先显示登录窗再清理，确保始终有可见窗口（防 Qt quitOnLastWindowClosed 自动退出）
     if (m_pLoginDlg) {
         m_pLoginDlg->show();
     }
+    cleanLogout();
 }
 
 void Kernel::slot_switchAccount(QString tel)
@@ -688,13 +689,14 @@ void Kernel::slot_switchAccount(QString tel)
 
     if (pass.isEmpty()) {
         // 凭据丢失，退回普通登出
-        doLogoutCleanup();
         if (m_pLoginDlg) m_pLoginDlg->show();
+        cleanLogout();
         return;
     }
 
-    // 退出当前账号
-    doLogoutCleanup();
+    // 退出当前账号（先显示登录窗避免 quitOnLastWindowClosed）
+    if (m_pLoginDlg) m_pLoginDlg->show();
+    cleanLogout();
 
     // 填入新账号信息并自动登录
     m_myTel = tel;
@@ -969,8 +971,15 @@ void Kernel::slot_meetingEnd() {
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    // 同步清理本地状态（服务端 EXIT_NOTIFY 回来时 m_pMeetingDlg 已空，有 guard 保护）
+    if (m_pMeetingDlg) {
+        m_pMeetingDlg->hide();
+        m_pMeetingDlg->deleteLater();
+        m_pMeetingDlg = nullptr;
+    }
+    m_currentMeetingId = 0;
     uninitRtcp();
-    m_sessionClockStarted = false;  // 音视频同步：重置时钟
+    m_sessionClockStarted = false;
 }
 
 //发送会议聊天

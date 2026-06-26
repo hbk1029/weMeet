@@ -604,12 +604,17 @@ void Kernel::removeMember(int meetingId, int userId)
 
 bool Kernel::isMeetingCreator(int meetingId, int userId)
 {
+    return getMeetingCreator(meetingId) == userId;
+}
+
+int Kernel::getMeetingCreator(int meetingId)
+{
     char sql[256];
     sprintf(sql, "select creator_id from t_meeting where meeting_code = %d;", meetingId);
     list<string> lst;
     if (!m_sql.SelectMysql(sql, 1, lst) || lst.empty())
-        return false;
-    return stoi(lst.front()) == userId;
+        return 0;
+    return stoi(lst.front());
 }
 
 int Kernel::generateMeetingCode() {
@@ -745,12 +750,11 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
     }
 
     rs.result = 0;
-    // 获取会议主持人 ID（同时用于 rs.isCreator、MEMBER_INFO、JOIN_NOTIFY）
-    int creatorId = 0;
+    // 获取会议主持人 ID（用于 MEMBER_INFO 的 isCreator 判断）
+    int creatorId = getMeetingCreator(rq->meetingId);
     {
         char csql[256] = "";
-        rs.isCreator = isMeetingCreator(rq->meetingId, rq->userId);
-        if (rs.isCreator) creatorId = rq->userId;
+        rs.isCreator = (creatorId == rq->userId);
     }
     m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
 
@@ -1031,6 +1035,14 @@ void Kernel::handleDisconnect(int sockfd) {
         strcpy(notify.userName, userName);
         broadcastToMeeting(meetingId, (char*)&notify, sizeof(notify), sockfd);
     }
+
+    // 更新用户状态为离线 + 通知所有在线好友
+    {
+        char sql[256];
+        sprintf(sql, "update t_user set status = %d where id = %d;", _DEF_STATUS_OFFLINE, userId);
+        m_sql.UpdateMysql(sql);
+    }
+    broadcastFriendStatus(userId, _DEF_STATUS_OFFLINE);
 }
 
 // 处理踢人请求（仅主持人可操作）

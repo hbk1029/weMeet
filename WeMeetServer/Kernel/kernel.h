@@ -78,6 +78,7 @@ public:
     void registerSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen,
                        int userId, int meetingId);
     bool isMeetingCreator(int meetingId, int userId);
+    int  getMeetingCreator(int meetingId);       // 查询会议主持人 userId
     void removeMember(int meetingId, int userId);
     int generateMeetingCode();
     void broadcastToMeeting(int meetingCode, const char* data, int len, int excludeSockfd);
