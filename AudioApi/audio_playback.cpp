@@ -38,8 +38,8 @@ AudioPlayback::AudioPlayback(QObject *parent)
     }
 
     // Opus 解码器：nullptr 父对象，析构时 deleteLater 安全释放
-    m_pOpus = new OpusDec(nullptr);
-    connect(m_pOpus, &OpusDec::sig_decodedData, this,
+    m_pDecoder = new OpusDec(nullptr);
+    connect(m_pDecoder, &OpusDec::sig_decodedData, this,
             &AudioPlayback::slot_playAudioFrame);
 }
 
@@ -53,9 +53,9 @@ AudioPlayback::~AudioPlayback()
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 
-    if (m_pOpus) {
-        m_pOpus->deleteLater();
-        m_pOpus = nullptr;
+    if (m_pDecoder) {
+        m_pDecoder->deleteLater();
+        m_pDecoder = nullptr;
     }
 }
 
@@ -172,37 +172,25 @@ void AudioPlayback::feedAecPlayback(const int16_t* pcm, int bytes)
 
 void AudioPlayback::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned int ssrc, unsigned short seq)
 {
-    if (data.isEmpty()) return;
+    if (data.isEmpty() || !m_pDecoder) return;
 
     int gap = checkLoss(ssrc, seq);
 
-    if (gap > 1) {
+    // 连续多帧丢失 → FEC 无力恢复 → 填充静音
+    if (gap > 1)
         insertSilence(gap, captureMs);
-    }
 
+    // 恰好丢 1 帧 → 从当前包提取前一帧的 FEC 冗余恢复
     if (gap == 1) {
-        qint64 lostMs = captureMs - FRAME_DURATION_MS;
-        if (lostMs < 0) lostMs = 0;
-        m_pendingSsrc = ssrc;
-        if (m_pOpus) {
-            m_pOpus->slot_decodeFec(data, lostMs);
-        }
+        qint64 lostMs = std::max(captureMs - FRAME_DURATION_MS, 0LL);
+        m_pDecoder->slot_decodeFec(data, lostMs);
         m_fecRecovered++;
         if (m_fecRecovered <= 5 || m_fecRecovered % 50 == 0)
             TRACE("AUDIO_FEC recovered #%d ssrc=%u capMs=%lld", m_fecRecovered, ssrc, lostMs);
     }
 
-    m_rxCount++;
-    if (m_rxCount <= 3 || m_rxCount % 100 == 0) {
-        int qsz;
-        { lock_guard<mutex> lck(m_mutex); qsz = static_cast<int>(m_playbackQueue.size()); }
-        TRACE("AUDIO_RX #%d len=%d queue=%d capMs=%lld ssrc=%u seq=%u gap=%d",
-              m_rxCount, data.size(), qsz, captureMs, ssrc, seq, gap);
-    }
     m_pendingSsrc = ssrc;
-    if (m_pOpus) {
-        m_pOpus->slot_decode(data, captureMs);
-    }
+    m_pDecoder->slot_decode(data, captureMs);
 }
 
 void AudioPlayback::slot_playAudioFrame(QByteArray pcm, qint64 captureMs)

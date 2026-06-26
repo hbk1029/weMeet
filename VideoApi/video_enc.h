@@ -20,7 +20,7 @@ extern "C" {
 #endif
 
 // ---- 视频编码参数 ----
-constexpr int FRAME_RATE         = 25;
+constexpr int CAMERA_FRAME_RATE  = 25;
 constexpr int SCREEN_FRAME_RATE  = 25;
 constexpr int SCREEN_WIDTH       = 1280;
 constexpr int SCREEN_HEIGHT      = 720;
@@ -31,19 +31,15 @@ class VideoEnc : public QObject
 {
     Q_OBJECT
 public:
-    explicit VideoEnc(int width, int height, int bitrate = 400000,
-                      const char* profile = "baseline", int fps = 15,
-                      const char* tune = "zerolatency",
-                      const char* preset = "fast",
+    explicit VideoEnc(int width, int height, int bitrate,
+                      const char* profile, int fps,
+                      const char* tune, const char* preset,
                       QObject *parent = nullptr);
     ~VideoEnc();
 
 signals:
     void sig_videoFrame(QByteArray data);
     void sig_frameDone();
-
-public:
-    int bitrate() const { return m_pCodec ? m_pCodec->bit_rate : 0; }
 
 public slots:
     void setBitrate(int bitrate);

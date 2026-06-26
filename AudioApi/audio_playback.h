@@ -66,14 +66,13 @@ private:
 
     list<AudioFrame> m_playbackQueue;
     mutex m_mutex;
-    OpusDec* m_pOpus = nullptr;
+    OpusDec* m_pDecoder = nullptr;
 
     // 音视频同步
     atomic<qint64> m_currentPlaybackMs{0};
     atomic<qint64> m_latestEnqueuedMs{0};
 
     unsigned int m_pendingSsrc = 0;
-    int m_rxCount      = 0;
     int m_enqCount     = 0;
     int m_callbackCount = 0;
 

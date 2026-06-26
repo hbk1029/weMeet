@@ -294,7 +294,7 @@ void MeetingDialog::on_pb_record_clicked()
         if (m_isScreenOn) {
             recW = SCREEN_WIDTH; recH = SCREEN_HEIGHT; recFps = SCREEN_FRAME_RATE;
         } else {
-            recW = CameraCapture::IMAGE_WIDTH; recH = CameraCapture::IMAGE_HEIGHT; recFps = FRAME_RATE;
+            recW = CameraCapture::IMAGE_WIDTH; recH = CameraCapture::IMAGE_HEIGHT; recFps = CAMERA_FRAME_RATE;
         }
         m_pMediaRecorder->start(filePath, recW, recH, recFps);
         m_remoteAudioBufs.clear();

@@ -44,7 +44,7 @@ void CameraCapture::slot_init()
     connect(m_pEncodeTimer, &QTimer::timeout, this, &CameraCapture::slot_encode);
 
     m_pEncoder = make_unique<VideoEnc>(IMAGE_WIDTH, IMAGE_HEIGHT, CAMERA_BITRATE,
-                                       "baseline", FRAME_RATE,
+                                       "baseline", CAMERA_FRAME_RATE,
                                        "zerolatency", "superfast", nullptr);
     connect(m_pEncoder.get(), &VideoEnc::sig_videoFrame,
             this, &CameraCapture::sig_videoFrame);
