@@ -194,26 +194,36 @@ void Kernel::initRtcp()
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
     mediator->setRtcpManager(m_pRtcpManager.get());
 
-    // 视频丢包检测 → 向发送端请求 IDR（比 NACK 分片重传更可靠，尤其 FU-A 帧）
+    // 丢包恢复自闭环：RtpRetrans 内部决策 NACK→IDR，Kernel 只做传输
     m_pRtpRetrans.reset(new RtpRetrans());
-    m_pRtpRetrans->setMediator(m_pUdpMediator.get());
     mediator->setRtpRetrans(m_pRtpRetrans.get());
-    mediator->setLossCallback([this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
-        // 查找丢失 SSRC 对应的 userId
+
+    connect(m_pRtpRetrans.get(), &RtpRetrans::sig_sendNack,
+            this, [this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
+        if (!m_pTcpMediator || m_currentMeetingId == 0) return;
+        _STRU_MEETING_NACK_RQ nack;
+        nack.type = _DEF_MEETING_NACK_RQ;
+        nack.meetingId = m_currentMeetingId;
+        nack.ssrc = ssrc;
+        nack.firstLostSeq = firstLost;
+        nack.count = count;
+        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&nack), sizeof(nack));
+        TRACE("NACK_SEND ssrc=%u firstLost=%u count=%u", ssrc, firstLost, count);
+    });
+
+    connect(m_pRtpRetrans.get(), &RtpRetrans::sig_requestKeyFrame,
+            this, [this](unsigned int ssrc) {
         auto it = m_ssrcToUserId.find(ssrc);
         if (it == m_ssrcToUserId.end() || !m_pTcpMediator) return;
-        int targetUserId = it->second;
+        int videoSource = (ssrc == m_remoteScreenSsrc) ? 1 : 0;
         _STRU_MEETING_IDR_REQUEST req;
         req.type = _DEF_MEETING_IDR_REQUEST;
         req.meetingId = m_currentMeetingId;
-        req.targetUserId = targetUserId;
-        req.videoSource = 0;  // 摄像头（丢包时请求 IDR，不区分 camera/screen——都触发）
+        req.targetUserId = it->second;
+        req.videoSource = videoSource;
         m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
-        TRACE("LOSS_IDR ssrc=%u lost=%u cnt=%u → idrReq target=%d",
-              ssrc, firstLost, count, targetUserId);
-        // 屏幕共享也请求
-        req.videoSource = 1;
-        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+        TRACE("IDR_REQUEST ssrc=%u videoSource=%d targetUserId=%d",
+              ssrc, videoSource, it->second);
     });
 
     // 启动 RTCP 定时器（3 秒间隔）
@@ -265,6 +275,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     m_ssrcToUserId[ssrcAudio]  = userId;
     m_ssrcToUserId[ssrcCamera] = userId;
     m_ssrcToUserId[ssrcScreen] = userId;
+    m_remoteScreenSsrc = ssrcScreen;  // 供 IDR 请求时判断 videoSource
 
     // 告知 MeetingDialog 远端 SSRC（用于 RTCP 时钟映射 + 音视频同步）
     m_pMeetingDlg->setRemoteAudioSsrc(ssrcAudio);
@@ -348,20 +359,6 @@ void Kernel::dealMeetingIdrRequest(const char* data, int len)
         TRACE("IDR_REQ_RECV targetUserId=%d videoSource=screen", req->targetUserId);
         m_pMeetingDlg->requestScreenKeyFrame();
     }
-}
-
-// NACK 丢包重传请求发送
-void Kernel::sendNack(unsigned int ssrc, unsigned short firstLost, unsigned short count)
-{
-    if (!m_pTcpMediator || m_currentMeetingId == 0) return;
-    _STRU_MEETING_NACK_RQ nack;
-    nack.type = _DEF_MEETING_NACK_RQ;
-    nack.meetingId = m_currentMeetingId;
-    nack.ssrc = ssrc;
-    nack.firstLostSeq = firstLost;
-    nack.count = count;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&nack), sizeof(nack));
-    TRACE("NACK_SEND ssrc=%u firstLost=%u count=%u", ssrc, firstLost, count);
 }
 
 // NACK 丢包重传请求处理：收到对端 NACK，从环形缓冲查包并重发

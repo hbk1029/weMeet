@@ -89,6 +89,7 @@ private:
     unsigned int m_ssrcAudio;
     unsigned int m_ssrcCamera;
     unsigned int m_ssrcScreen;
+    unsigned int m_remoteScreenSsrc = 0;  // 远端屏幕共享 SSRC（用于 IDR 请求时判断 videoSource）
     //本地UDP端口（bind后由OS分配）
     unsigned short m_udpLocalPort;
 
@@ -136,7 +137,6 @@ private:
     void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
-    void sendNack(unsigned int ssrc, unsigned short firstLost, unsigned short count);  // 发送 NACK 请求
 
 
 public slots:

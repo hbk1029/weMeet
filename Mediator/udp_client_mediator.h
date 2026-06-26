@@ -41,16 +41,12 @@ public:
     // RTCP 管理器（由 Kernel 注入）
     void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }
 
-    // NACK 丢包检测：lossDetected(ssrc, firstLost, count)
-    using LossCallback = std::function<void(unsigned int ssrc, unsigned short firstLost, unsigned short count)>;
-    void setLossCallback(LossCallback cb) { m_lossCallback = move(cb); }
     void setRtpRetrans(RtpRetrans* p) { m_pRtpRetrans = p; }
 
 private:
     map<unsigned int, FuABuffer> m_fuABuffers;  // FU-A 分片重组缓冲（RtpPacketer::unpack 用）
     RtcpManager* m_pRtcpManager = nullptr;
     RtpRetrans* m_pRtpRetrans = nullptr;
-    LossCallback m_lossCallback;
     int m_recvCount = 0;
 
     struct SsrcHandlers {

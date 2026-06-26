@@ -23,7 +23,7 @@
 #define _DEF_VERSION_LOW            (2)
 #define _DEF_VERSION_HIGH           (2)
 //服务器IP
-#define _DEF_SERVER_IP              ("10.51.141.221")
+#define _DEF_SERVER_IP              ("192.168.91.242")
 //服务器端口号
 #define _DEF_TCP_PORT            (8080)
 //UDP 媒体中继端口

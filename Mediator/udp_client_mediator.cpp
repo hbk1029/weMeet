@@ -99,11 +99,9 @@ void UDPClientMediator::processPacket(QByteArray data, uint recvMs) {
         m_pRtcpManager->recordReceived(hdr.ssrc, hdr.seq, len, hdr.timestamp, recvMs, hdr.pt);
     }
 
-    // 视频丢包检测
-    if (m_pRtpRetrans && m_lossCallback && hdr.ssrc > 0 && hdr.pt != PT_OPUS) {
-        auto range = m_pRtpRetrans->checkLoss(hdr.ssrc, hdr.seq);
-        if (range.lossCount > 0)
-            m_lossCallback(hdr.ssrc, range.startSeq, range.lossCount);
+    // 视频丢包检测 + NACK 重传 + IDR 升级（RtpRetrans 自闭环）
+    if (m_pRtpRetrans && hdr.ssrc > 0 && hdr.pt != PT_OPUS) {
+        m_pRtpRetrans->onPacketReceived(hdr.ssrc, hdr.seq);
     }
 
     // RTP 解包 → 按 PT 路由
