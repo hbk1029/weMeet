@@ -70,8 +70,8 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
     if (!audio->m_isBuffered.load(memory_order_acquire)) {
         int qsz;
         {
-            lock_guard<mutex> lck(audio->m_mutex);
-            qsz = static_cast<int>(audio->m_playbackQueue.size());
+            QMutexLocker lck(&audio->m_mutex);
+            qsz = audio->m_playbackQueue.size();
         }
         if (qsz >= MIN_QUEUE_SIZE) {
             audio->m_isBuffered.store(true, memory_order_release);
@@ -87,10 +87,10 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
     AudioFrame frame;
     bool hasFrame = false;
     {
-        lock_guard<mutex> lck(audio->m_mutex);
-        if (!audio->m_playbackQueue.empty()) {
-            frame = audio->m_playbackQueue.front();
-            audio->m_playbackQueue.pop_front();
+        QMutexLocker lck(&audio->m_mutex);
+        if (!audio->m_playbackQueue.isEmpty()) {
+            frame = audio->m_playbackQueue.head();
+            audio->m_playbackQueue.dequeue();
             hasFrame = true;
         }
     }
@@ -125,7 +125,7 @@ void AudioPlayback::stop()
     SDL_PauseAudioDevice(m_deviceId, 1);
     m_running = false;
     m_isBuffered.store(false, memory_order_release);
-    lock_guard<mutex> lck(m_mutex);
+    QMutexLocker lck(&m_mutex);
     m_playbackQueue.clear();
 }
 
@@ -196,14 +196,14 @@ void AudioPlayback::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned 
 void AudioPlayback::slot_playAudioFrame(QByteArray pcm, qint64 captureMs)
 {
     if (!m_running) return;
-    lock_guard<mutex> lck(m_mutex);
+    QMutexLocker lck(&m_mutex);
     while (m_playbackQueue.size() >= MAX_QUEUE_SIZE) {
-        m_playbackQueue.pop_front();
+        m_playbackQueue.dequeue();
     }
     AudioFrame frame;
     frame.pcm       = pcm;
     frame.captureMs = captureMs;
-    m_playbackQueue.push_back(frame);
+    m_playbackQueue.enqueue(frame);
     if (captureMs > 0)
         m_latestEnqueuedMs.store(captureMs, memory_order_release);
     m_enqCount++;

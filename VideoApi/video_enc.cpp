@@ -37,6 +37,7 @@ VideoEnc::VideoEnc(int width, int height, int bitrate, const char* profile, int 
     m_pCodec->gop_size     = fps;
     m_pCodec->max_b_frames = 0;
     m_pCodec->thread_count = 0;
+    m_pCodec->color_range  = AVCOL_RANGE_JPEG;  // full-range YUV，避免亮部暗部裁切
 
     AVDictionary* opts = nullptr;
     av_dict_set(&opts, "preset", preset, 0);
@@ -74,6 +75,12 @@ VideoEnc::VideoEnc(int width, int height, int bitrate, const char* profile, int 
         SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!m_pScaler) {
         qWarning() << "[H264] Failed to create sws context";
+    } else {
+        // 全范围 YUV 输出：RGB(0-255)→YUV(0-255)，避免编码后偏暗偏色
+        sws_setColorspaceDetails(m_pScaler,
+            sws_getCoefficients(SWS_CS_DEFAULT), 0,  // src: 全范围 RGB
+            sws_getCoefficients(SWS_CS_DEFAULT), 1,  // dst: 全范围 YUV
+            0, 1 << 16, 1 << 16);
     }
 }
 

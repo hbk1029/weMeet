@@ -2,9 +2,9 @@
 
 #include <QObject>
 #include <QByteArray>
-#include <list>
+#include <QQueue>
+#include <QMutex>
 #include <map>
-#include <mutex>
 #include <atomic>
 #include "audio_common.h"
 #include "opus_dec.h"
@@ -64,8 +64,8 @@ private:
     bool m_running = false;
     atomic<bool> m_isBuffered{false};
 
-    list<AudioFrame> m_playbackQueue;
-    mutex m_mutex;
+    QQueue<AudioFrame> m_playbackQueue;
+    QMutex m_mutex;
     OpusDec* m_pDecoder = nullptr;
 
     // 音视频同步

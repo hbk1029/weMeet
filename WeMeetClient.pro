@@ -17,7 +17,6 @@ LIBS += -lWs2_32 \
 
 INCLUDEPATH += $$PWD/AudioApi \
     $$PWD/AudioApi/opus \
-    $$PWD/AudioApi/vad \
     $$PWD/AudioApi/speex/include
 INCLUDEPATH += $$PWD/VideoApi \
     $$PWD/opencv/include \
@@ -77,13 +76,7 @@ SOURCES += \
     recording_files_dialog.cpp \
     stats_collector.cpp \
     chat_dialog.cpp \
-    chat_bubble_delegate.cpp \
-    AudioApi/vad/webrtc_vad.c \
-    AudioApi/vad/vad_core.c \
-    AudioApi/vad/vad_filterbank.c \
-    AudioApi/vad/vad_gmm.c \
-    AudioApi/vad/vad_sp.c \
-    AudioApi/vad/spl_stubs.c
+    chat_bubble_delegate.cpp
 
 HEADERS += \
     tracelog.h \

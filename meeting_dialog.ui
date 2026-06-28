@@ -82,7 +82,7 @@ QPushButton:hover { background: #F0F5FF; }</string>
      <property name="topMargin"><number>0</number></property>
      <property name="rightMargin"><number>0</number></property>
      <property name="bottomMargin"><number>0</number></property>
-     <!-- 左侧：视频区，自动拉伸占满 -->
+     <!-- 左侧：视频区（布局由 C++ 代码构建，含屏幕共享区+摄像头滚动列表） -->
      <item>
       <widget class="QWidget" name="wdg_videoArea">
        <property name="sizePolicy">
@@ -94,20 +94,13 @@ QPushButton:hover { background: #F0F5FF; }</string>
        <property name="styleSheet">
         <string>QWidget#wdg_videoArea { background: #1A1A2E; }</string>
        </property>
-       <layout class="QHBoxLayout" name="videoLayout">
-        <property name="spacing"><number>0</number></property>
-        <property name="leftMargin"><number>0</number></property>
-        <property name="topMargin"><number>0</number></property>
-        <property name="rightMargin"><number>0</number></property>
-        <property name="bottomMargin"><number>0</number></property>
-       </layout>
       </widget>
      </item>
      <!-- 右侧：边栏（成员+聊天），固定 320px -->
      <item>
       <widget class="QWidget" name="wdg_sidebar">
-       <property name="minimumSize"><size><width>320</width><height>0</height></size></property>
-       <property name="maximumSize"><size><width>320</width><height>16777215</height></size></property>
+       <property name="minimumSize"><size><width>280</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>280</width><height>16777215</height></size></property>
        <property name="styleSheet"><string>QWidget#wdg_sidebar { background: white; border-left: 1px solid #E5E6EB; }</string></property>
        <layout class="QVBoxLayout" name="vl_sidebar">
         <property name="spacing"><number>0</number></property>

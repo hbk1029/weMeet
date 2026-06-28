@@ -134,7 +134,7 @@ private:
     void sendJoinMeetingRequest(int meetingCode);
     bool sendRtpPacket(const QByteArray& data, unsigned char pt,
                        unsigned short& seq, unsigned int ts, unsigned int ssrc);
-    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId);
+    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId, const QString& userName);
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
 

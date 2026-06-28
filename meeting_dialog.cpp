@@ -148,9 +148,8 @@ void MeetingDialog::slot_handleCamera()
 void MeetingDialog::startCamera()
 {
     QMetaObject::invokeMethod(m_pCameraCapture.get(), "slot_open", Qt::QueuedConnection);
-    m_pPipRenderer->setVisible(true);
-    updateVideoLayout();
     m_isCameraOn = true;
+    updateScreenLayout();
     ui->pb_camera->setText(QString::fromUtf8("关闭摄像头"));
 }
 
@@ -158,19 +157,13 @@ void MeetingDialog::stopCamera()
 {
     QMetaObject::invokeMethod(m_pCameraCapture.get(), "slot_close", Qt::BlockingQueuedConnection);
 
-    // 清空暂存队列，防止 slot_renderTick 继续渲染过期摄像头帧
     m_pendingFrames.clear();
-    m_pendingCameraImg = QImage();
-
-    if (!m_isScreenOn)
-        m_pPipRenderer->setVisible(false);
-    else
-        m_pPipRenderer->slot_clear();
+    m_pMainRenderer->slot_clear();
 
     m_isCameraOn = false;
+    updateScreenLayout();
     ui->pb_camera->setText(QString::fromUtf8("摄像头"));
 
-    // 空帧排到所有待处理事件之后发出，确保 UDP RTP 帧先于 TCP 空帧到达服务端
     QMetaObject::invokeMethod(this, [this]() {
         Q_EMIT sig_videoFrame(QByteArray(), STREAM_CAMERA);
     }, Qt::QueuedConnection);
@@ -192,10 +185,10 @@ void MeetingDialog::slot_handleScreen()
 
 void MeetingDialog::startScreen()
 {
-    m_pPipRenderer->setVisible(m_isCameraOn);
-    if (m_isCameraOn) updateVideoLayout();
-
     m_isScreenOn = true;
+    updateScreenLayout();
+    // 本地预览已由 m_pMainRenderer GPU 合成 PIP，无需额外控件
+
     m_pScreenCapture->slot_start();
 
     ui->pb_screenShare->setText(QString::fromUtf8("停止共享"));
@@ -215,9 +208,9 @@ void MeetingDialog::stopScreen()
     }
 
     m_pMainRenderer->slot_clear();
-    if (!m_isCameraOn) m_pPipRenderer->setVisible(false);
 
     m_isScreenOn = false;
+    updateScreenLayout();
     ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
     ui->pb_screenShare->setStyleSheet(btnGray);
 
@@ -443,10 +436,7 @@ void MeetingDialog::removeMember(int userId)
     m_mapMemberIsCreator.erase(userId);
     m_mutedUserIds.erase(userId);
 
-    if (m_pMainRenderer) m_pMainRenderer->slot_clear();
-    m_hasRemoteScreen = false;
-    if (m_pScreenDecoder)
-        QMetaObject::invokeMethod(m_pScreenDecoder.get(), "slot_reset", Qt::QueuedConnection);
+    destroyDecoder(userId);
 }
 
 void MeetingDialog::setMemberMuted(int userId, bool muted)
@@ -501,27 +491,10 @@ void MeetingDialog::setMutedByHost(bool muted)
 
 void MeetingDialog::clearRemoteCameraVideo()
 {
+    destroyAllDecoders();
     m_pendingFrames.clear();
-    m_pendingCameraImg = QImage();
-    m_pPipRenderer->setVisible(false);
     if (!m_hasRemoteScreen && m_pMainRenderer)
         m_pMainRenderer->slot_clear();
-
-    if (m_pCameraDecoder) {
-        QMetaObject::invokeMethod(m_pCameraDecoder.get(), "slot_reset", Qt::BlockingQueuedConnection);
-    }
-
-    m_pendingCameraImg = QImage();
-    if (!m_hasRemoteScreen && m_pMainRenderer)
-        m_pMainRenderer->slot_clear();
-
-    // 排空待处理事件后再清一次，吸收 slot_reset 前已发射的残留 sig_decodedFrame
-    QMetaObject::invokeMethod(this, [this]() {
-        m_pendingCameraImg = QImage();
-        if (!m_hasRemoteScreen && m_pMainRenderer)
-            m_pMainRenderer->slot_clear();
-    }, Qt::QueuedConnection);
-
     TRACE("VIDEO clearRemoteCameraVideo DONE");
 }
 
@@ -536,6 +509,7 @@ void MeetingDialog::clearRemoteScreenVideo()
 
     m_hasRemoteScreen = false;
     m_pendingScreenImg = QImage();
+    updateScreenLayout();
     if (m_pMainRenderer) m_pMainRenderer->slot_clear();
     m_remoteScreenStopped = true;
 
@@ -613,32 +587,8 @@ void MeetingDialog::appendChatMsg(int userId, QString userName, QString content)
 
 void MeetingDialog::slot_renderTick()
 {
-    qint64 now = m_renderClock.elapsed();
-
-    // 摄像头暂存帧：距上次渲染 ≥40ms(25fps) 则释放
-    if (!m_pendingCameraImg.isNull() && (now - m_lastCameraRenderMs) >= CAMERA_FRAME_INTERVAL_MS) {
-        m_lastCameraRenderMs = now;
-        QImage frame = m_pendingCameraImg;
-        m_pendingCameraImg = QImage();
-        if (m_hasRemoteScreen) {
-            m_pPipRenderer->setVisible(true);
-            m_pPipRenderer->slot_setFrame(frame);
-            updateVideoLayout();
-        } else {
-            m_pPipRenderer->setVisible(false);
-            m_pMainRenderer->slot_setFrame(frame);
-            recordVideoFrame(frame);
-        }
-    }
-
-    // 屏幕暂存帧
-    if (!m_pendingScreenImg.isNull() && (now - m_lastScreenRenderMs) >= SCREEN_FRAME_INTERVAL_MS) {
-        m_lastScreenRenderMs = now;
-        QImage frame = m_pendingScreenImg;
-        m_pendingScreenImg = QImage();
-        m_pMainRenderer->slot_setFrame(frame);
-        recordVideoFrame(frame, true);
-    }
+    // 屏幕+摄像头帧均由各自的 decoder lambda 直接调用 slot_setYuvFrame 渲染
+    // 节拍器保留备用（33ms 定时）
 }
 
 bool MeetingDialog::eventFilter(QObject* obj, QEvent* event)
@@ -648,20 +598,7 @@ bool MeetingDialog::eventFilter(QObject* obj, QEvent* event)
         ui->wdg_sidebar->setVisible(m_isSidebarVisible);
         return true;
     }
-    if (obj == ui->wdg_videoArea && event->type() == QEvent::Resize) {
-        updateVideoLayout();
-    }
     return QWidget::eventFilter(obj, event);
-}
-
-void MeetingDialog::updateVideoLayout()
-{
-    if (!m_pPipRenderer || !ui->wdg_videoArea) return;
-    int margin = 10;
-    int x = ui->wdg_videoArea->width() - m_pPipRenderer->width() - margin;
-    int y = margin;
-    m_pPipRenderer->move(x, y);
-    m_pPipRenderer->raise();
 }
 
 // =========================================================================
@@ -853,46 +790,40 @@ void MeetingDialog::initCameraPipe()
         m_pScreenCapture->closeAll(3000);
         m_pScreenCapture.reset();
     }
-    m_pCameraDecoder.reset();
+    destroyAllDecoders();
     m_pScreenDecoder.reset();
     m_pMainRenderer.reset();
-    m_pPipRenderer.reset();
 
     m_pCameraCapture = make_unique<CameraCapture>(nullptr);
     m_pScreenCapture = make_unique<ScreenCapture>(nullptr);
-    m_pCameraDecoder = make_unique<VideoDec>(nullptr);
     m_pScreenDecoder = make_unique<VideoDec>(nullptr);
     m_hasRemoteScreen = false;
     m_remoteScreenStopped = false;
     m_pMainRenderer = make_unique<OpenGLRenderer>(ui->wdg_videoArea);
-    m_pPipRenderer = make_unique<OpenGLRenderer>(ui->wdg_videoArea);
-
-    // 远端摄像头解码 → 音频同步 → 节拍器统一渲染
-    connect(m_pCameraDecoder.get(), &VideoDec::sig_decodedFrame, this,
-            [this](QImage img, qint64 captureMs) {
-        if (!syncCameraFrame(img, captureMs)) return;
-        m_pendingCameraImg = img;
-    });
 
     // 远端屏幕共享解码
     connect(m_pScreenDecoder.get(), &VideoDec::sig_decodedFrame, this,
-            [this](QImage img, qint64 captureMs) {
+            [this](YuvFrame frame, int width, int height, qint64 captureMs) {
         if (m_remoteScreenStopped) m_remoteScreenStopped = false;
-        if (!syncScreenFrame(captureMs)) return;
+        if (!syncScreenFrame(captureMs)) {
+            TRACE("SCRN_FRAME syncScreenFrame rejected captureMs=%lld", captureMs);
+            return;
+        }
         qint64 now = m_renderClock.elapsed();
         if (m_lastScreenRenderMs > 0 && (now - m_lastScreenRenderMs) < SCREEN_FRAME_INTERVAL_MS) {
-            m_pendingScreenImg = img;
+            TRACE("SCRN_FRAME throttled now=%lld last=%lld", now, m_lastScreenRenderMs);
             return;
         }
         m_lastScreenRenderMs = now;
-        m_pendingScreenImg = QImage();
         if (!m_hasRemoteScreen) {
-            m_pPipRenderer->setVisible(true);
-            m_pPipRenderer->raise();
             m_hasRemoteScreen = true;
+            updateScreenLayout();
+            TRACE("SCRN_FRAME first frame: %dx%d container=%d",
+                  width, height, m_pScreenContainer ? m_pScreenContainer->isVisible() : -1);
         }
-        m_pMainRenderer->slot_setFrame(img);
-        recordVideoFrame(img, true);
+        m_pMainRenderer->slot_setFrame(frame, width, height);
+        if (m_pMediaRecorder->isRecording())
+            m_pMediaRecorder->pushVideoYuv(frame, width, height);
     });
 
     m_isCameraOn = false;
@@ -902,7 +833,6 @@ void MeetingDialog::initCameraPipe()
     ui->pb_camera->setText(QString::fromUtf8("摄像头"));
     ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
     ui->wdg_videoArea->setVisible(true);
-    m_pPipRenderer->setVisible(false);
 
     // 视频帧路由 → 网络发送
     connect(m_pCameraCapture.get(), &CameraCapture::sig_videoFrame, this,
@@ -911,28 +841,31 @@ void MeetingDialog::initCameraPipe()
             [this](QByteArray data) { Q_EMIT sig_videoFrame(data, STREAM_SCREEN); });
 
     // 屏幕共享本地预览 → 主视频区
-    connect(m_pScreenCapture.get(), &ScreenCapture::sig_localPreviewFrame,
-            m_pMainRenderer.get(), &OpenGLRenderer::slot_setFrame);
     connect(m_pScreenCapture.get(), &ScreenCapture::sig_localPreviewFrame, this,
-            [this](QImage img) { recordVideoFrame(img, true); });
+            [this](QImage img) {
+        m_pMainRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
+                                       img.width(), img.height());
+        recordVideoFrame(img, true);
+    });
 
-    // 本地摄像头预览 → 画中画
-    connect(m_pCameraCapture.get(), &CameraCapture::sig_localPreviewFrame,
-            m_pPipRenderer.get(), &OpenGLRenderer::slot_setFrame);
+    // 本地摄像头预览 → 始终作为 PIP 合成到主渲染器右上角
+    connect(m_pCameraCapture.get(), &CameraCapture::sig_localPreviewFrame, this,
+            [this](QImage img) {
+        m_pMainRenderer->slot_setPipFrame(
+            OpenGLRenderer::fromQImage(img), img.width(), img.height());
+    });
     connect(m_pCameraCapture.get(), &CameraCapture::sig_localPreviewFrame, this,
             [this](QImage img) {
         qint64 now = m_renderClock.elapsed();
         if (now - m_lastLocalRecMs < 38) return;
         m_lastLocalRecMs = now;
-        bool hasRemoteVideo = !m_pendingCameraImg.isNull() || m_hasRemoteScreen;
+        bool hasRemoteVideo = m_hasRemoteScreen || !m_userDecoders.empty();
         if (!hasRemoteVideo) recordVideoFrame(img, false);
     });
 
     if (StatsCollector::isEnabled()) {
         connect(this, &MeetingDialog::sig_videoFrame,
                 StatsCollector::instance(), &StatsCollector::countSentVideo);
-        connect(m_pCameraDecoder.get(), &VideoDec::sig_decodedFrame,
-                StatsCollector::instance(), &StatsCollector::countCameraFrame);
         connect(m_pScreenDecoder.get(), &VideoDec::sig_decodedFrame,
                 StatsCollector::instance(), &StatsCollector::countScreenFrame);
     }
@@ -942,13 +875,39 @@ void MeetingDialog::initCameraPipe()
 
 void MeetingDialog::initMeetingLayout()
 {
-    QHBoxLayout* videoLayout = ui->wdg_videoArea->findChild<QHBoxLayout*>("videoLayout");
-    videoLayout->addWidget(m_pMainRenderer.get());
+    // 构建视频区布局（屏幕共享区 + 摄像头滚动列表）
+    QHBoxLayout* videoAreaLayout = new QHBoxLayout(ui->wdg_videoArea);
+    videoAreaLayout->setContentsMargins(0, 0, 0, 0);
+    videoAreaLayout->setSpacing(4);
 
-    m_pPipRenderer->setParent(ui->wdg_videoArea);
-    m_pPipRenderer->setFixedSize(160, 120);
-    m_pPipRenderer->raise();
-    m_pPipRenderer->setVisible(false);
+    // 左侧：屏幕共享区（初始隐藏，有内容时填满）
+    m_pScreenContainer = new QWidget(ui->wdg_videoArea);
+    m_pScreenContainer->setVisible(false);
+    QVBoxLayout* screenLayout = new QVBoxLayout(m_pScreenContainer);
+    screenLayout->setContentsMargins(0, 0, 0, 0);
+    screenLayout->addWidget(m_pMainRenderer.get(), 1);
+    videoAreaLayout->addWidget(m_pScreenContainer, 8);
+
+    // 右侧：摄像头卡片竖列（QScrollArea + 单列卡片）
+    m_pCameraScroll = new QScrollArea(ui->wdg_videoArea);
+    m_pCameraScroll->setWidgetResizable(true);
+    m_pCameraScroll->setFrameShape(QFrame::NoFrame);
+    m_pCameraScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // 垂直滚动条始终关闭（卡片少时不需要；卡片多时滚轮仍可滚动）
+    m_pCameraScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_pCameraScroll->setStyleSheet(
+        "QScrollArea { border: none; padding: 0px; background: #1A1A2E; }"
+        "QScrollArea > QWidget { padding: 0px; margin: 0px; }");
+    m_pCameraScroll->setFixedWidth(156);
+
+    m_pCardContainer = new QWidget(m_pCameraScroll);
+    m_pCardContainer->setStyleSheet("background: #1A1A2E;");
+    m_pCardLayout = new QVBoxLayout(m_pCardContainer);
+    m_pCardLayout->setContentsMargins(6, 6, 6, 6);
+    m_pCardLayout->setSpacing(6);
+    m_pCardLayout->addStretch();
+    m_pCameraScroll->setWidget(m_pCardContainer);
+    videoAreaLayout->addWidget(m_pCameraScroll);
 
     QString recordsDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/records/";
     QDir().mkpath(recordsDir);
@@ -957,7 +916,6 @@ void MeetingDialog::initMeetingLayout()
 
     ui->wdg_videoArea->installEventFilter(this);
     m_pMainRenderer->installEventFilter(this);
-    m_pPipRenderer->installEventFilter(this);
 
     m_pTimer->start(1000);
 
@@ -1002,66 +960,6 @@ bool MeetingDialog::isAudioStalled(qint64 audioPlayTime)
     return false;
 }
 
-bool MeetingDialog::syncCameraFrame(QImage& img, qint64& captureMs)
-{
-    if (captureMs == 0) return true;
-
-    qint64 audioPlayTime = audioPlaybackTimeMs();
-    if (audioPlayTime == 0) return true;
-    if (isAudioStalled(audioPlayTime)) return true;
-
-    qint64 bufferMs = m_pAudioPlayer ? m_pAudioPlayer->bufferTimeMs() : 0;
-    qint64 offset, minOffset, maxOffset;
-    audioSyncDiff(m_pRtcpManager, m_remoteAudioSsrc, m_remoteCameraSsrc,
-                  captureMs, audioPlayTime, bufferMs, offset, minOffset, maxOffset, SYNC_WINDOW_CAMERA_MS);
-
-    // 暂存超时 → 强制渲染
-    if (!m_pendingFrames.empty() && m_pSessionClock) {
-        auto& front = m_pendingFrames.front();
-        if (m_pSessionClock->elapsed() - front.queueTimeMs > PENDING_TIMEOUT_MS) {
-            img = front.img;
-            captureMs = front.captureMs;
-            m_pendingFrames.pop_front();
-            return true;
-        }
-    }
-
-    // 暂存帧进入窗口 → 出队渲染
-    if (!m_pendingFrames.empty()) {
-        auto& front = m_pendingFrames.front();
-        qint64 frameOffset, frameMin, frameMax;
-        audioSyncDiff(m_pRtcpManager, m_remoteAudioSsrc, m_remoteCameraSsrc,
-                      front.captureMs, audioPlayTime, bufferMs, frameOffset, frameMin, frameMax, SYNC_WINDOW_CAMERA_MS);
-        if (frameOffset >= frameMin && frameOffset <= frameMax) {
-            img = front.img;
-            captureMs = front.captureMs;
-            m_pendingFrames.pop_front();
-            return true;
-        }
-    }
-
-    // 当前帧在窗口内
-    if (offset >= minOffset && offset <= maxOffset) {
-        m_pendingFrames.clear();
-        return true;
-    }
-
-    // 超前 → 暂存
-    if (offset > maxOffset) {
-        while (m_pendingFrames.size() >= MAX_PENDING_FRAMES)
-            m_pendingFrames.pop_front();
-        PendingFrame hf;
-        hf.img = img;
-        hf.captureMs = captureMs;
-        hf.queueTimeMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
-        m_pendingFrames.push_back(hf);
-        return false;
-    }
-
-    // 落后 → 丢弃
-    return false;
-}
-
 bool MeetingDialog::syncScreenFrame(qint64 captureMs)
 {
     if (captureMs == 0) return true;
@@ -1076,4 +974,148 @@ bool MeetingDialog::syncScreenFrame(qint64 captureMs)
                   captureMs, audioPlayTime, bufferMs, offset, minOffset, maxOffset, SYNC_WINDOW_SCREEN_MS);
 
     return offset >= minOffset && offset <= maxOffset;
+}
+
+// ---- 多人摄像头：按 userId 创建/销毁解码器+卡片 ----
+
+VideoDec* MeetingDialog::getOrCreateDecoder(int userId, const QString& userName)
+{
+    auto it = m_userDecoders.find(userId);
+    if (it != m_userDecoders.end())
+        return it->second.pDecoder;
+
+    MemberDecoderInfo info;
+
+    // 1. 创建解码器
+    info.pDecoder = new VideoDec(nullptr);
+
+    // 2. 卡片 144×128：宽=156-12(左右margin各6)，高=144*3/4+20(标签)
+    info.pCard = new QWidget(m_pCardContainer);
+    info.pCard->setFixedSize(144, 128);
+    info.pCard->setStyleSheet("background: #2A2A3E; border-radius: 8px;");
+    QVBoxLayout* cardLayout = new QVBoxLayout(info.pCard);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setSpacing(0);
+
+    // 3. 渲染器 stretch=1，占据 144×108（严格 4:3）
+    info.pRenderer = new OpenGLRenderer(info.pCard);
+    cardLayout->addWidget(info.pRenderer, 1);
+
+    // 4. 用户名标签（固定 20px）
+    info.pNameLabel = new QLabel(userName, info.pCard);
+    info.pNameLabel->setFixedHeight(20);
+    info.pNameLabel->setAlignment(Qt::AlignCenter);
+    info.pNameLabel->setStyleSheet(
+        "font-size:12px; color:#CCC; font-family:Microsoft YaHei; background:transparent;");
+    cardLayout->addWidget(info.pNameLabel);
+
+    // 5. 连接解码帧 → 渲染（简版 AV 同步，直通模式）
+    int uid = userId;
+    connect(info.pDecoder, &VideoDec::sig_decodedFrame, this,
+            [this, uid](YuvFrame frame, int width, int height, qint64 captureMs) {
+        auto dit = m_userDecoders.find(uid);
+        if (dit == m_userDecoders.end()) return;
+
+        qint64 audioPos = audioPlaybackTimeMs();
+        if (captureMs == 0 || audioPos == 0 || isAudioStalled(audioPos)) {
+            // 直通
+        } else {
+            qint64 diff = captureMs - audioPos;
+            if (diff < -SYNC_WINDOW_CAMERA_MS) return;  // 落后 → 丢弃
+        }
+
+        if (dit->second.pRenderer)
+            dit->second.pRenderer->slot_setFrame(frame, width, height);
+        if (m_pMediaRecorder->isRecording())
+            m_pMediaRecorder->pushVideoYuv(frame, width, height);
+    });
+
+    // 6. StatsCollector
+    if (StatsCollector::isEnabled()) {
+        connect(info.pDecoder, &VideoDec::sig_decodedFrame,
+                StatsCollector::instance(), &StatsCollector::countCameraFrame);
+    }
+
+    // 7. 插入卡片 + 存 map
+    addCardToLayout(info.pCard);
+    m_userDecoders[userId] = info;
+
+    TRACE("VIDEO created decoder for userId=%d name=%s", userId, userName.toStdString().c_str());
+    return info.pDecoder;
+}
+
+void MeetingDialog::destroyDecoder(int userId)
+{
+    auto it = m_userDecoders.find(userId);
+    if (it == m_userDecoders.end()) return;
+
+    // 排空解码器
+    QMetaObject::invokeMethod(it->second.pDecoder, "slot_reset",
+                              Qt::BlockingQueuedConnection);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+    delete it->second.pDecoder;
+    it->second.pDecoder = nullptr;
+
+    // 移除卡片
+    removeCardFromLayout(it->second.pCard);
+    it->second.pCard = nullptr;
+
+    m_userDecoders.erase(it);
+    TRACE("VIDEO destroyed decoder for userId=%d", userId);
+}
+
+void MeetingDialog::destroyAllDecoders()
+{
+    for (auto& pair : m_userDecoders) {
+        if (pair.second.pDecoder) {
+            QMetaObject::invokeMethod(pair.second.pDecoder, "slot_reset",
+                                      Qt::BlockingQueuedConnection);
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            delete pair.second.pDecoder;
+            pair.second.pDecoder = nullptr;
+        }
+        if (pair.second.pCard) {
+            removeCardFromLayout(pair.second.pCard);
+            pair.second.pCard = nullptr;
+        }
+    }
+    m_userDecoders.clear();
+}
+
+void MeetingDialog::addCardToLayout(QWidget* card)
+{
+    // 移除尾部 stretch
+    int stretchIdx = m_pCardLayout->count() - 1;
+    if (stretchIdx >= 0) {
+        QLayoutItem* item = m_pCardLayout->takeAt(stretchIdx);
+        delete item;
+    }
+    // 直接加入垂直布局（默认拉伸，填满宽度）
+    m_pCardLayout->addWidget(card);
+    // 加回 stretch 把所有卡片推到顶部
+    m_pCardLayout->addStretch();
+}
+
+void MeetingDialog::removeCardFromLayout(QWidget* card)
+{
+    for (int i = 0; i < m_pCardLayout->count(); i++) {
+        if (m_pCardLayout->itemAt(i)->widget() == card) {
+            QLayoutItem* taken = m_pCardLayout->takeAt(i);
+            delete taken;
+            card->deleteLater();
+            return;
+        }
+    }
+}
+
+void MeetingDialog::updateScreenLayout()
+{
+    // 左侧屏幕区：仅在本地或远端有屏幕共享时显示（摄像头不再触发）
+    bool screenActive = m_isScreenOn || m_hasRemoteScreen;
+    if (m_pScreenContainer)
+        m_pScreenContainer->setVisible(screenActive);
+    // 右侧摄像头卡片区：仅当有远端摄像头卡片时才显示
+    if (m_pCameraScroll)
+        m_pCameraScroll->setVisible(!m_userDecoders.empty());
 }

@@ -12,6 +12,7 @@ MediaRecorder::MediaRecorder(QObject *parent)
     moveToThread(m_pWorkerThread.get());
     m_pWorkerThread->start();
 
+    qRegisterMetaType<YuvFrame>("YuvFrame");
     qDebug() << "[MediaRecorder] 已创建, worker 线程已启动";
 
     m_pPacket.data = nullptr;
@@ -69,6 +70,15 @@ void MediaRecorder::pushVideo(const QImage &image)
     QMetaObject::invokeMethod(this, "slot_encodeVideo",
                               Qt::QueuedConnection,
                               Q_ARG(QImage, image));
+}
+
+void MediaRecorder::pushVideoYuv(YuvFrame frame, int width, int height)
+{
+    QMetaObject::invokeMethod(this, "slot_encodeVideoYuv",
+                              Qt::QueuedConnection,
+                              Q_ARG(YuvFrame, frame),
+                              Q_ARG(int, width),
+                              Q_ARG(int, height));
 }
 
 // ─── Worker 线程槽 ────────────────────────────────────────────
@@ -241,6 +251,63 @@ void MediaRecorder::slot_encodeVideo(QImage image)
     // 视频 PTS：用 QElapsedTimer 单调时钟，四舍五入
     qint64 elapsedMs = m_videoClock.elapsed();
     m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
+
+    int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
+    if (ret < 0 && ret != AVERROR(EAGAIN)) {
+        if (++m_vidSendErrCount <= 3)
+            qDebug() << "[MediaRecorder] 视频 send_frame 错误:" << ret;
+        return;
+    }
+
+    while (true) {
+        av_packet_unref(&m_pPacket);
+        ret = avcodec_receive_packet(m_pVideoEncoder, &m_pPacket);
+        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
+        if (ret < 0) {
+            if (++m_vidRecvErrCount <= 3)
+                qDebug() << "[MediaRecorder] 视频 receive_packet 错误:" << ret;
+            break;
+        }
+        writeFile(&m_pPacket, m_pVideoStream);
+    }
+}
+
+void MediaRecorder::slot_encodeVideoYuv(YuvFrame frame, int width, int height)
+{
+    if (!m_isRecording.load() || !m_pVideoEncoder || !m_pVideoFrame)
+        return;
+
+    if (frame.y.isEmpty()) return;
+
+    // 分辨率不匹配时跳过（YUV420P 缩放需单独 sws_ctx，暂不实现）
+    if (width != m_recWidth || height != m_recHeight) {
+        static int mismatchCount = 0;
+        if (++mismatchCount <= 3)
+            qDebug() << "[MediaRecorder] YUV 分辨率不匹配:" << width << "x" << height
+                     << "期望:" << m_recWidth << "x" << m_recHeight;
+        return;
+    }
+
+    av_frame_make_writable(m_pVideoFrame);
+
+    // 逐行拷贝 Y 平面（亮度，完整分辨率）
+    int halfW = width / 2, halfH = height / 2;
+    for (int row = 0; row < height; row++)
+        memcpy(m_pVideoFrame->data[0] + row * m_pVideoFrame->linesize[0],
+               frame.y.constData() + row * width, width);
+
+    // 逐行拷贝 U 平面（蓝色分量，半分辨率）
+    for (int row = 0; row < halfH; row++)
+        memcpy(m_pVideoFrame->data[1] + row * m_pVideoFrame->linesize[1],
+               frame.u.constData() + row * halfW, halfW);
+
+    // 逐行拷贝 V 平面（红色分量，半分辨率）
+    for (int row = 0; row < halfH; row++)
+        memcpy(m_pVideoFrame->data[2] + row * m_pVideoFrame->linesize[2],
+               frame.v.constData() + row * halfW, halfW);
+
+    // PTS：用 QElapsedTimer 单调时钟
+    m_pVideoFrame->pts = (m_videoClock.elapsed() * m_recFps + 500) / 1000;
 
     int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
     if (ret < 0 && ret != AVERROR(EAGAIN)) {

@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <atomic>
 #include <memory>
+#include "video_dec.h"  // YuvFrame
 
 // 抑制 GCC 8.x + FFmpeg 的 SSE 内联函数声明冲突
 #ifdef __GNUC__
@@ -48,6 +49,8 @@ public:
     void pushAudio(const QByteArray &pcmData);
     // 视频：QImage RGB32/RGB888，录制时统一缩放为 640×480
     void pushVideo(const QImage &image);
+    // 视频：YUV420P 直传（远端解码路径，跳过 CPU 颜色转换）
+    void pushVideoYuv(YuvFrame frame, int width, int height);
 
 signals:
     void sig_recordingStart(const QString &filePath);
@@ -59,6 +62,7 @@ private slots:
     void slot_stop();
     void slot_encodeAudio(QByteArray pcmData);
     void slot_encodeVideo(QImage image);
+    void slot_encodeVideoYuv(YuvFrame frame, int width, int height);
 
 private:
     bool openMp4(const QString &filePath);

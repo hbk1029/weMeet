@@ -2,30 +2,26 @@
 
 #include <QObject>
 #include <QThread>
-#include <QImage>
 #include <QList>
 #include <QMutex>
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QMetaType>
 
-// 抑制 GCC 8.x + FFmpeg + OpenCV 的 SSE 内联函数 constexpr 声明冲突
-#ifdef __GNUC__
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
 extern "C" {
 #include "libavcodec/avcodec.h"
-#include "libswscale/swscale.h"
-#include "libavutil/imgutils.h"
 }
-#ifdef __GNUC__
-#pragma GCC diagnostic pop
-#endif
 
 struct QueuedPacket {
     QByteArray data;
     qint64 captureMs;
 };
+
+// 解码器吐出的 YUV420P 裸数据。Y 层完整分辨率，U/V 层各半分辨率
+struct YuvFrame {
+    QByteArray y, u, v;
+};
+Q_DECLARE_METATYPE(YuvFrame)
 
 // H.264 解码器 — 独立 Worker 线程
 // 主线程投递编码数据 → 环形缓冲队列 → Worker 线程解码 → sig_decodedFrame 传回主线程
@@ -41,7 +37,7 @@ public slots:
     void slot_reset();
 
 signals:
-    void sig_decodedFrame(QImage img, qint64 captureMs = 0);
+    void sig_decodedFrame(YuvFrame frame, int width, int height, qint64 captureMs = 0);
 
 private slots:
     void slot_process();   // Worker 线程：从队列取包解码
@@ -49,17 +45,13 @@ private slots:
 private:
     bool init();
     void destroy();
-    void ensureScaler(int width, int height, AVPixelFormat fmt);
 
     QThread* m_pWorkerThread = nullptr;
 
     // FFmpeg 资源
     AVCodecContext* m_pCodec = nullptr;
     AVFrame*        m_pFrame = nullptr;
-    SwsContext*     m_pSwsCtx = nullptr;
     bool m_isReady = false;
-    int  m_lastWidth  = 0;
-    int  m_lastHeight = 0;
 
     // 环形缓冲队列
     static constexpr int maxQueueSize = 4;

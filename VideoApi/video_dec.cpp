@@ -97,22 +97,25 @@ void VideoDec::slot_process()
 
             m_frameCount++;
             if (m_frameCount <= 3 || m_frameCount % 30 == 0)
-                qDebug() << "[VideoDec] 解码帧 #" << m_frameCount
-                         << width << "x" << height;
+                TRACE("VIDEO_DEC 解码帧 #%d %dx%d", m_frameCount, width, height);
 
-            ensureScaler(width, height, (AVPixelFormat)m_pFrame->format);
-            if (!m_pSwsCtx) continue;
+            // 从 AVFrame 逐行拷贝 YUV420P 三层（去掉 linesize 填充，产紧密打包数据）
+            YuvFrame yuv;
+            int halfW = width / 2, halfH = height / 2;
+            yuv.y.resize(width * height);
+            yuv.u.resize(halfW * halfH);
+            yuv.v.resize(halfW * halfH);
+            for (int row = 0; row < height; row++)
+                memcpy(yuv.y.data() + row * width,
+                       m_pFrame->data[0] + row * m_pFrame->linesize[0], width);
+            for (int row = 0; row < halfH; row++)
+                memcpy(yuv.u.data() + row * halfW,
+                       m_pFrame->data[1] + row * m_pFrame->linesize[1], halfW);
+            for (int row = 0; row < halfH; row++)
+                memcpy(yuv.v.data() + row * halfW,
+                       m_pFrame->data[2] + row * m_pFrame->linesize[2], halfW);
 
-            QImage img(width, height, QImage::Format_RGB32);
-            uint8_t* dstData[1]     = { img.bits() };
-            int      dstLinesize[1] = { img.bytesPerLine() };
-
-            sws_scale(m_pSwsCtx,
-                      m_pFrame->data, m_pFrame->linesize,
-                      0, height,
-                      dstData, dstLinesize);
-
-            Q_EMIT sig_decodedFrame(img, item.captureMs);
+            Q_EMIT sig_decodedFrame(yuv, width, height, item.captureMs);
         }
     }
 }
@@ -150,12 +153,6 @@ bool VideoDec::init()
 
 void VideoDec::destroy()
 {
-    if (m_pSwsCtx) {
-        sws_freeContext(m_pSwsCtx);
-        m_pSwsCtx = nullptr;
-    }
-    m_lastWidth = 0;
-    m_lastHeight = 0;
     if (m_pFrame) {
         av_frame_free(&m_pFrame);
     }
@@ -165,19 +162,3 @@ void VideoDec::destroy()
     m_isReady = false;
 }
 
-void VideoDec::ensureScaler(int width, int height, AVPixelFormat fmt)
-{
-    if (m_pSwsCtx && m_lastWidth == width && m_lastHeight == height) return;
-
-    if (m_pSwsCtx) sws_freeContext(m_pSwsCtx);
-
-    m_pSwsCtx = sws_getContext(width, height, fmt,
-                               width, height, AV_PIX_FMT_RGB32,
-                               SWS_BICUBIC, nullptr, nullptr, nullptr);
-    if (!m_pSwsCtx) {
-        qDebug() << "[VideoDec] sws_getContext 失败";
-    } else {
-        m_lastWidth  = width;
-        m_lastHeight = height;
-    }
-}

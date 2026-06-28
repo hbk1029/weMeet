@@ -6,6 +6,9 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QLabel>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <atomic>
@@ -28,6 +31,16 @@ class MeetingDialog;
 class MediaRecorder;
 class RtcpManager;
 
+// 远端成员摄像头解码器信息（每人独立一套解码器+渲染器+UI卡片）
+struct MemberDecoderInfo {
+    VideoDec*       pDecoder  = nullptr;
+    OpenGLRenderer* pRenderer = nullptr;
+    QWidget*        pCard     = nullptr;
+    QLabel*         pNameLabel = nullptr;
+    QImage          heldImg;          // AV 同步暂存帧
+    qint64          heldMs   = 0;     // 暂存帧 captureMs
+};
+
 class MeetingDialog : public QWidget
 {
     Q_OBJECT
@@ -43,9 +56,12 @@ public:
     //获取音频播放对象
     AudioPlayback* getAudioPlayback() { return m_pAudioPlayer.get(); }
     //获取视频显示对象
-    OpenGLRenderer* getMainRenderer() { return m_pMainRenderer.get(); }
-    VideoDec* getCameraDecoder() { return m_pCameraDecoder.get(); }
     VideoDec* getScreenDecoder() { return m_pScreenDecoder.get(); }
+    // 获取或创建远端成员的摄像头解码器（按 userId 索引）
+    VideoDec* getOrCreateDecoder(int userId, const QString& userName);
+    // 销毁指定成员的摄像头解码器+UI卡片
+    void destroyDecoder(int userId);
+    void destroyAllDecoders();
     bool isScreenOn() const { return m_isScreenOn; }
     // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
     void requestCameraKeyFrame();
@@ -58,7 +74,6 @@ public:
     void setSessionClock(QElapsedTimer* pClock);
     void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
     void setRemoteAudioSsrc(unsigned int ssrc)  { m_remoteAudioSsrc = ssrc; }
-    void setRemoteCameraSsrc(unsigned int ssrc) { m_remoteCameraSsrc = ssrc; }
     void setRemoteScreenSsrc(unsigned int ssrc) { m_remoteScreenSsrc = ssrc; }
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
@@ -137,10 +152,11 @@ private:
     void startScreen();
     void stopScreen();
 
-    // 音视频同步
-    void updateVideoLayout();
+    // 音视频同步 & 布局
+    void updateScreenLayout();  // 屏幕共享显隐切换
+    void addCardToLayout(QWidget* card);
+    void removeCardFromLayout(QWidget* card);
     bool isAudioStalled(qint64 audioPlayTime);
-    bool syncCameraFrame(QImage& img, qint64& captureMs);
     bool syncScreenFrame(qint64 captureMs);
 
     // 初始化拆分
@@ -162,11 +178,17 @@ private:
     std::unique_ptr<AudioPlayback> m_pAudioPlayer;
     std::unique_ptr<OpusEnc>   m_pAudioEncoder;
     std::unique_ptr<CameraCapture>  m_pCameraCapture;
-    std::unique_ptr<VideoDec> m_pCameraDecoder;
     std::unique_ptr<VideoDec> m_pScreenDecoder;
-    std::unique_ptr<OpenGLRenderer> m_pMainRenderer;
-    std::unique_ptr<OpenGLRenderer> m_pPipRenderer;
+    std::unique_ptr<OpenGLRenderer> m_pMainRenderer;  // 主渲染器（GPU 合成主画面+PIP）
     std::unique_ptr<ScreenCapture> m_pScreenCapture;
+    // 远端成员摄像头解码器（按 userId 索引）
+    std::map<int, MemberDecoderInfo> m_userDecoders;
+    // 屏幕共享布局容器（有共享时显示上半部）
+    QWidget* m_pScreenContainer = nullptr;
+    // 摄像头卡片滚动区
+    QScrollArea* m_pCameraScroll = nullptr;
+    QWidget* m_pCardContainer = nullptr;
+    QVBoxLayout* m_pCardLayout = nullptr;
     bool m_isCameraOn;
     bool m_isScreenOn;
     bool m_hasRemoteScreen;
@@ -177,7 +199,6 @@ private:
     QElapsedTimer* m_pSessionClock = nullptr;
     RtcpManager* m_pRtcpManager = nullptr;
     unsigned int m_remoteAudioSsrc = 0;
-    unsigned int m_remoteCameraSsrc = 0;
     unsigned int m_remoteScreenSsrc = 0;
     std::atomic<qint64> m_audioCaptureMs{0};
     std::atomic<qint64> m_cameraCaptureMs{0};
@@ -201,7 +222,6 @@ private:
     qint64 m_lastCameraRenderMs = 0;
     qint64 m_lastScreenRenderMs = 0;
     qint64 m_lastLocalRecMs = 0;
-    QImage m_pendingCameraImg;
     QImage m_pendingScreenImg;
     static constexpr int CAMERA_FRAME_INTERVAL_MS = 40;
     static constexpr int SCREEN_FRAME_INTERVAL_MS = 40;
