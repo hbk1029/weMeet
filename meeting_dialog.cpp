@@ -35,17 +35,15 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     : QWidget(parent), ui(new Ui::MeetingDialog),
       m_pTimer(nullptr), m_elapsedSec(0), m_meetingId(0), m_isCreator(false),
       m_selectedMemberId(0),
-      m_isSidebarVisible(true),
       m_isCameraOn(false), m_isScreenOn(false), m_hasRemoteScreen(false),
       m_isSelfOff(false), m_isHostOff(false),
       m_pRecordTimer(nullptr), m_recordSec(0)
 {
     ui->setupUi(this);
 
-    // 窗口固定尺寸：720(视频)+120(摄像头)+240(聊天)=1080，680 高度
-    setMinimumSize(0, 0);             // 解除 .ui 的 900×600 约束
-    resize(1080, 680);
-    ui->wdg_sidebar->setFixedWidth(240);
+    // 固定窗口：720(屏幕)+120(摄像头)+280(聊天)=1120，600 高度
+    resize(1120, 600);
+    ui->wdg_sidebar->setFixedWidth(280);
 
     // ---- 会议管理按钮 ----
     connect(ui->pb_endMeeting, &QPushButton::clicked, this, &MeetingDialog::sig_meetingEnd);
@@ -376,41 +374,35 @@ void MeetingDialog::addMember(int userId, QString userName, bool isCreator)
     }
 
     QListWidgetItem* item = new QListWidgetItem(ui->lw_memberList);
-    item->setSizeHint(QSize(0, 44));
+    item->setSizeHint(QSize(0, 32));
 
     QWidget* memberWidget = new QWidget();
-    QVBoxLayout* outerLayout = new QVBoxLayout(memberWidget);
-    outerLayout->setContentsMargins(0, 0, 0, 0);
-    outerLayout->addStretch();
-
-    QHBoxLayout* innerLayout = new QHBoxLayout();
+    QHBoxLayout* innerLayout = new QHBoxLayout(memberWidget);
     innerLayout->setContentsMargins(8, 0, 8, 0);
-    innerLayout->setSpacing(12);
+    innerLayout->setSpacing(8);
 
     QLabel* avatar = new QLabel(memberWidget);
-    avatar->setFixedSize(32, 32);
+    avatar->setFixedSize(24, 24);
     avatar->setAlignment(Qt::AlignCenter);
     QString firstChar = userName.isEmpty() ? QString("?") : QString(userName.at(0));
     QString avatarText = isCreator ? QString::fromUtf8("\U0001F451") : firstChar;
     avatar->setText(avatarText);
     if (isCreator) {
         avatar->setStyleSheet(
-            "background: #FFD700; color: white; border-radius: 16px;"
-            "font-size: 16px; font-weight: bold; font-family: Microsoft YaHei;");
+            "background: #FFD700; color: white; border-radius: 12px;"
+            "font-size: 12px; font-weight: bold; font-family: Microsoft YaHei;");
     } else {
         avatar->setStyleSheet(
-            "background: #1677FF; color: white; border-radius: 16px;"
-            "font-size: 14px; font-weight: bold; font-family: Microsoft YaHei;");
+            "background: #1677FF; color: white; border-radius: 12px;"
+            "font-size: 12px; font-weight: bold; font-family: Microsoft YaHei;");
     }
 
     QLabel* nameLabel = new QLabel(userName, memberWidget);
-    nameLabel->setStyleSheet("font-size: 14px; color: #333; font-family: Microsoft YaHei;");
+    nameLabel->setStyleSheet("font-size: 12px; color: #333; font-family: Microsoft YaHei;");
 
     innerLayout->addWidget(avatar);
     innerLayout->addWidget(nameLabel);
     innerLayout->addStretch();
-    outerLayout->addLayout(innerLayout);
-    outerLayout->addStretch();
 
     ui->lw_memberList->setItemWidget(item, memberWidget);
     m_mapUserIdToItem[userId] = item;
@@ -580,16 +572,6 @@ void MeetingDialog::slot_renderTick()
 {
     // 屏幕+摄像头帧均由各自的 decoder lambda 直接调用 slot_setYuvFrame 渲染
     // 节拍器保留备用（33ms 定时）
-}
-
-bool MeetingDialog::eventFilter(QObject* obj, QEvent* event)
-{
-    if (event->type() == QEvent::MouseButtonDblClick) {
-        m_isSidebarVisible = !m_isSidebarVisible;
-        ui->wdg_sidebar->setVisible(m_isSidebarVisible);
-        return true;
-    }
-    return QWidget::eventFilter(obj, event);
 }
 
 // =========================================================================
@@ -873,12 +855,12 @@ void MeetingDialog::initMeetingLayout()
         m_pLocalCard = nullptr;  // QWidget 树重建时会自动析构
     }
 
-    // 构建视频区布局（左侧屏幕共享区自适应 + 右侧卡片 120px 固定）
+    // 构建视频区布局（左侧屏幕共享区自动吃满剩余宽度 + 右侧卡片 120px 固定）
     QHBoxLayout* videoAreaLayout = new QHBoxLayout(ui->wdg_videoArea);
     videoAreaLayout->setContentsMargins(0, 0, 0, 0);
     videoAreaLayout->setSpacing(0);
 
-    // 左侧：屏幕共享区（始终可见，无流时纯黑占位，自动吃满剩余宽度）
+    // 左侧：720px 屏幕共享区（始终可见，无流时纯黑占位）
     m_pScreenContainer = new QWidget(ui->wdg_videoArea);
     m_pScreenContainer->setVisible(true);
     QVBoxLayout* screenLayout = new QVBoxLayout(m_pScreenContainer);
@@ -886,7 +868,7 @@ void MeetingDialog::initMeetingLayout()
     screenLayout->addWidget(m_pMainRenderer.get(), 1);
     videoAreaLayout->addWidget(m_pScreenContainer);
 
-    // 右侧：摄像头卡片竖列（固定 140px）
+    // 右侧：摄像头卡片竖列（固定 120px，靠顶排列）
     m_pCameraScroll = new QScrollArea(ui->wdg_videoArea);
     m_pCameraScroll->setWidgetResizable(true);
     m_pCameraScroll->setFrameShape(QFrame::NoFrame);
@@ -904,7 +886,7 @@ void MeetingDialog::initMeetingLayout()
     m_pCardLayout = new QVBoxLayout(m_pCardContainer);
     m_pCardLayout->setContentsMargins(4, 4, 4, 4);
     m_pCardLayout->setSpacing(4);
-    m_pCardLayout->addStretch();
+    m_pCardLayout->setAlignment(Qt::AlignTop);
     m_pCameraScroll->setWidget(m_pCardContainer);
     videoAreaLayout->addWidget(m_pCameraScroll);
 
@@ -912,9 +894,6 @@ void MeetingDialog::initMeetingLayout()
     QDir().mkpath(recordsDir);
 
     if (ui->pb_endMeeting) ui->pb_endMeeting->setVisible(m_isCreator);
-
-    ui->wdg_videoArea->installEventFilter(this);
-    m_pMainRenderer->installEventFilter(this);
 
     m_pTimer->start(1000);
 
@@ -1084,16 +1063,7 @@ void MeetingDialog::destroyAllDecoders()
 
 void MeetingDialog::addCardToLayout(QWidget* card)
 {
-    // 移除尾部 stretch
-    int stretchIdx = m_pCardLayout->count() - 1;
-    if (stretchIdx >= 0) {
-        QLayoutItem* item = m_pCardLayout->takeAt(stretchIdx);
-        delete item;
-    }
-    // 直接加入垂直布局（默认拉伸，填满宽度）
     m_pCardLayout->addWidget(card);
-    // 加回 stretch 把所有卡片推到顶部
-    m_pCardLayout->addStretch();
 }
 
 void MeetingDialog::removeCardFromLayout(QWidget* card)
@@ -1114,7 +1084,7 @@ void MeetingDialog::createLocalCard()
 {
     if (m_pLocalCard) return;  // 已存在，不重复创建
 
-    // 卡片 112×101，深色圆角背景，与远端卡片样式对齐
+    // 卡片 112×104（112×84 严格4:3渲染区 + 20px标签），深色圆角背景
     m_pLocalCard = new QWidget(m_pCardContainer);
     m_pLocalCard->setFixedSize(LOCAL_CARD_WIDTH, LOCAL_CARD_HEIGHT);
     m_pLocalCard->setStyleSheet("background: #2A2A3E; border-radius: 8px;");
@@ -1122,7 +1092,7 @@ void MeetingDialog::createLocalCard()
     cardLayout->setContentsMargins(0, 0, 0, 0);
     cardLayout->setSpacing(0);
 
-    // 渲染器 stretch=1，占据 112×84（严格 4:3）
+    // 渲染器 stretch=1，填满 112×84 视频区（严格 4:3）
     m_pLocalRenderer = new OpenGLRenderer(m_pLocalCard);
     cardLayout->addWidget(m_pLocalRenderer, 1);
 

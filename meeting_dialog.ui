@@ -3,7 +3,7 @@
  <class>MeetingDialog</class>
  <widget class="QWidget" name="MeetingDialog">
   <property name="geometry">
-   <rect><x>0</x><y>0</y><width>1080</width><height>680</height></rect>
+   <rect><x>0</x><y>0</y><width>1120</width><height>600</height></rect>
   </property>
   <property name="minimumSize">
    <size><width>0</width><height>0</height></size>
@@ -96,11 +96,11 @@ QPushButton:hover { background: #F0F5FF; }</string>
        </property>
       </widget>
      </item>
-     <!-- 右侧：边栏（成员+聊天），固定 240px -->
+     <!-- 右侧：边栏（成员+聊天），固定 280px -->
      <item>
       <widget class="QWidget" name="wdg_sidebar">
-       <property name="minimumSize"><size><width>240</width><height>0</height></size></property>
-       <property name="maximumSize"><size><width>240</width><height>16777215</height></size></property>
+       <property name="minimumSize"><size><width>280</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>280</width><height>16777215</height></size></property>
        <property name="styleSheet"><string>QWidget#wdg_sidebar { background: white; border-left: 1px solid #E5E6EB; }</string></property>
        <layout class="QVBoxLayout" name="vl_sidebar">
         <property name="spacing"><number>0</number></property>
@@ -133,7 +133,7 @@ QPushButton:hover { background: #F0F5FF; }</string>
              </property>
              <property name="styleSheet">
               <string>QListWidget { background: #F5F6FA; border-radius: 12px; border: none; padding: 8px; }
-QListWidget::item { padding: 6px 0; border: none; }</string>
+QListWidget::item { padding: 2px 0; border: none; }</string>
              </property>
             </widget>
            </item>
@@ -146,7 +146,7 @@ QListWidget::item { padding: 6px 0; border: none; }</string>
           <property name="sizePolicy">
            <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
             <horstretch>0</horstretch>
-            <verstretch>2</verstretch>
+            <verstretch>1</verstretch>
            </sizepolicy>
           </property>
           <layout class="QVBoxLayout" name="vl_msgPanel">

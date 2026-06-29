@@ -175,7 +175,6 @@ private:
     std::map<int, bool> m_mapMemberIsCreator;
     std::set<int> m_mutedUserIds;
     int m_selectedMemberId;
-    bool m_isSidebarVisible;
     std::unique_ptr<AudioCapture>  m_pAudioCapture;
     std::unique_ptr<AudioPlayback> m_pAudioPlayer;
     std::unique_ptr<OpusEnc>   m_pAudioEncoder;
@@ -185,7 +184,7 @@ private:
     std::unique_ptr<ScreenCapture> m_pScreenCapture;
     // 远端成员摄像头解码器（按 userId 索引）
     std::map<int, MemberDecoderInfo> m_userDecoders;
-    // 屏幕共享布局容器（始终可见，无流时纯黑占位）
+    // 屏幕共享容器（始终可见，无流时纯黑占位，自动吃满剩余宽度）
     QWidget* m_pScreenContainer = nullptr;
     // 摄像头卡片滚动区
     QScrollArea* m_pCameraScroll = nullptr;
@@ -196,7 +195,7 @@ private:
     QWidget* m_pLocalCard     = nullptr;
     QLabel* m_pLocalNameLabel = nullptr;
     static constexpr int LOCAL_CARD_WIDTH  = 112;
-    static constexpr int LOCAL_CARD_HEIGHT = 101;
+    static constexpr int LOCAL_CARD_HEIGHT = 104;
     bool m_isCameraOn;
     bool m_isScreenOn;
     bool m_hasRemoteScreen;
@@ -251,7 +250,6 @@ private:
     static constexpr int SYNC_WINDOW_SCREEN_MS = 250;
 
 protected:
-    bool eventFilter(QObject* obj, QEvent* event) override;
 };
 
 #endif // MEETINGDIALOG_H
