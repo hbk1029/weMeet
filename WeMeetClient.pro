@@ -29,7 +29,6 @@ LIBS += $$PWD/SDL2-2.0.10/lib/x86/SDL2.lib \
     $$PWD/opencv/lib/libopencv_imgcodecs420.dll.a \
     $$PWD/opencv/lib/libopencv_highgui420.dll.a \
     $$PWD/opencv/lib/libopencv_videoio420.dll.a \
-    $$PWD/opencv/lib/libopencv_objdetect420.dll.a \
     $$PWD/opencv/lib/libopencv_flann420.dll.a \
     $$PWD/opencv/lib/libopencv_features2d420.dll.a \
     $$PWD/opencv/lib/libopencv_calib3d420.dll.a \
@@ -66,7 +65,6 @@ SOURCES += \
     add_friend_dialog.cpp \
     friend_request_dialog.cpp \
     friend_request_list_dialog.cpp \
-    face_detect.cpp \
     friend_item.cpp \
     friend_list.cpp \
     kernel.cpp \
@@ -93,7 +91,6 @@ HEADERS += \
     add_friend_dialog.h \
     friend_request_dialog.h \
     friend_request_list_dialog.h \
-    face_detect.h \
     friend_item.h \
     friend_list.h \
     kernel.h \
@@ -125,13 +122,6 @@ FORMS += \
     meeting_dialog.ui \
     recording_files_dialog.ui \
     chat_dialog.ui
-
-# 复制 haarcascade XML 到输出目录
-CONFIG(release, debug|release) {
-    COPIES += haarcascade_files
-    haarcascade_files.files = $$PWD/haarcascade_frontalface_default.xml $$PWD/haarcascade_eye_tree_eyeglasses.xml
-    haarcascade_files.path = $$OUT_PWD/release
-}
 
 # Default rules for deployment.
 qnx: target.path = /tmp/$${TARGET}/bin

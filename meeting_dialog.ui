@@ -252,19 +252,7 @@ QPushButton:hover { background: #D3D4D9; }</string>
         </property>
        </widget>
       </item>
-      <item>
-       <widget class="QComboBox" name="cb_funnyPic">
-        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
-        <property name="styleSheet">
-         <string>QComboBox { border: 1px solid #E5E6EB; border-radius: 8px; padding: 6px 12px; font-size: 14px; font-family: Microsoft YaHei; background: white; }
-QComboBox:hover { border-color: #1677FF; }</string>
-        </property>
-        <item><property name="text"><string>无</string></property></item>
-        <item><property name="text"><string>兔耳朵</string></property></item>
-        <item><property name="text"><string>帽子</string></property></item>
-       </widget>
-      </item>
-      <item>
+<item>
        <spacer name="hs_controlMid">
         <property name="orientation"><enum>Qt::Horizontal</enum></property>
         <property name="sizeHint"><size><width>40</width><height>20</height></size></property>

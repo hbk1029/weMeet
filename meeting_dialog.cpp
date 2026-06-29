@@ -55,16 +55,6 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     connect(ui->pb_camera, &QPushButton::clicked, this, &MeetingDialog::slot_handleCamera);
     connect(ui->pb_screenShare, &QPushButton::clicked, this, &MeetingDialog::slot_handleScreen);
 
-    // ---- 萌拍下拉框 ----
-    ui->cb_funnyPic->setCurrentIndex(0);
-    connect(ui->cb_funnyPic, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int index) {
-        if (m_pCameraCapture) {
-            QMetaObject::invokeMethod(m_pCameraCapture.get(), "slot_setEffect", Qt::QueuedConnection, Q_ARG(int, index));
-            QMetaObject::invokeMethod(m_pCameraCapture.get(), "slot_setFaceDetect", Qt::QueuedConnection, Q_ARG(bool, index != 0));
-        }
-    });
-
     // ---- 聊天输入 ----
     ui->pb_send->setAutoDefault(false);
 
@@ -709,7 +699,6 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     ui->tb_messages->clear();
     m_elapsedSec = 0;
     ui->lb_timer->setText("00:00");
-    ui->cb_funnyPic->setCurrentIndex(0);
     m_remoteAudioBufs.clear();
 
     initAudioPipe();

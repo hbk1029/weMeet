@@ -46,7 +46,7 @@
         <file>images/folders.png</file>
         <file>images/font.png</file>
         <file>images/groupChat 2.png</file>
-        <file>images/hat.png</file>
+
         <file>images/Help.png</file>
         <file>images/history.png</file>
         <file>images/ic_max_huanyuan.png</file>
@@ -69,7 +69,7 @@
         <file>images/sett.png</file>
         <file>images/share.png</file>
         <file>images/style.png</file>
-        <file>images/tuer.png</file>
+
         <file>images/under.png</file>
     </qresource>
 </RCC>

@@ -1,16 +1,11 @@
 ﻿#include "camera_capture.h"
 #include "tracelog.h"
-#include "face_detect.h"
 #include <QDebug>
-#include <QPainter>
 
 using namespace std;
 
 CameraCapture::CameraCapture(QObject *parent) : QObject(parent)
 {
-    m_imgRabbit.load(":/images/tuer.png");
-    m_imgHat.load(":/images/hat.png");
-
     m_pWorkerThread = new QThread(this);
     m_pWorkerThread->setObjectName("CameraCaptureThread");
     connect(m_pWorkerThread, &QThread::started, this, &CameraCapture::slot_init);
@@ -67,10 +62,7 @@ void CameraCapture::slot_capture()
     QImage img(frame.data, frame.cols, frame.rows, frame.step, QImage::Format_RGB888);
     img = img.copy();
 
-    // 人脸检测 & 贴纸叠加
-    drawEffect(img);
-
-    // 本地预览（带特效，跳过 H.264 色度损失）
+    // 本地预览
     if (m_pCaptureMs && m_pClock) {
         m_pCaptureMs->store(m_pClock->elapsed(), memory_order_release);
     }
@@ -84,39 +76,6 @@ void CameraCapture::slot_encode()
 {
     if (m_frame.isNull()) return;
     m_pEncoder->slot_encode(m_frame);
-    m_frameCount++;
-}
-
-void CameraCapture::drawEffect(QImage& frame)
-{
-    if (!m_isFaceDetect || m_effectType == EffectNone) return;
-
-    // 每 5 帧检测一次人脸
-    vector<cv::Rect> faces;
-    if (m_frameCount % 5 == 0) {
-        cv::Mat mat(frame.height(), frame.width(), CV_8UC3,
-                    const_cast<uchar*>(frame.bits()), frame.bytesPerLine());
-        cv::cvtColor(mat, mat, cv::COLOR_RGB2BGR);
-        if (m_pFaceDetect) m_pFaceDetect->find(mat, faces);
-        cv::cvtColor(mat, mat, cv::COLOR_BGR2RGB);
-        if (!faces.empty()) {
-            m_faces = faces;
-        }
-    }
-
-    if (m_faces.empty()) return;
-
-    QImage* sticker = nullptr;
-    if (m_effectType == EffectRabbit) sticker = &m_imgRabbit;
-    else if (m_effectType == EffectHat) sticker = &m_imgHat;
-    if (!sticker || sticker->isNull()) return;
-
-    QPainter paint(&frame);
-    for (const auto& r : m_faces) {
-        int x = r.x + r.width * 0.5  - sticker->width() * 0.5 + 20;
-        int y = r.y - sticker->height();
-        paint.drawImage(QPoint(x, y), *sticker);
-    }
 }
 
 void CameraCapture::slot_open()
@@ -126,11 +85,6 @@ void CameraCapture::slot_open()
         qWarning() << "[CameraCapture] 摄像头打开失败";
         if (m_pCaptureTimer) m_pCaptureTimer->stop();
         return;
-    }
-
-    if (!m_pFaceDetect) {
-        m_pFaceDetect.reset(new FaceDetector());
-        m_pFaceDetect->init();
     }
 
     if (m_pEncoder) m_pEncoder->slot_requestKeyFrame();
@@ -144,7 +98,6 @@ void CameraCapture::slot_close()
     if (m_pCaptureTimer) m_pCaptureTimer->stop();
     if (m_pEncodeTimer)  m_pEncodeTimer->stop();
     if (m_camera.isOpened()) m_camera.release();
-    m_faces.clear();
 }
 
 void CameraCapture::slot_requestKeyFrame()
@@ -159,16 +112,4 @@ void CameraCapture::setBitrate(int bitrate)
     if (m_pEncoder) {
         m_pEncoder->setBitrate(bitrate);
     }
-}
-
-void CameraCapture::slot_setFaceDetect(bool on)
-{
-    m_isFaceDetect = on;
-    if (!on) m_faces.clear();
-}
-
-void CameraCapture::slot_setEffect(int type)
-{
-    m_effectType = type;
-    if (type == EffectNone) m_faces.clear();
 }
