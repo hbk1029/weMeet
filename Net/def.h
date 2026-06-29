@@ -13,9 +13,9 @@
 //epoll最大长度
 #define _DEF_EPOLL_SIZE             (4096)
 //线程池阈值
-#define _DEF_THREAD_MAX             (100)
-#define _DEF_THREAD_MIN             (10)
-#define _DEF_QUEUE_MAX              (1000)
+#define _DEF_THREAD_MAX             (32)
+#define _DEF_THREAD_MIN             (4)
+#define _DEF_QUEUE_MAX              (256)
 //IP地址长度
 #define _DEF_IP_SIZE                (16)
 

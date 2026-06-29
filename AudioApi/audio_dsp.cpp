@@ -5,14 +5,10 @@
 #include <cstring>
 using namespace std;
 
-// ---- AGC 参数 ----
-constexpr float AGC_TARGET_RMS  = 3277.0f;   // 目标电平 -20dBFS
-constexpr float AGC_NOISE_FLOOR = 500.0f;    // 噪音门限
-constexpr float AGC_MAX_GAIN    = 3.0f;      // 最大增益 3x
-constexpr float AGC_MIN_GAIN    = 0.15f;     // 最小增益 0.15x
-constexpr float AGC_DEAD_ZONE   = 4.0f;      // 死区 ±4dB
-constexpr float AGC_ATTACK      = 0.015f;    // 攻击平滑系数
-constexpr float AGC_RELEASE     = 0.01f;     // 释放平滑系数
+// ---- Speex 官方 AGC 参数（保守配置，防止与 AEC 正反馈静音）----
+// 原理：AGC 运行在 speex_preprocess_run() 内部，与回声抑制共享状态
+// 保守策略：增益上限压到 10dB(3.16x)，攻击慢(6dB/s)，释放快(-40dB/s)
+// 避免放大残余回声 → 防止 AEC 滤波器发散 → 防止静音
 
 AudioDSP::AudioDSP(QObject* parent)
     : QObject(parent)
@@ -64,6 +60,17 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
     speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &echoActive);
     speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_VAD, &off);
 
+    // ---- 官方 AGC 配置（保守参数）----
+    int agcOn     = 1;
+    int agcMaxGain = 10;     // 最大增益 10dB（≈3.16x），与旧自研版 3.0x 对齐，防止放大残余回声
+    int agcIncr    = 6;      // 增益提升 6dB/s（默认12），慢攻防止 AEC 追不上
+    int agcDecr    = -40;    // 增益衰减 -40dB/s（默认），快释防止爆音
+
+    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC, &agcOn);
+    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC_MAX_GAIN, &agcMaxGain);
+    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC_INCREMENT, &agcIncr);
+    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC_DECREMENT, &agcDecr);
+
     m_silence = QByteArray(frameSamples * 2, 0);
 
     m_playbackBuffer.resize(PLAYBACK_BUFFER_SIZE * frameSamples);
@@ -72,7 +79,6 @@ bool AudioDSP::init(int sampleRate, int frameSamples)
     m_bufferedCount = 0;
 
     m_isInit  = true;
-    m_agcGain = 1.0f;
     qDebug() << "[AudioDSP] 初始化完成 sr=" << sampleRate << "frame=" << frameSamples
              << "tail=" << filterLength << "buffer=" << PLAYBACK_BUFFER_SIZE;
     return true;
@@ -111,45 +117,7 @@ void AudioDSP::processCapture(spx_int16_t* pcm)
 
     processPlayback();                      // Step 0: 先喂 AEC 播放参考
     speex_echo_capture(m_pEcho, pcm, pcm);  // Step 1: AEC 回声消除
-    speex_preprocess_run(m_pPre, pcm);      // Step 2: 降噪 + 残余回声抑制
-    processAgc(pcm);                        // Step 3: 自研 AGC
-}
-
-void AudioDSP::processAgc(spx_int16_t* pcm)
-{
-    float sumSq = 0.0f;
-    for (int i = 0; i < m_frameSamples; i++) {
-        float s = static_cast<float>(pcm[i]);
-        sumSq += s * s;
-    }
-    float rms = sqrt(sumSq / m_frameSamples);
-
-    bool needApply = true;
-    if (rms < AGC_NOISE_FLOOR) {
-        m_agcGain += (1.0f - m_agcGain) * 0.005f;
-        needApply = (m_agcGain < 0.999f || m_agcGain > 1.001f);
-    } else {
-        float desired = AGC_TARGET_RMS / rms;
-        if (desired < AGC_MIN_GAIN) desired = AGC_MIN_GAIN;
-        if (desired > AGC_MAX_GAIN) desired = AGC_MAX_GAIN;
-
-        float curDB = 20.0f * log10(m_agcGain);
-        float tgtDB = 20.0f * log10(desired);
-        if (fabs(curDB - tgtDB) > AGC_DEAD_ZONE) {
-            float coef = (desired > m_agcGain) ? AGC_ATTACK : AGC_RELEASE;
-            m_agcGain = (1.0f - coef) * m_agcGain + coef * desired;
-        }
-        needApply = !(m_agcGain > 0.998f && m_agcGain < 1.002f);
-    }
-
-    if (needApply) {
-        for (int i = 0; i < m_frameSamples; i++) {
-            float s = static_cast<float>(pcm[i]) * m_agcGain;
-            if (s > 32767.0f)  s = 32767.0f;
-            if (s < -32768.0f) s = -32768.0f;
-            pcm[i] = static_cast<spx_int16_t>(s);
-        }
-    }
+    speex_preprocess_run(m_pPre, pcm);      // Step 2: 降噪 + 残余回声抑制 + 官方AGC
 }
 
 void AudioDSP::slot_addSilence()
@@ -166,7 +134,6 @@ void AudioDSP::reset()
     if (!m_isInit) return;
 
     speex_echo_state_reset(m_pEcho);
-    m_agcGain = 1.0f;
     QMutexLocker lock(&m_mutex);
     m_playbackBuffer.fill(0);
     m_writeIndex    = 0;

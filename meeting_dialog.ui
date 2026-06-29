@@ -3,10 +3,10 @@
  <class>MeetingDialog</class>
  <widget class="QWidget" name="MeetingDialog">
   <property name="geometry">
-   <rect><x>0</x><y>0</y><width>1100</width><height>680</height></rect>
+   <rect><x>0</x><y>0</y><width>1080</width><height>680</height></rect>
   </property>
   <property name="minimumSize">
-   <size><width>900</width><height>600</height></size>
+   <size><width>0</width><height>0</height></size>
   </property>
   <property name="windowTitle">
    <string>视频会议</string>
@@ -96,11 +96,11 @@ QPushButton:hover { background: #F0F5FF; }</string>
        </property>
       </widget>
      </item>
-     <!-- 右侧：边栏（成员+聊天），固定 320px -->
+     <!-- 右侧：边栏（成员+聊天），固定 240px -->
      <item>
       <widget class="QWidget" name="wdg_sidebar">
-       <property name="minimumSize"><size><width>280</width><height>0</height></size></property>
-       <property name="maximumSize"><size><width>280</width><height>16777215</height></size></property>
+       <property name="minimumSize"><size><width>240</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>240</width><height>16777215</height></size></property>
        <property name="styleSheet"><string>QWidget#wdg_sidebar { background: white; border-left: 1px solid #E5E6EB; }</string></property>
        <layout class="QVBoxLayout" name="vl_sidebar">
         <property name="spacing"><number>0</number></property>

@@ -156,6 +156,8 @@ private:
     void updateScreenLayout();  // 屏幕共享显隐切换
     void addCardToLayout(QWidget* card);
     void removeCardFromLayout(QWidget* card);
+    void createLocalCard();   // 创建本地摄像头卡片（侧边栏）
+    void destroyLocalCard();  // 销毁本地摄像头卡片
     bool isAudioStalled(qint64 audioPlayTime);
     bool syncScreenFrame(qint64 captureMs);
 
@@ -183,12 +185,18 @@ private:
     std::unique_ptr<ScreenCapture> m_pScreenCapture;
     // 远端成员摄像头解码器（按 userId 索引）
     std::map<int, MemberDecoderInfo> m_userDecoders;
-    // 屏幕共享布局容器（有共享时显示上半部）
+    // 屏幕共享布局容器（始终可见，无流时纯黑占位）
     QWidget* m_pScreenContainer = nullptr;
     // 摄像头卡片滚动区
     QScrollArea* m_pCameraScroll = nullptr;
     QWidget* m_pCardContainer = nullptr;
     QVBoxLayout* m_pCardLayout = nullptr;
+    // 本地摄像头卡片（仅无屏幕共享时存在，与远端卡片并列）
+    OpenGLRenderer* m_pLocalRenderer = nullptr;
+    QWidget* m_pLocalCard     = nullptr;
+    QLabel* m_pLocalNameLabel = nullptr;
+    static constexpr int LOCAL_CARD_WIDTH  = 112;
+    static constexpr int LOCAL_CARD_HEIGHT = 101;
     bool m_isCameraOn;
     bool m_isScreenOn;
     bool m_hasRemoteScreen;

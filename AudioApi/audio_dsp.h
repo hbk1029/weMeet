@@ -47,9 +47,7 @@ private:
     bool m_isInit      = false;
     QByteArray m_silence;
 
-    // 自研 AGC：RMS-based，替代 Speex 内置 AGC（与 AEC 组合会静音）
-    float m_agcGain = 1.0f;
-    void processAgc(spx_int16_t* pcm);
+    // Speex 官方 AGC：在 speex_preprocess_run() 内部运行，配合保守参数避免正反馈
 
     // 播放环形缓冲：600ms（AEC 500ms + 抖动余量）
     static constexpr int PLAYBACK_BUFFER_SIZE = 30;

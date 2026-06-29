@@ -42,6 +42,11 @@ MeetingDialog::MeetingDialog(QWidget *parent)
 {
     ui->setupUi(this);
 
+    // 窗口固定尺寸：720(视频)+120(摄像头)+240(聊天)=1080，680 高度
+    setMinimumSize(0, 0);             // 解除 .ui 的 900×600 约束
+    resize(1080, 680);
+    ui->wdg_sidebar->setFixedWidth(240);
+
     // ---- 会议管理按钮 ----
     connect(ui->pb_endMeeting, &QPushButton::clicked, this, &MeetingDialog::sig_meetingEnd);
 
@@ -149,7 +154,7 @@ void MeetingDialog::startCamera()
 {
     QMetaObject::invokeMethod(m_pCameraCapture.get(), "slot_open", Qt::QueuedConnection);
     m_isCameraOn = true;
-    updateScreenLayout();
+    createLocalCard();
     ui->pb_camera->setText(QString::fromUtf8("关闭摄像头"));
 }
 
@@ -159,9 +164,9 @@ void MeetingDialog::stopCamera()
 
     m_pendingFrames.clear();
     m_pMainRenderer->slot_clear();
+    destroyLocalCard();
 
     m_isCameraOn = false;
-    updateScreenLayout();
     ui->pb_camera->setText(QString::fromUtf8("摄像头"));
 
     QMetaObject::invokeMethod(this, [this]() {
@@ -186,8 +191,6 @@ void MeetingDialog::slot_handleScreen()
 void MeetingDialog::startScreen()
 {
     m_isScreenOn = true;
-    updateScreenLayout();
-    // 本地预览已由 m_pMainRenderer GPU 合成 PIP，无需额外控件
 
     m_pScreenCapture->slot_start();
 
@@ -210,7 +213,6 @@ void MeetingDialog::stopScreen()
     m_pMainRenderer->slot_clear();
 
     m_isScreenOn = false;
-    updateScreenLayout();
     ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
     ui->pb_screenShare->setStyleSheet(btnGray);
 
@@ -509,7 +511,6 @@ void MeetingDialog::clearRemoteScreenVideo()
 
     m_hasRemoteScreen = false;
     m_pendingScreenImg = QImage();
-    updateScreenLayout();
     if (m_pMainRenderer) m_pMainRenderer->slot_clear();
     m_remoteScreenStopped = true;
 
@@ -817,7 +818,6 @@ void MeetingDialog::initCameraPipe()
         m_lastScreenRenderMs = now;
         if (!m_hasRemoteScreen) {
             m_hasRemoteScreen = true;
-            updateScreenLayout();
             TRACE("SCRN_FRAME first frame: %dx%d container=%d",
                   width, height, m_pScreenContainer ? m_pScreenContainer->isVisible() : -1);
         }
@@ -848,11 +848,13 @@ void MeetingDialog::initCameraPipe()
         recordVideoFrame(img, true);
     });
 
-    // 本地摄像头预览 → 始终作为 PIP 合成到主渲染器右上角
+    // 本地摄像头预览 → 永远路由到侧边栏本地卡片
     connect(m_pCameraCapture.get(), &CameraCapture::sig_localPreviewFrame, this,
             [this](QImage img) {
-        m_pMainRenderer->slot_setPipFrame(
-            OpenGLRenderer::fromQImage(img), img.width(), img.height());
+        if (m_pLocalRenderer) {
+            m_pLocalRenderer->slot_setFrame(
+                OpenGLRenderer::fromQImage(img), img.width(), img.height());
+        }
     });
     connect(m_pCameraCapture.get(), &CameraCapture::sig_localPreviewFrame, this,
             [this](QImage img) {
@@ -875,36 +877,44 @@ void MeetingDialog::initCameraPipe()
 
 void MeetingDialog::initMeetingLayout()
 {
-    // 构建视频区布局（屏幕共享区 + 摄像头滚动列表）
+    // 重建布局前清理旧的本地卡片（QWidget 树即将重建）
+    if (m_pLocalCard) {
+        m_pLocalRenderer = nullptr;
+        m_pLocalNameLabel = nullptr;
+        m_pLocalCard = nullptr;  // QWidget 树重建时会自动析构
+    }
+
+    // 构建视频区布局（左侧屏幕共享区自适应 + 右侧卡片 120px 固定）
     QHBoxLayout* videoAreaLayout = new QHBoxLayout(ui->wdg_videoArea);
     videoAreaLayout->setContentsMargins(0, 0, 0, 0);
-    videoAreaLayout->setSpacing(4);
+    videoAreaLayout->setSpacing(0);
 
-    // 左侧：屏幕共享区（初始隐藏，有内容时填满）
+    // 左侧：屏幕共享区（始终可见，无流时纯黑占位，自动吃满剩余宽度）
     m_pScreenContainer = new QWidget(ui->wdg_videoArea);
-    m_pScreenContainer->setVisible(false);
+    m_pScreenContainer->setVisible(true);
     QVBoxLayout* screenLayout = new QVBoxLayout(m_pScreenContainer);
     screenLayout->setContentsMargins(0, 0, 0, 0);
     screenLayout->addWidget(m_pMainRenderer.get(), 1);
-    videoAreaLayout->addWidget(m_pScreenContainer, 8);
+    videoAreaLayout->addWidget(m_pScreenContainer);
 
-    // 右侧：摄像头卡片竖列（QScrollArea + 单列卡片）
+    // 右侧：摄像头卡片竖列（固定 140px）
     m_pCameraScroll = new QScrollArea(ui->wdg_videoArea);
     m_pCameraScroll->setWidgetResizable(true);
     m_pCameraScroll->setFrameShape(QFrame::NoFrame);
     m_pCameraScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // 垂直滚动条始终关闭（卡片少时不需要；卡片多时滚轮仍可滚动）
     m_pCameraScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_pCameraScroll->setStyleSheet(
-        "QScrollArea { border: none; padding: 0px; background: #1A1A2E; }"
+        "QScrollArea { border: none; border-left: 1px solid #2D2D44;"
+        "  padding: 0px; background: #1E1E32; }"
         "QScrollArea > QWidget { padding: 0px; margin: 0px; }");
-    m_pCameraScroll->setFixedWidth(156);
+    m_pCameraScroll->setFixedWidth(120);
+    m_pCameraScroll->setVisible(true);
 
     m_pCardContainer = new QWidget(m_pCameraScroll);
-    m_pCardContainer->setStyleSheet("background: #1A1A2E;");
+    m_pCardContainer->setStyleSheet("background: #1E1E32;");
     m_pCardLayout = new QVBoxLayout(m_pCardContainer);
-    m_pCardLayout->setContentsMargins(6, 6, 6, 6);
-    m_pCardLayout->setSpacing(6);
+    m_pCardLayout->setContentsMargins(4, 4, 4, 4);
+    m_pCardLayout->setSpacing(4);
     m_pCardLayout->addStretch();
     m_pCameraScroll->setWidget(m_pCardContainer);
     videoAreaLayout->addWidget(m_pCameraScroll);
@@ -989,15 +999,15 @@ VideoDec* MeetingDialog::getOrCreateDecoder(int userId, const QString& userName)
     // 1. 创建解码器
     info.pDecoder = new VideoDec(nullptr);
 
-    // 2. 卡片 144×128：宽=156-12(左右margin各6)，高=144*3/4+20(标签)
+    // 2. 卡片 132×119：宽=140-8(左右margin各4)，高=132*3/4+20(标签)
     info.pCard = new QWidget(m_pCardContainer);
-    info.pCard->setFixedSize(144, 128);
+    info.pCard->setFixedSize(LOCAL_CARD_WIDTH, LOCAL_CARD_HEIGHT);
     info.pCard->setStyleSheet("background: #2A2A3E; border-radius: 8px;");
     QVBoxLayout* cardLayout = new QVBoxLayout(info.pCard);
     cardLayout->setContentsMargins(0, 0, 0, 0);
     cardLayout->setSpacing(0);
 
-    // 3. 渲染器 stretch=1，占据 144×108（严格 4:3）
+    // 3. 渲染器 stretch=1，占据 132×99（严格 4:3）
     info.pRenderer = new OpenGLRenderer(info.pCard);
     cardLayout->addWidget(info.pRenderer, 1);
 
@@ -1107,15 +1117,52 @@ void MeetingDialog::removeCardFromLayout(QWidget* card)
             return;
         }
     }
+    // 未在布局中找到，直接销毁
+    card->deleteLater();
+}
+
+void MeetingDialog::createLocalCard()
+{
+    if (m_pLocalCard) return;  // 已存在，不重复创建
+
+    // 卡片 112×101，深色圆角背景，与远端卡片样式对齐
+    m_pLocalCard = new QWidget(m_pCardContainer);
+    m_pLocalCard->setFixedSize(LOCAL_CARD_WIDTH, LOCAL_CARD_HEIGHT);
+    m_pLocalCard->setStyleSheet("background: #2A2A3E; border-radius: 8px;");
+    QVBoxLayout* cardLayout = new QVBoxLayout(m_pLocalCard);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setSpacing(0);
+
+    // 渲染器 stretch=1，占据 112×84（严格 4:3）
+    m_pLocalRenderer = new OpenGLRenderer(m_pLocalCard);
+    cardLayout->addWidget(m_pLocalRenderer, 1);
+
+    // 名称标签（固定 20px）
+    m_pLocalNameLabel = new QLabel(QString::fromUtf8("\346\210\221"), m_pLocalCard);  // "我"
+    m_pLocalNameLabel->setFixedHeight(20);
+    m_pLocalNameLabel->setAlignment(Qt::AlignCenter);
+    m_pLocalNameLabel->setStyleSheet(
+        "font-size:12px; color:#CCC; font-family:Microsoft YaHei; background:transparent;");
+    cardLayout->addWidget(m_pLocalNameLabel);
+
+    addCardToLayout(m_pLocalCard);
+    TRACE("LOCAL_CARD created");
+}
+
+void MeetingDialog::destroyLocalCard()
+{
+    if (!m_pLocalCard) return;
+
+    m_pLocalRenderer = nullptr;  // QWidget 析构时会递归删除子控件
+    m_pLocalNameLabel = nullptr;
+    removeCardFromLayout(m_pLocalCard);
+    m_pLocalCard = nullptr;
+    TRACE("LOCAL_CARD destroyed");
 }
 
 void MeetingDialog::updateScreenLayout()
 {
-    // 左侧屏幕区：仅在本地或远端有屏幕共享时显示（摄像头不再触发）
-    bool screenActive = m_isScreenOn || m_hasRemoteScreen;
-    if (m_pScreenContainer)
-        m_pScreenContainer->setVisible(screenActive);
-    // 右侧摄像头卡片区：仅当有远端摄像头卡片时才显示
-    if (m_pCameraScroll)
-        m_pCameraScroll->setVisible(!m_userDecoders.empty());
+    // 两侧均常驻：左侧纯黑占位把侧边栏压在最右，右侧始终可见
+    if (m_pScreenContainer) m_pScreenContainer->setVisible(true);
+    if (m_pCameraScroll)    m_pCameraScroll->setVisible(true);
 }
