@@ -13,6 +13,7 @@ OpusEnc::OpusEnc(QObject *parent) : QObject(parent)
     opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_BITRATE(32000));
     opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_INBAND_FEC(1));
     opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_PACKET_LOSS_PERC(10));
+    opus_encoder_ctl(m_pEncoder.get(), OPUS_SET_VBR_CONSTRAINT(1));
 
     m_buffer.resize(MAX_ENCODED_SIZE);
 }
