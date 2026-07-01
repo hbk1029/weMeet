@@ -37,6 +37,7 @@ public:
     // RTP 回调注册：每个 SSRC 注册音频+视频回调，pt 字段自动路由
     void registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb);
     void unregisterSsrc(unsigned int ssrc);
+    void unregisterAllSsrcs();
 
     // RTCP 管理器（由 Kernel 注入）
     void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }

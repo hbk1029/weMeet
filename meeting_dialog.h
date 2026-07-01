@@ -9,6 +9,7 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <atomic>
@@ -73,8 +74,9 @@ public:
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
     void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
-    void setRemoteAudioSsrc(unsigned int ssrc)  { m_remoteAudioSsrc = ssrc; }
-    void setRemoteScreenSsrc(unsigned int ssrc) { m_remoteScreenSsrc = ssrc; }
+    void setRemoteAudioSsrc(int userId, unsigned int ssrc)  { m_userAudioSsrc[userId] = ssrc; }
+    void setRemoteScreenSsrc(int userId, unsigned int ssrc) { m_userScreenSsrc[userId] = ssrc; }
+    QString memberName(int userId) const;
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
     qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(std::memory_order_acquire); }
@@ -138,8 +140,8 @@ private slots:
 
     // 音频混合：本地 + 所有远端 PCM → MediaRecorder（信号直连）
     void mixAudioFrames(QByteArray localPcm);
-    // 视频录制入口：仅当录制中且仅一路源通过互斥条件（消除多源帧交错）
-    void recordVideoFrame(QImage img, bool isScreenSource = false);
+    // 录制：快照拼图 → 送编码
+    void recordFrame();
 
 private:
     // ====== [音频管理] 原子函数 ======
@@ -190,6 +192,20 @@ private:
     QScrollArea* m_pCameraScroll = nullptr;
     QWidget* m_pCardContainer = nullptr;
     QVBoxLayout* m_pCardLayout = nullptr;
+    // 画廊网格（默认布局，多人摄像头呈网格排列）
+    QWidget* m_pGalleryContainer = nullptr;
+    QGridLayout* m_pGalleryLayout = nullptr;
+    bool m_galleryMode = false;
+    void updateGalleryLayout();
+    void switchToGalleryMode();
+    void switchToMainViewMode();
+    static constexpr int GALLERY_CARD_MAX_W = 260;
+    static constexpr int GALLERY_CARD_MAX_H = 195;
+    // 每用户渲染限速
+    std::map<int, qint64> m_lastCardRender;
+    static constexpr int CARD_RENDER_INTERVAL_MS = 66;  // ~15fps
+    // 码率自适应
+    void adjustBitrateForMemberCount();
     // 本地摄像头卡片（仅无屏幕共享时存在，与远端卡片并列）
     OpenGLRenderer* m_pLocalRenderer = nullptr;
     QWidget* m_pLocalCard     = nullptr;
@@ -205,8 +221,8 @@ private:
     // 音视频同步
     QElapsedTimer* m_pSessionClock = nullptr;
     RtcpManager* m_pRtcpManager = nullptr;
-    unsigned int m_remoteAudioSsrc = 0;
-    unsigned int m_remoteScreenSsrc = 0;
+    std::map<int, unsigned int> m_userAudioSsrc;   // userId → audio SSRC
+    std::map<int, unsigned int> m_userScreenSsrc;  // userId → screen SSRC
     std::atomic<qint64> m_audioCaptureMs{0};
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
@@ -228,14 +244,17 @@ private:
     QElapsedTimer m_renderClock;
     qint64 m_lastCameraRenderMs = 0;
     qint64 m_lastScreenRenderMs = 0;
-    qint64 m_lastLocalRecMs = 0;
     QImage m_pendingScreenImg;
     static constexpr int CAMERA_FRAME_INTERVAL_MS = 40;
     static constexpr int SCREEN_FRAME_INTERVAL_MS = 40;
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
-    QTimer* m_pRecordTimer;
+    QTimer* m_pRecordTimer;       // 时长标签更新（1s）
+    QTimer* m_pFrameTimer = nullptr;  // 录帧定时器（25fps）
     int m_recordSec;
+    QImage m_screenFrame;   // 屏幕快照
+    QImage m_localFrame;    // 本地摄像头快照
+    std::map<int, QImage> m_remoteFrames;  // 远端摄像头快照
     // 远端音频缓冲
     struct RemoteAudioBuf {
         QByteArray pcm;
@@ -244,7 +263,7 @@ private:
     std::map<unsigned int, RemoteAudioBuf> m_remoteAudioBufs;
     static constexpr int REMOTE_AUDIO_TIMEOUT_MS = 500;
     // 音频 DSP
-    std::unique_ptr<AudioDSP> m_pAudioDSP;
+    std::unique_ptr<AudioDsp> m_pAudioDsp;
     // 侧边栏
     static constexpr int SYNC_WINDOW_CAMERA_MS = 200;
     static constexpr int SYNC_WINDOW_SCREEN_MS = 250;

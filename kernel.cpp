@@ -278,8 +278,8 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     m_ssrcToUserId[ssrcScreen] = userId;
     m_remoteScreenSsrc = ssrcScreen;
 
-    m_pMeetingDlg->setRemoteAudioSsrc(ssrcAudio);
-    m_pMeetingDlg->setRemoteScreenSsrc(ssrcScreen);
+    m_pMeetingDlg->setRemoteAudioSsrc(userId, ssrcAudio);
+    m_pMeetingDlg->setRemoteScreenSsrc(userId, ssrcScreen);
 
     auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
                            unsigned short seq) {
@@ -954,6 +954,10 @@ void Kernel::slot_meetingExit() {
     m_currentMeetingId = 0;
     // 清理 RTP/RTCP 状态
     uninitRtcp();
+    if (m_pUdpMediator) {
+        auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+        if (mediator) mediator->unregisterAllSsrcs();
+    }
     m_ssrcToUserId.clear();
     m_sessionClockStarted = false;  // 音视频同步：重置时钟
 }
@@ -1166,8 +1170,8 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
         }
     } else if (rq->userId > 0) {
         // 摄像头帧：按 userId 创建/获取独立解码器（TCP 降级路径）
-        VideoDec* dec = m_pMeetingDlg->getOrCreateDecoder(rq->userId,
-            QString::fromUtf8("User%1").arg(rq->userId));
+        QString name = m_pMeetingDlg->memberName(rq->userId);
+        VideoDec* dec = m_pMeetingDlg->getOrCreateDecoder(rq->userId, name);
         if (dec) {
             QByteArray packetData(rq->data, rq->dataLen);
             QMetaObject::invokeMethod(dec, "slot_decode", Qt::QueuedConnection,

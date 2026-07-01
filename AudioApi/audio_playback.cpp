@@ -2,6 +2,8 @@
 #include "audio_dsp.h"
 #include "tracelog.h"
 #include <QDebug>
+#include <cmath>
+#include <vector>
 using namespace std;
 
 AudioPlayback::AudioPlayback(QObject *parent)
@@ -37,10 +39,7 @@ AudioPlayback::AudioPlayback(QObject *parent)
                    << "/" << static_cast<int>(obtained.channels) << "/" << obtained.samples;
     }
 
-    // Opus 解码器：nullptr 父对象，析构时 deleteLater 安全释放
-    m_pDecoder = new OpusDec(nullptr);
-    connect(m_pDecoder, &OpusDec::sig_decodedData, this,
-            &AudioPlayback::slot_playAudioFrame);
+    // 每 SSRC 的 OpusDec 按需创建（recvRemoteAudio 首次收到对应 SSRC 时）
 }
 
 AudioPlayback::~AudioPlayback()
@@ -53,10 +52,10 @@ AudioPlayback::~AudioPlayback()
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 
-    if (m_pDecoder) {
-        m_pDecoder->deleteLater();
-        m_pDecoder = nullptr;
+    for (auto& kv : m_decoders) {
+        if (kv.second) kv.second->deleteLater();
     }
+    m_decoders.clear();
 }
 
 void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
@@ -66,50 +65,72 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
 
     audio->m_callbackCount++;
 
-    // 预缓冲阶段：不播放，用静音填充
+    // 预缓冲：统计所有 SSRC 队列的总帧数
     if (!audio->m_isBuffered.load(memory_order_acquire)) {
-        int qsz;
+        int totalFrames = 0;
         {
             QMutexLocker lck(&audio->m_mutex);
-            qsz = audio->m_playbackQueue.size();
+            for (auto& kv : audio->m_ssrcBufs)
+                totalFrames += kv.second.size();
         }
-        if (qsz >= MIN_QUEUE_SIZE) {
+        if (totalFrames >= MIN_QUEUE_SIZE) {
             audio->m_isBuffered.store(true, memory_order_release);
         } else {
             if (audio->m_callbackCount <= 3 || audio->m_callbackCount % 100 == 0)
-                TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", audio->m_callbackCount, qsz, MIN_QUEUE_SIZE);
+                TRACE("AUDIO_PLAY cb #%d prebuf=%d/%d", audio->m_callbackCount, totalFrames, MIN_QUEUE_SIZE);
             audio->feedAecSilence();
             return;
         }
     }
 
-    // 锁仅保护队列出队，音频混合和 AEC 喂递在锁外执行
-    AudioFrame frame;
-    bool hasFrame = false;
+    // 从每个活跃 SSRC 各取一帧，锁仅保护出队
+    QVector<AudioFrame> toMix;
+    qint64 earliestMs = std::numeric_limits<qint64>::max();
     {
         QMutexLocker lck(&audio->m_mutex);
-        if (!audio->m_playbackQueue.isEmpty()) {
-            frame = audio->m_playbackQueue.head();
-            audio->m_playbackQueue.dequeue();
-            hasFrame = true;
+        for (auto& kv : audio->m_ssrcBufs) {
+            if (!kv.second.isEmpty()) {
+                AudioFrame f = kv.second.head();
+                kv.second.dequeue();
+                toMix.append(f);
+                if (f.captureMs > 0 && f.captureMs < earliestMs)
+                    earliestMs = f.captureMs;
+            }
         }
     }
 
-    if (hasFrame) {
-        if (frame.captureMs > 0)
-            audio->m_currentPlaybackMs.store(frame.captureMs, memory_order_release);
-        int mixLen = frame.pcm.size();
-        if (mixLen > len) mixLen = len;
-        SDL_MixAudioFormat(stream, (Uint8*)frame.pcm.data(), AUDIO_S16LSB,
-                          mixLen, SDL_MIX_MAXVOLUME);
-        audio->feedAecPlayback(reinterpret_cast<const int16_t*>(frame.pcm.constData()),
-                                frame.pcm.size());
-    } else {
+    if (toMix.isEmpty()) {
         audio->feedAecSilence();
+        if (audio->m_callbackCount <= 3 || audio->m_callbackCount % 100 == 0)
+            TRACE("AUDIO_PLAY cb #%d queue=0", audio->m_callbackCount);
+        return;
     }
 
+    // 软件混音：浮点累加所有 SSRC 的 PCM → tanh 软削波
+    if (earliestMs < std::numeric_limits<qint64>::max())
+        audio->m_currentPlaybackMs.store(earliestMs, memory_order_release);
+
+    const int samples = FRAME_BYTES / sizeof(int16_t);
+    vector<double> mixAccum(samples, 0.0);
+    for (const auto& frame : toMix) {
+        const int16_t* src = reinterpret_cast<const int16_t*>(frame.pcm.constData());
+        int srcSamples = frame.pcm.size() / static_cast<int>(sizeof(int16_t));
+        for (int i = 0; i < min(samples, srcSamples); i++)
+            mixAccum[i] += static_cast<double>(src[i]);
+    }
+    // tanh 软削波（与录制混音一致）
+    vector<int16_t> mixedPcm(samples);
+    for (int i = 0; i < samples; i++)
+        mixedPcm[i] = static_cast<int16_t>(tanh(mixAccum[i] / 32768.0) * 32767.0);
+
+    int mixLen = samples * static_cast<int>(sizeof(int16_t));
+    if (mixLen > len) mixLen = len;
+    SDL_MixAudioFormat(stream, reinterpret_cast<Uint8*>(mixedPcm.data()),
+                      AUDIO_S16LSB, mixLen, SDL_MIX_MAXVOLUME);
+    audio->feedAecPlayback(mixedPcm.data(), mixLen);
+
     if (audio->m_callbackCount <= 3 || audio->m_callbackCount % 100 == 0)
-        TRACE("AUDIO_PLAY cb #%d queue=%d", audio->m_callbackCount, hasFrame);
+        TRACE("AUDIO_PLAY cb #%d streams=%d", audio->m_callbackCount, static_cast<int>(toMix.size()));
 }
 
 void AudioPlayback::start()
@@ -127,6 +148,22 @@ void AudioPlayback::stop()
     m_isBuffered.store(false, memory_order_release);
     QMutexLocker lck(&m_mutex);
     m_playbackQueue.clear();
+    m_ssrcBufs.clear();
+}
+
+OpusDec* AudioPlayback::getOrCreateDecoder(unsigned int ssrc)
+{
+    auto it = m_decoders.find(ssrc);
+    if (it != m_decoders.end()) return it->second;
+
+    OpusDec* dec = new OpusDec(nullptr);
+    connect(dec, &OpusDec::sig_decodedData, this,
+            [this, ssrc](QByteArray pcm, qint64 captureMs) {
+        slot_playAudioFrame(pcm, captureMs, ssrc);
+    });
+    m_decoders[ssrc] = dec;
+    TRACE("AUDIO_DEC create decoder ssrc=%u", ssrc);
+    return dec;
 }
 
 int AudioPlayback::checkLoss(unsigned int ssrc, unsigned short seq)
@@ -144,14 +181,14 @@ int AudioPlayback::checkLoss(unsigned int ssrc, unsigned short seq)
     return gap;
 }
 
-void AudioPlayback::insertSilence(int gap, qint64 captureMs)
+void AudioPlayback::insertSilence(int gap, qint64 captureMs, unsigned int ssrc)
 {
     int lostBeforeFec = gap - 1;
     for (int i = 0; i < lostBeforeFec; i++) {
         QByteArray silence(FRAME_BYTES, 0);
         qint64 lostMs = captureMs - (gap - i) * FRAME_DURATION_MS;
         if (lostMs < 0) lostMs = 0;
-        slot_playAudioFrame(silence, lostMs);
+        slot_playAudioFrame(silence, lostMs, ssrc);
         m_silenceInserted++;
     }
     TRACE("AUDIO_FEC gap=%d lost=%d silence=%d", gap, lostBeforeFec, m_silenceInserted);
@@ -159,57 +196,59 @@ void AudioPlayback::insertSilence(int gap, qint64 captureMs)
 
 void AudioPlayback::feedAecSilence()
 {
-    if (m_pDSP && m_pDSP->isInit())
-        m_pDSP->slot_addSilence();
+    if (m_pAudioDsp) {
+        int16_t silence[960] = {};
+        m_pAudioDsp->pushPlayback(silence);
+    }
 }
 
 void AudioPlayback::feedAecPlayback(const int16_t* pcm, int bytes)
 {
-    if (m_pDSP && m_pDSP->isInit())
-        m_pDSP->slot_addPlayback(reinterpret_cast<const spx_int16_t*>(pcm));
+    if (m_pAudioDsp)
+        m_pAudioDsp->pushPlayback(pcm);
     Q_UNUSED(bytes);
 }
 
 void AudioPlayback::recvRemoteAudio(QByteArray data, qint64 captureMs, unsigned int ssrc, unsigned short seq)
 {
-    if (data.isEmpty() || !m_pDecoder) return;
+    if (data.isEmpty()) return;
 
     int gap = checkLoss(ssrc, seq);
+    OpusDec* dec = getOrCreateDecoder(ssrc);
 
-    // 连续多帧丢失 → FEC 无力恢复 → 填充静音
     if (gap > 1)
-        insertSilence(gap, captureMs);
+        insertSilence(gap, captureMs, ssrc);
 
-    // 恰好丢 1 帧 → 从当前包提取前一帧的 FEC 冗余恢复
     if (gap == 1) {
         qint64 lostMs = std::max(captureMs - FRAME_DURATION_MS, 0LL);
-        m_pDecoder->slot_decodeFec(data, lostMs);
+        dec->slot_decodeFec(data, lostMs);
         m_fecRecovered++;
         if (m_fecRecovered <= 5 || m_fecRecovered % 50 == 0)
             TRACE("AUDIO_FEC recovered #%d ssrc=%u capMs=%lld", m_fecRecovered, ssrc, lostMs);
     }
 
-    m_pendingSsrc = ssrc;
-    m_pDecoder->slot_decode(data, captureMs);
+    dec->slot_decode(data, captureMs);
 }
 
-void AudioPlayback::slot_playAudioFrame(QByteArray pcm, qint64 captureMs)
+void AudioPlayback::slot_playAudioFrame(QByteArray pcm, qint64 captureMs, unsigned int ssrc)
 {
     if (!m_running) return;
     QMutexLocker lck(&m_mutex);
-    while (m_playbackQueue.size() >= MAX_QUEUE_SIZE) {
-        m_playbackQueue.dequeue();
-    }
+    // 路由到对应 SSRC 的独立缓冲
+    auto& buf = m_ssrcBufs[ssrc];
+    while (buf.size() >= SSRC_BUF_MAX_FRAMES)
+        buf.dequeue();
     AudioFrame frame;
     frame.pcm       = pcm;
     frame.captureMs = captureMs;
-    m_playbackQueue.enqueue(frame);
+    frame.ssrc      = ssrc;
+    buf.enqueue(frame);
     if (captureMs > 0)
         m_latestEnqueuedMs.store(captureMs, memory_order_release);
     m_enqCount++;
     if (m_enqCount <= 5 || m_enqCount % 100 == 0)
-        TRACE("AUDIO_ENQ #%d queue=%d capMs=%lld ssrc=%u",
-              m_enqCount, static_cast<int>(m_playbackQueue.size()), captureMs, m_pendingSsrc);
+        TRACE("AUDIO_ENQ #%d ssrc=%u capMs=%lld buf=%d",
+              m_enqCount, ssrc, captureMs, static_cast<int>(buf.size()));
 
-    Q_EMIT sig_remotePcmForMix(pcm, m_pendingSsrc, captureMs);
+    Q_EMIT sig_remotePcmForMix(pcm, ssrc, captureMs);
 }

@@ -184,3 +184,11 @@ void UDPClientMediator::unregisterSsrc(unsigned int ssrc) {
         m_pendingPackets.erase(pit);
     }
 }
+
+void UDPClientMediator::unregisterAllSsrcs()
+{
+    m_ssrcMap.clear();
+    m_fuABuffers.clear();
+    m_pendingPackets.clear();
+    m_pendingTotal = 0;
+}
