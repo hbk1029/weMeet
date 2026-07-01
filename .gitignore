@@ -49,3 +49,4 @@ WeMeetServer/*.pro.user*
 .claude/
 .qmake.stash
 .clangd
+__pycache__/
