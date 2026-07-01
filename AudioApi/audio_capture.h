@@ -11,7 +11,7 @@ extern "C" {
 #include <SDL.h>
 }
 
-class AudioDSP;
+class AudioDsp;
 
 class AudioCapture : public QObject
 {
@@ -20,7 +20,7 @@ public:
     explicit AudioCapture(QObject *parent = nullptr);
     ~AudioCapture();
 
-    void setAudioDSP(AudioDSP* dsp) { m_pDSP = dsp; }
+    void setAudioDsp(AudioDsp* dsp) { m_pAudioDsp = dsp; }
     void setCaptureClock(atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
         m_pCaptureMs = pCaptureMs;
         m_pClock = pClock;
@@ -39,7 +39,7 @@ private:
     static void audioCallback(void *userdata, Uint8 *stream, int len);
 
     SDL_AudioDeviceID m_audioDeviceId = 0;
-    AudioDSP* m_pDSP = nullptr;
+    AudioDsp* m_pAudioDsp = nullptr;
     bool m_running = false;
 
     // 预分配缓冲区：实时音频回调内禁止 malloc，在构造时一次性分配

@@ -55,7 +55,7 @@ void MediaRecorder::start(const QString &filePath, int width, int height, int fp
 void MediaRecorder::stop()
 {
     QMetaObject::invokeMethod(this, "slot_stop",
-                              Qt::QueuedConnection);
+                              Qt::BlockingQueuedConnection);
 }
 
 void MediaRecorder::pushAudio(const QByteArray &pcmData)
@@ -567,6 +567,12 @@ void MediaRecorder::closeMp4()
         avformat_free_context(m_pFormat);
         m_pFormat = nullptr;
     }
+
+    // 释放视频编码资源，下次录制全新创建（复用 flush 后状态脏导致静默丢帧）
+    if (m_pScaler)      { sws_freeContext(m_pScaler); m_pScaler = nullptr; }
+    if (m_pVideoBuffer) { av_free(m_pVideoBuffer); m_pVideoBuffer = nullptr; }
+    if (m_pVideoFrame)  { av_frame_free(&m_pVideoFrame); }
+    if (m_pVideoEncoder) { avcodec_free_context(&m_pVideoEncoder); }
 
     m_audioBuffer.clear();
     m_readPos = 0;

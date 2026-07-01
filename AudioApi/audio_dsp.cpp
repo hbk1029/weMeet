@@ -1,158 +1,124 @@
 #include "audio_dsp.h"
-#include "tracelog.h"
 #include <QDebug>
-#include <cmath>
 #include <cstring>
-using namespace std;
 
-// ---- Speex 官方 AGC 参数（保守配置，防止与 AEC 正反馈静音）----
-// 原理：AGC 运行在 speex_preprocess_run() 内部，与回声抑制共享状态
-// 保守策略：增益上限压到 10dB(3.16x)，攻击慢(6dB/s)，释放快(-40dB/s)
-// 避免放大残余回声 → 防止 AEC 滤波器发散 → 防止静音
-
-AudioDSP::AudioDSP(QObject* parent)
-    : QObject(parent)
+AudioDsp::AudioDsp(QObject* parent)
+    : QObject{parent}, m_isInit(false), m_samples(0), m_cur(0), m_size(0),
+      m_pEcho(nullptr), m_pPreprocess(nullptr), m_silence(FRAME_BYTES, 0)
 {
 }
 
-AudioDSP::~AudioDSP()
+AudioDsp::~AudioDsp()
 {
     destroy();
 }
 
-bool AudioDSP::init(int sampleRate, int frameSamples)
+bool AudioDsp::init(int sampleRate, int samples)
 {
+    m_samples = samples;
     if (m_isInit) {
-        qWarning() << "[AudioDSP] 已初始化，先调用 destroy()";
+        qWarning() << "[AudioDsp] 已初始化，先调用 destroy()";
         return false;
     }
 
-    m_sampleRate   = sampleRate;
-    m_frameSamples = frameSamples;
+    // 初始化环形缓冲
+    m_queue.resize(QUEUE_MAX_SIZE * samples);
+    m_cur = 0;
+    m_size = 0;
 
-    int filterLength = 500 * sampleRate / 1000;  // 500ms 回声尾
+    int filterLength = ECHO_TIME_MS * sampleRate / 1000;
 
-    m_pEcho = speex_echo_state_init(frameSamples, filterLength);
+    m_pEcho = speex_echo_state_init(samples, filterLength);
     if (!m_pEcho) {
-        qWarning() << "[AudioDSP] speex_echo_state_init 失败";
+        qWarning() << "[AudioDsp] AEC 创建失败";
         return false;
     }
     speex_echo_ctl(m_pEcho, SPEEX_ECHO_SET_SAMPLING_RATE, &sampleRate);
 
-    m_pPre = speex_preprocess_state_init(frameSamples, sampleRate);
-    if (!m_pPre) {
-        qWarning() << "[AudioDSP] speex_preprocess_state_init 失败";
-        speex_echo_state_destroy(m_pEcho);
-        m_pEcho = nullptr;
+    m_pPreprocess = speex_preprocess_state_init(samples, sampleRate);
+    if (!m_pPreprocess) {
+        qWarning() << "[AudioDsp] 预处理创建失败";
+        destroy();
         return false;
     }
 
+    // ANS 降噪
     int on  = 1;
     int off = 0;
-    int noiseSuppress = -10;
-    int echoSuppress  = -20;
-    int echoActive    = -12;
+    int denoise = -10;
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_DENOISE, &on);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &denoise);
 
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_DENOISE, &on);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &noiseSuppress);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_ECHO_STATE, m_pEcho);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS, &echoSuppress);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &echoActive);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_VAD, &off);
+    // 回声抑制
+    int echoDown = -20;
+    int echoMin  = -12;
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_ECHO_STATE, m_pEcho);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS, &echoDown);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE, &echoMin);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_VAD, &off);
 
-    // ---- 官方 AGC 配置（保守参数）----
-    int agcOn     = 1;
-    int agcMaxGain = 10;     // 最大增益 10dB（≈3.16x），与旧自研版 3.0x 对齐，防止放大残余回声
-    int agcIncr    = 6;      // 增益提升 6dB/s（默认12），慢攻防止 AEC 追不上
-    int agcDecr    = -40;    // 增益衰减 -40dB/s（默认），快释防止爆音
+    // AGC 自动增益（保守参数）
+    int maxGain  = 10;
+    int gainUp   = 6;
+    int gainDown = -40;
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_AGC, &on);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_AGC_MAX_GAIN, &maxGain);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_AGC_INCREMENT, &gainUp);
+    speex_preprocess_ctl(m_pPreprocess, SPEEX_PREPROCESS_SET_AGC_DECREMENT, &gainDown);
 
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC, &agcOn);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC_MAX_GAIN, &agcMaxGain);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC_INCREMENT, &agcIncr);
-    speex_preprocess_ctl(m_pPre, SPEEX_PREPROCESS_SET_AGC_DECREMENT, &agcDecr);
-
-    m_silence = QByteArray(frameSamples * 2, 0);
-
-    m_playbackBuffer.resize(PLAYBACK_BUFFER_SIZE * frameSamples);
-    m_playbackBuffer.fill(0);
-    m_writeIndex    = 0;
-    m_bufferedCount = 0;
-
-    m_isInit  = true;
-    qDebug() << "[AudioDSP] 初始化完成 sr=" << sampleRate << "frame=" << frameSamples
-             << "tail=" << filterLength << "buffer=" << PLAYBACK_BUFFER_SIZE;
+    m_isInit = true;
+    qDebug() << "[AudioDsp] 初始化完成 sr=" << sampleRate << "frame=" << samples
+             << "tail=" << filterLength << "buffer=" << QUEUE_MAX_SIZE;
     return true;
 }
 
-void AudioDSP::slot_addPlayback(const spx_int16_t* pcm)
+void AudioDsp::pushPlayback(const spx_int16_t* pcm)
 {
     if (!m_isInit || !pcm) return;
     QMutexLocker lock(&m_mutex);
-    int offset = m_writeIndex * m_frameSamples;
-    memcpy(&m_playbackBuffer[offset], pcm, m_frameSamples * sizeof(spx_int16_t));
-    m_writeIndex = (m_writeIndex + 1) % PLAYBACK_BUFFER_SIZE;
-    if (m_bufferedCount < PLAYBACK_BUFFER_SIZE)
-        m_bufferedCount++;
+    int offset = m_cur * m_samples;
+    memcpy(&m_queue[offset], pcm, m_samples * sizeof(spx_int16_t));
+    m_cur = (m_cur + 1) % QUEUE_MAX_SIZE;
+    if (m_size < QUEUE_MAX_SIZE)
+        m_size++;
 }
 
-void AudioDSP::processPlayback()
+void AudioDsp::feedPlaybackToAec()
 {
     if (!m_isInit) return;
     QMutexLocker lock(&m_mutex);
 
-    if (m_bufferedCount > 0) {
-        int oldest = (m_writeIndex - m_bufferedCount + PLAYBACK_BUFFER_SIZE) % PLAYBACK_BUFFER_SIZE;
-        int offset = oldest * m_frameSamples;
-        speex_echo_playback(m_pEcho, &m_playbackBuffer[offset]);
-        memset(&m_playbackBuffer[offset], 0, m_frameSamples * sizeof(spx_int16_t));
-        m_bufferedCount--;
+    if (m_size > 0) {
+        int oldest = (m_cur - m_size + QUEUE_MAX_SIZE) % QUEUE_MAX_SIZE;
+        int offset = oldest * m_samples;
+        speex_echo_playback(m_pEcho, &m_queue[offset]);
+        memset(&m_queue[offset], 0, m_samples * sizeof(spx_int16_t));
+        m_size--;
     } else {
-        speex_echo_playback(m_pEcho, reinterpret_cast<const spx_int16_t*>(m_silence.constData()));
+        speex_echo_playback(m_pEcho, (spx_int16_t*)m_silence.constData());
     }
 }
 
-void AudioDSP::processCapture(spx_int16_t* pcm)
+void AudioDsp::processCapture(spx_int16_t* pcm)
 {
     if (!m_isInit || !pcm) return;
 
-    processPlayback();                      // Step 0: 先喂 AEC 播放参考
-    speex_echo_capture(m_pEcho, pcm, pcm);  // Step 1: AEC 回声消除
-    speex_preprocess_run(m_pPre, pcm);      // Step 2: 降噪 + 残余回声抑制 + 官方AGC
+    feedPlaybackToAec();
+    speex_echo_capture(m_pEcho, pcm, pcm);
+    speex_preprocess_run(m_pPreprocess, pcm);
 }
 
-void AudioDSP::slot_addSilence()
+void AudioDsp::destroy()
 {
-    if (!m_isInit) return;
-    QMutexLocker lock(&m_mutex);
-    m_writeIndex = (m_writeIndex + 1) % PLAYBACK_BUFFER_SIZE;
-    if (m_bufferedCount < PLAYBACK_BUFFER_SIZE)
-        m_bufferedCount++;
-}
-
-void AudioDSP::reset()
-{
-    if (!m_isInit) return;
-
-    speex_echo_state_reset(m_pEcho);
-    QMutexLocker lock(&m_mutex);
-    m_playbackBuffer.fill(0);
-    m_writeIndex    = 0;
-    m_bufferedCount = 0;
-    qDebug() << "[AudioDSP] 状态已重置";
-}
-
-void AudioDSP::destroy()
-{
-    if (m_pPre) {
-        speex_preprocess_state_destroy(m_pPre);
-        m_pPre = nullptr;
+    if (m_pPreprocess) {
+        speex_preprocess_state_destroy(m_pPreprocess);
+        m_pPreprocess = nullptr;
     }
     if (m_pEcho) {
         speex_echo_state_destroy(m_pEcho);
         m_pEcho = nullptr;
     }
     m_isInit = false;
-    m_frameSamples = 0;
-    m_sampleRate = 0;
-    qDebug() << "[AudioDSP] 资源已释放";
+    m_samples = 0;
+    qDebug() << "[AudioDsp] 资源已释放";
 }

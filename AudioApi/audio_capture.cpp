@@ -61,8 +61,8 @@ void AudioCapture::audioCallback(void *userdata, Uint8 *stream, int len)
         TRACE("AUDIO_CAP cb #%d len=%d thread=%lu", audio->m_callbackCount, len, GetCurrentThreadId());
 
     // DSP 处理：AEC 回声消除 + 降噪（原地修改 PCM）
-    if (audio->m_pDSP && audio->m_pDSP->isInit()) {
-        audio->m_pDSP->processCapture(reinterpret_cast<spx_int16_t*>(stream));
+    if (audio->m_pAudioDsp) {
+        audio->m_pAudioDsp->processCapture(reinterpret_cast<spx_int16_t*>(stream));
     }
 
     // 拷贝到预分配缓冲区，避免实时线程内 malloc
