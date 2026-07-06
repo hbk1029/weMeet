@@ -26,8 +26,6 @@ public:
 
 public slots:
     void slot_processFrame(QPixmap pixmap);   // 工作线程：缩放→转换→编码
-    void slot_requestKeyFrame();
-    void slot_setBitrate(int bitrate);
 
 signals:
     void sig_previewReady(QImage img);         // 回主线程做本地预览
@@ -65,8 +63,6 @@ public slots:
     void slot_start();
     void slot_stop();
     void closeAll(int timeoutMs = 3000);
-    void slot_requestKeyFrame();
-    void setBitrate(int bitrate);
 
 private slots:
     void slot_capture();   // 主线程：grabWindow + emit

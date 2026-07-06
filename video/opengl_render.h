@@ -21,7 +21,6 @@ public:
 public slots:
     // captureMs: 采集端会话时钟（ms），-1 表示无时间戳（本地预览）
     void slot_setFrame(YuvFrame frame, int width, int height, qint64 captureMs = -1);
-    void slot_setPipFrame(YuvFrame frame, int width, int height, qint64 captureMs = -1);
     void slot_clear();
 
     // 帮本地预览把 QImage(RGB) 转成 YuvFrame，统一走 YUV 渲染管线
@@ -35,22 +34,14 @@ protected:
 private:
     void initShader();
     void uploadMain(const YuvFrame& frame, int w, int h);
-    void uploadPip(const YuvFrame& frame, int w, int h);
     void bindAndDraw(GLuint texY, GLuint texU, GLuint texV);  // 绑纹理+画全屏矩形
 
     QOpenGLShaderProgram* m_shader = nullptr;
     QOpenGLVertexArrayObject m_emptyVao;
-    // 主画面纹理
+    // 纹理
     GLuint m_yTexture = 0, m_uTexture = 0, m_vTexture = 0;
-    // 画中画纹理
-    GLuint m_pipYTexture = 0, m_pipUTexture = 0, m_pipVTexture = 0;
 
     bool m_hasFrame = false;
     int  m_lastW = 0, m_lastH = 0;
-    bool m_hasPipFrame = false;
-    int  m_lastPipW = 0, m_lastPipH = 0;
-
-    // 诊断用：采集端时间戳水印
     qint64 m_mainCaptureMs = -1;
-    qint64 m_pipCaptureMs = -1;
 };

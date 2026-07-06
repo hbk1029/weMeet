@@ -44,7 +44,6 @@ private slots:
     void slot_capture();
 
 signals:
-    void sig_newFrame(QImage rgbImg);
     void sig_localPreviewFrame(QImage img);
 };
 

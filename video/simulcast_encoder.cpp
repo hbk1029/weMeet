@@ -82,11 +82,6 @@ void SimulcastEncoder::stop()
     m_started = false;
 }
 
-void SimulcastEncoder::slot_encodeFrame(QImage img)
-{
-    slot_encodeFrameWithMs(img, 0);
-}
-
 void SimulcastEncoder::slot_encodeFrameWithMs(QImage img, qint64 captureMs)
 {
     if (!m_started || m_encoders.empty()) return;
@@ -98,10 +93,8 @@ void SimulcastEncoder::slot_encodeFrameWithMs(QImage img, qint64 captureMs)
             TRACE("SIMULCAST encode #%d layers=%d", encCount, m_config.layerCount);
 
         int layerCount = m_config.layerCount;
-        bool tcpMode = m_tcpFallback.load();
 
         for (int i = 0; i < layerCount; i++) {
-            if (tcpMode && i < layerCount - 1) continue;
 
             QImage frame;
             if (i == layerCount - 1) {
@@ -125,12 +118,6 @@ void SimulcastEncoder::slot_requestKeyFrame()
             if (enc) enc->slot_requestKeyFrame();
         }
     }, Qt::QueuedConnection);
-}
-
-void SimulcastEncoder::slot_setTcpFallback(bool enabled)
-{
-    m_tcpFallback = enabled;
-    qDebug() << "SimulcastEncoder: TCP fallback" << (enabled ? "enabled" : "disabled");
 }
 
 void SimulcastEncoder::setLayerBitrate(int layer, int bitrate)

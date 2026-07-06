@@ -169,7 +169,7 @@ void MeetingDialog::startCamera()
     ui->pb_camera->setText(QString::fromUtf8("关闭摄像头"));
 
     // 强制下一帧为 IDR：接收端解码器可能已被销毁（懒加载重建），需关键帧初始化
-    requestCameraKeyFrame();
+    requestKeyFrame(0);
 }
 
 void MeetingDialog::stopCamera()
@@ -218,7 +218,7 @@ void MeetingDialog::startScreen()
 
     // 强制下一帧为 IDR：接收端解码器可能刚被 reset，需关键帧初始化
     TRACE("SCREEN_SHARE restart: requesting IDR keyframe");
-    requestScreenKeyFrame();
+    requestKeyFrame(1);
 }
 
 void MeetingDialog::stopScreen()
@@ -715,35 +715,21 @@ void MeetingDialog::recordFrame()
 // 音视频同步 & 管线初始化
 // =========================================================================
 
-void MeetingDialog::requestCameraKeyFrame()
+void MeetingDialog::requestKeyFrame(int videoSource)
 {
-    if (m_pCameraEncoder) {
-        m_pCameraEncoder->slot_requestKeyFrame();
-    }
+    auto* enc = (videoSource == STREAM_SCREEN) ? m_pScreenEncoder.get() : m_pCameraEncoder.get();
+    if (enc) enc->slot_requestKeyFrame();
 }
 
-void MeetingDialog::requestScreenKeyFrame()
+void MeetingDialog::setEncoderBitrate(int videoSource, int bitrate)
 {
-    if (m_pScreenEncoder) {
-        m_pScreenEncoder->slot_requestKeyFrame();
-    }
-}
-
-void MeetingDialog::setCameraBitrate(int bitrate)
-{
-    // Simulcast: 设置高层码率（低层保持固定 300kbps 保底）
-    if (m_pCameraEncoder) m_pCameraEncoder->setLayerBitrate(1, bitrate);
-}
-
-void MeetingDialog::setScreenBitrate(int bitrate)
-{
-    if (m_pScreenEncoder) m_pScreenEncoder->setLayerBitrate(1, bitrate);
+    auto* enc = (videoSource == STREAM_SCREEN) ? m_pScreenEncoder.get() : m_pCameraEncoder.get();
+    if (enc) enc->setLayerBitrate(1, bitrate);
 }
 
 void MeetingDialog::setSessionClock(QElapsedTimer* pClock)
 {
     m_pSessionClock = pClock;
-    if (m_pAudioCapture)    m_pAudioCapture->setCaptureClock(audioCapturePtr(), pClock);
     if (m_pCameraCapture)       m_pCameraCapture->setCaptureClock(cameraCapturePtr(), pClock);
     if (m_pScreenCapture)     m_pScreenCapture->setCaptureClock(screenCapturePtr(), pClock);
 }
@@ -810,7 +796,6 @@ void MeetingDialog::initAudioPipe()
     if (m_pAudioDsp) m_pAudioDsp.reset();
     m_pAudioDsp = make_unique<AudioDsp>(this);
     if (m_pAudioDsp->init(48000, 960)) {
-        m_pAudioCapture->setAudioDsp(m_pAudioDsp.get());
         m_pAudioPlayer->setAudioDsp(m_pAudioDsp.get());
         TRACE("AUDIO_PIPE AudioDsp 已启用: AEC + 降噪 + 残余回声抑制 + AGC");
     } else {
@@ -855,7 +840,6 @@ void MeetingDialog::initAudioPipe()
 void MeetingDialog::initCameraPipe()
 {
     if (m_pCameraCapture) {
-        QMetaObject::invokeMethod(m_pCameraCapture.get(), "slot_close", Qt::BlockingQueuedConnection);
         m_pCameraCapture.reset();
     }
     if (m_pScreenCapture) {
@@ -1032,8 +1016,8 @@ void MeetingDialog::initMeetingLayout()
     });
     m_syncer.setRtcpManager(m_pRtcpManager);
     m_syncer.setIdrCallback([this](unsigned int /*ssrc*/, bool isScreen) {
-        if (isScreen) requestScreenKeyFrame();
-        else          requestCameraKeyFrame();
+        if (isScreen) requestKeyFrame(1);
+        else          requestKeyFrame(0);
     });
 }
 
@@ -1297,8 +1281,8 @@ QString MeetingDialog::memberName(int userId) const
 void MeetingDialog::adjustBitrateForMemberCount()
 {
     int count = static_cast<int>(m_mapUserIdToItem.size()) + 1;  // +1 = self
-    auto setCamBr = [this](int br) { setCameraBitrate(br); };
-    auto setScrBr  = [this](int br) { setScreenBitrate(br); };
+    auto setCamBr = [this](int br) { setEncoderBitrate(0,br); };
+    auto setScrBr  = [this](int br) { setEncoderBitrate(1,br); };
 
     int cameraBr, screenBr;
     if (count <= 3) {

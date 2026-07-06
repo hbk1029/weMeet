@@ -3,13 +3,9 @@
 
 #include <QObject>
 #include <QByteArray>
-#include <QElapsedTimer>
-#include <atomic>
 extern "C" {
 #include <SDL_audio.h>
 }
-
-class AudioDsp;
 
 class AudioCapture : public QObject
 {
@@ -27,16 +23,11 @@ public:
 
     void start();
     void stop();
-    void setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock);
-    void setAudioDsp(AudioDsp* dsp);
 
 private:
     SDL_AudioDeviceID m_device;
     QByteArray m_buffer;
     bool m_running;
-    AudioDsp* m_pAudioDsp = nullptr;
-    std::atomic<qint64>* m_pCaptureMs = nullptr;
-    QElapsedTimer* m_pClock = nullptr;
 
     static void SDLCALL audioCallback(void* userdata, Uint8* stream, int len);
 

@@ -46,20 +46,14 @@ signals:
 
 public slots:
     // 采集帧入口(任意线程调用), 投递到工作线程
-    void slot_encodeFrame(QImage img);
-    // 带采集时间戳版本, 用于lip-sync
     void slot_encodeFrameWithMs(QImage img, qint64 captureMs);
     // 强制所有层下一帧输出IDR(新成员加入/loss recovery触发)
     void slot_requestKeyFrame();
-    // TCP降级模式: 只编码高层, 跳过低层节省CPU
-    void slot_setTcpFallback(bool enabled);
-
 private:
     SimulcastConfig m_config;
     vector<unique_ptr<VideoEncoder>> m_encoders;    // [0]=低层, [1]=高层
     QThread*       m_pThread = nullptr;
-    atomic<bool>   m_tcpFallback{false};            // TCP降级标记
-    atomic<bool>   m_started{false};                // 是否已启动
+    atomic<bool>   m_started{false};
 };
 
 #endif // SIMULCAST_ENCODER_H

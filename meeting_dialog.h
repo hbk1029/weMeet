@@ -66,13 +66,8 @@ public:
     void destroyDecoder(int userId);
     void destroyAllDecoders();
     bool isScreenOn() const { return m_isScreenOn; }
-    // 网络层丢帧后：强制摄像头编码器下一帧输出 IDR（修复接收端参考链断裂）
-    void requestCameraKeyFrame();
-    // 强制屏幕共享编码器下一帧输出 IDR（新成员加入会议时触发）
-    void requestScreenKeyFrame();
-    // 动态调整码率（RTCP 自适应）
-    void setCameraBitrate(int bitrate);
-    void setScreenBitrate(int bitrate);
+    void requestKeyFrame(int videoSource);          // 0=摄像头, 1=屏幕共享
+    void setEncoderBitrate(int videoSource, int bitrate);
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
     void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
@@ -82,7 +77,6 @@ public:
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
     qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(std::memory_order_acquire); }
-    std::atomic<qint64>* audioCapturePtr()  { return &m_audioCaptureMs; }
     std::atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
     std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
     // 音视频同步：获取音频播放位置（供视频帧调度）
@@ -238,10 +232,6 @@ private:
     std::deque<PendingFrame> m_pendingFrames;
     static constexpr size_t MAX_PENDING_FRAMES = 12;
     static constexpr int PENDING_TIMEOUT_MS = 1000;
-    // 音频停滞检测
-    qint64 m_lastAudioPlayTime = 0;
-    int m_audioStallFrames = 0;
-    static constexpr int AUDIO_STALL_MAX = 15;
     Syncer m_syncer;
     // 渲染节拍器
     QTimer* m_renderTimer = nullptr;

@@ -7,7 +7,7 @@ using namespace std;
 
 // 构造函数：保存中介者指针，初始化成员
 UDPClient::UDPClient(NetMediator* mediator)
-    : Net(), m_localPort(0), m_serverPort(0)
+    : Net(), m_localPort(0)
 {
     m_pMediator = mediator;
 }
@@ -63,8 +63,6 @@ bool UDPClient::initNet()
 // 设置服务端地址：保存 IP/Port，预填充 sockaddr_in 结构供 sendto 使用
 void UDPClient::setServerAddr(const char* ip, unsigned short port)
 {
-    m_serverIP = ip;
-    m_serverPort = port;
     memset(&m_serverAddr, 0, sizeof(m_serverAddr));
     m_serverAddr.sin_family = AF_INET;
     m_serverAddr.sin_port = htons(port);

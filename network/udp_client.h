@@ -1,6 +1,5 @@
 ﻿#pragma once
 #include "net.h"
-#include <string>
 
 // UDP 客户端网络层：绑定随机端口，与服务器进行 UDP 收发
 class UDPClient : public Net
@@ -21,7 +20,5 @@ public:
 private:
     sockaddr_in m_serverAddr;     // 服务端地址（sendto 目标）
     unsigned short m_localPort;   // bind 后由系统分配的本地端口
-    std::string m_serverIP;           // 服务端 IP 字符串（调试用）
-    unsigned short m_serverPort;  // 服务端端口
 };
 

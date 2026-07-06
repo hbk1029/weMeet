@@ -1,5 +1,4 @@
 #include "audio_capture.h"
-#include "audio_dsp.h"
 #include "tracelog.h"
 #include <cstring>
 
@@ -87,13 +86,3 @@ void AudioCapture::stop()
     m_running = false;
 }
 
-void AudioCapture::setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock)
-{
-    m_pCaptureMs = pCaptureMs;
-    m_pClock = pClock;
-}
-
-void AudioCapture::setAudioDsp(AudioDsp* dsp)
-{
-    m_pAudioDsp = dsp;
-}

@@ -45,16 +45,6 @@ void ScreenCaptureWorker::slot_processFrame(QPixmap pixmap)
     }
 }
 
-void ScreenCaptureWorker::slot_requestKeyFrame()
-{
-    if (m_pEncoder) m_pEncoder->slot_requestKeyFrame();
-}
-
-void ScreenCaptureWorker::slot_setBitrate(int bitrate)
-{
-    if (m_pEncoder) m_pEncoder->setLayerBitrate(1, bitrate);
-}
-
 // =========================================================================
 // ScreenCapture — 主线程：只做 grabWindow，<1ms 返回
 // =========================================================================
@@ -143,15 +133,3 @@ void ScreenCapture::slot_capture()
         TRACE("SCREEN cap #%d skip=%d", m_frameCount, m_skipCount);
 }
 
-void ScreenCapture::slot_requestKeyFrame()
-{
-    QMetaObject::invokeMethod(m_pWorker, "slot_requestKeyFrame",
-                              Qt::QueuedConnection);
-}
-
-void ScreenCapture::setBitrate(int bitrate)
-{
-    QMetaObject::invokeMethod(m_pWorker, "slot_setBitrate",
-                              Qt::QueuedConnection,
-                              Q_ARG(int, bitrate));
-}

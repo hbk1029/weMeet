@@ -9,12 +9,9 @@ OpenGLRenderer::OpenGLRenderer(QWidget *parent)
 OpenGLRenderer::~OpenGLRenderer()
 {
     makeCurrent();
-    if (m_yTexture)    glDeleteTextures(1, &m_yTexture);
-    if (m_uTexture)    glDeleteTextures(1, &m_uTexture);
-    if (m_vTexture)    glDeleteTextures(1, &m_vTexture);
-    if (m_pipYTexture) glDeleteTextures(1, &m_pipYTexture);
-    if (m_pipUTexture) glDeleteTextures(1, &m_pipUTexture);
-    if (m_pipVTexture) glDeleteTextures(1, &m_pipVTexture);
+    if (m_yTexture) glDeleteTextures(1, &m_yTexture);
+    if (m_uTexture) glDeleteTextures(1, &m_uTexture);
+    if (m_vTexture) glDeleteTextures(1, &m_vTexture);
     m_emptyVao.destroy();
     delete m_shader;
     doneCurrent();
@@ -36,13 +33,10 @@ void OpenGLRenderer::initializeGL()
     createTex(m_yTexture);
     createTex(m_uTexture);
     createTex(m_vTexture);
-    createTex(m_pipYTexture);
-    createTex(m_pipUTexture);
-    createTex(m_pipVTexture);
 
     m_emptyVao.create();
     initShader();
-    TRACE("GL_INIT done yTex=%u pipYTex=%u", m_yTexture, m_pipYTexture);
+    TRACE("GL_INIT done yTex=%u", m_yTexture);
 }
 
 void OpenGLRenderer::initShader()
@@ -110,15 +104,6 @@ void OpenGLRenderer::uploadMain(const YuvFrame& frame, int w, int h)
     m_lastW = w; m_lastH = h;
 }
 
-void OpenGLRenderer::uploadPip(const YuvFrame& frame, int w, int h)
-{
-    bool chg = (w != m_lastPipW || h != m_lastPipH);
-    glActiveTexture(GL_TEXTURE0); uploadTex(frame.y, w,     h,     m_pipYTexture, chg);
-    glActiveTexture(GL_TEXTURE1); uploadTex(frame.u, w / 2, h / 2, m_pipUTexture, chg);
-    glActiveTexture(GL_TEXTURE2); uploadTex(frame.v, w / 2, h / 2, m_pipVTexture, chg);
-    m_lastPipW = w; m_lastPipH = h;
-}
-
 // ── 绘制 ───────────────────────────────────────────────────
 
 void OpenGLRenderer::bindAndDraw(GLuint texY, GLuint texU, GLuint texV)
@@ -133,10 +118,7 @@ void OpenGLRenderer::paintGL()
 {
     static int drawCnt = 0;
     glClear(GL_COLOR_BUFFER_BIT);
-    // 主帧和 PIP 都没有 → 直接返回
-    if (!m_hasFrame && !m_hasPipFrame) {
-        return;
-    }
+    if (!m_hasFrame) return;
 
     m_emptyVao.bind();
     m_shader->bind();
@@ -146,24 +128,17 @@ void OpenGLRenderer::paintGL()
     int fbW = width() * dpr;
     int fbH = height() * dpr;
 
-    // 1. 主画面 — 全屏
+    // 主画面 — 全屏
     if (m_hasFrame) {
         glViewport(0, 0, fbW, fbH);
         bindAndDraw(m_yTexture, m_uTexture, m_vTexture);
     }
 
-    // 2. 画中画 — 右上角 160×120（glViewport 原点在左下角，y 从底部往上算）
-    if (m_hasPipFrame) {
-        int pipW = 160 * dpr, pipH = 120 * dpr, margin = 10 * dpr;
-        glViewport(fbW - pipW - margin, fbH - pipH - margin, pipW, pipH);
-        bindAndDraw(m_pipYTexture, m_pipUTexture, m_pipVTexture);
-    }
-
     GLenum err = glGetError();
     drawCnt++;
     if (drawCnt <= 3 || drawCnt % 150 == 0)
-        TRACE("GL_PAINT draw #%d fb=%dx%d dpr=%d main=%d pip=%d glErr=%d",
-              drawCnt, fbW, fbH, dpr, m_hasFrame ? 1 : 0, m_hasPipFrame ? 1 : 0, err);
+        TRACE("GL_PAINT draw #%d fb=%dx%d dpr=%d main=%d glErr=%d",
+              drawCnt, fbW, fbH, dpr, m_hasFrame ? 1 : 0, err);
 }
 
 void OpenGLRenderer::resizeGL(int w, int h)
@@ -190,27 +165,10 @@ void OpenGLRenderer::slot_setFrame(YuvFrame frame, int width, int height, qint64
     if (++cnt % 150 == 0) TRACE("GL_MAIN frame %dx%d tex=%u capMs=%lld", width, height, m_yTexture, captureMs);
 }
 
-void OpenGLRenderer::slot_setPipFrame(YuvFrame frame, int width, int height, qint64 captureMs)
-{
-    static int cnt = 0;
-    if (m_pipYTexture == 0) {
-        if (++cnt % 30 == 0) TRACE("GL_PIP tex=0 skip #%d", cnt);
-        return;
-    }
-    makeCurrent();
-    uploadPip(frame, width, height);
-    m_hasPipFrame = true;
-    m_pipCaptureMs = captureMs;
-    doneCurrent();
-    update();
-    if (++cnt % 30 == 0) TRACE("GL_PIP frame %dx%d tex=%u capMs=%lld", width, height, m_pipYTexture, captureMs);
-}
-
 void OpenGLRenderer::slot_clear()
 {
     makeCurrent();
     m_hasFrame = false;
-    m_hasPipFrame = false;
     doneCurrent();
     update();
 }

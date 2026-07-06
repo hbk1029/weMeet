@@ -74,7 +74,6 @@ void CameraCapture::slot_capture()
                   QDateTime::currentMSecsSinceEpoch());
     }
 
-    Q_EMIT sig_newFrame(img);
     Q_EMIT sig_localPreviewFrame(img);
 
     if (m_pSimulcastEncoder) {
