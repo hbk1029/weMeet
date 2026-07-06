@@ -896,13 +896,14 @@ void MeetingDialog::initCameraPipe()
     ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
     ui->wdg_videoArea->setVisible(true);
 
-    // ── 视频编码器创建（单层，待UDP发送优化后恢复Simulcast双层）──
+    // ── 视频编码器创建（Simulcast 双码流：低层+高层）──
     m_pCameraEncoder = make_unique<SimulcastEncoder>(nullptr);
     {
         SimulcastConfig cfg;
-        cfg.layerCount = 1;
-        cfg.layers[0] = {CameraCapture::IMAGE_WIDTH, CameraCapture::IMAGE_HEIGHT,
-                         CameraCapture::FRAME_RATE, 3000000};  // 3Mbps
+        cfg.layerCount = 2;
+        cfg.layers[0] = {320, 240, CameraCapture::FRAME_RATE, 500000};             // 低层 320×240@500kbps
+        cfg.layers[1] = {CameraCapture::IMAGE_WIDTH, CameraCapture::IMAGE_HEIGHT,
+                         CameraCapture::FRAME_RATE, 5000000};                       // 高层 640×480@5Mbps
         m_pCameraEncoder->init(cfg);
         m_pCameraEncoder->start();
     }
@@ -911,9 +912,10 @@ void MeetingDialog::initCameraPipe()
     m_pScreenEncoder = make_unique<SimulcastEncoder>(nullptr);
     {
         SimulcastConfig cfg;
-        cfg.layerCount = 1;
-        cfg.layers[0] = {ScreenCapture::SCREEN_WIDTH, ScreenCapture::SCREEN_HEIGHT,
-                         ScreenCapture::SCREEN_FRAME_RATE, ScreenCapture::SCREEN_BITRATE};
+        cfg.layerCount = 2;
+        cfg.layers[0] = {640, 360, ScreenCapture::SCREEN_FRAME_RATE, 1000000};      // 低层 640×360@1Mbps
+        cfg.layers[1] = {ScreenCapture::SCREEN_WIDTH, ScreenCapture::SCREEN_HEIGHT,
+                         ScreenCapture::SCREEN_FRAME_RATE, ScreenCapture::SCREEN_BITRATE};  // 高层 1280×720@5Mbps
         m_pScreenEncoder->init(cfg);
         m_pScreenEncoder->start();
     }

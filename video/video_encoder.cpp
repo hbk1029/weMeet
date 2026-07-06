@@ -83,22 +83,12 @@ bool VideoEncoder::init(int width, int height, int fps, int bitrate)
                                SWS_BICUBIC,                       // 算法: 双三次插值
                                nullptr, nullptr, nullptr);        // 高级参数
 
-    // --------------- 启动工作线程 ---------------
-    m_pThread = new QThread(this);
-    this->moveToThread(m_pThread);
-    m_pThread->start();
-
+    // --------------- 完成 ---------------
     return true;
 }
 
 void VideoEncoder::destroy()
 {
-    // 线程退出
-    if (m_pThread) {
-        m_pThread->quit();
-        m_pThread->wait(3000);
-        m_pThread = nullptr;
-    }
     // 释放转换器
     if (m_pScaler) {
         sws_freeContext(m_pScaler);

@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QImage>
 #include <QByteArray>
+#include <QThread>
 #include <vector>
 #include <memory>
 #include <atomic>
@@ -44,7 +45,7 @@ signals:
     void sig_encodedData(QByteArray data, int layer, qint64 captureMs);
 
 public slots:
-    // 采集帧入口(主线程调用), 缩放→分发到各层编码器
+    // 采集帧入口(任意线程调用), 投递到工作线程
     void slot_encodeFrame(QImage img);
     // 带采集时间戳版本, 用于lip-sync
     void slot_encodeFrameWithMs(QImage img, qint64 captureMs);
@@ -56,6 +57,7 @@ public slots:
 private:
     SimulcastConfig m_config;
     vector<unique_ptr<VideoEncoder>> m_encoders;    // [0]=低层, [1]=高层
+    QThread*       m_pThread = nullptr;
     atomic<bool>   m_tcpFallback{false};            // TCP降级标记
     atomic<bool>   m_started{false};                // 是否已启动
 };

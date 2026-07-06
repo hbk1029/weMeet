@@ -102,9 +102,9 @@ void UDPServer::updateReceiverState(int meetingId, int userId,
 int UDPServer::getCurrentLayer(int meetingId, int userId) const
 {
     auto mIt = m_receiverStates.find(meetingId);
-    if (mIt == m_receiverStates.end()) return 0;  // 默认低层（避免双分辨率花屏，RTCP反馈后自动升级）
+    if (mIt == m_receiverStates.end()) return 1;  // 默认高层，RTCP 反馈丢包后降级
     auto uIt = mIt->second.find(userId);
-    if (uIt == mIt->second.end()) return 0;       // 默认低层
+    if (uIt == mIt->second.end()) return 1;
     return uIt->second.currentLayer;
 }
 
@@ -223,8 +223,7 @@ void* UDPServer::recvThread(void* arg)
 
             // ──── Simulcast 选层过滤 ────
             // streamType: 0=Audio, 1=CameraLow, 2=ScreenLow, 3=CameraHigh, 4=ScreenHigh
-            // 音频(0) 始终转发; 低层(1,2) 始终转发; 高层(3,4) 仅目标端当前层>=1时转发
-            int packetLayer = (streamType >= 3) ? 1 : 0;  // 0=低层/音频, 1=高层
+            // 音频始终转发; 视频只转发选中层（getCurrentLayer: 0=低层, 1=高层）
 
             // 更新发送端地址，构建目标列表
             it->second.clientAddr = fromAddr;
@@ -239,20 +238,21 @@ void* UDPServer::recvThread(void* arg)
                 continue;
             }
 
-            // 锁内：构建转发目标（已过滤选层）
+            // 锁内：构建转发目标（只转发选中层）
             vector<pair<int, sockaddr_in>> targets;
             for (const auto& member : addrsIt->second) {
                 if (member.first == senderId) continue;
 
-                // 音频或低层：始终转发
-                if (packetLayer == 0) {
+                // 音频：始终转发
+                if (streamType == 0) {
                     targets.push_back(member);
                     continue;
                 }
 
-                // 高层：仅目标端当前层 >= 1 时转发
+                // 视频：只转发接收端选中层
                 int targetLayer = self->getCurrentLayer(meetingId, member.first);
-                if (targetLayer >= 1) {
+                bool isHighLayer = (streamType >= 3);  // CameraHigh=3, ScreenHigh=4
+                if ((int)isHighLayer == targetLayer) {
                     targets.push_back(member);
                 }
             }

@@ -326,11 +326,19 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
             m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
         }
     }
-    // 摄像头高层暂不注册（TODO: SFU选层后动态切换）
+    // 摄像头高层
+    if (ssrcCameraHigh) {
+        auto camHighCb = [this, userId, userName](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
+            if (!m_pMeetingDlg) return;
+            VideoDecoder* dec = m_pMeetingDlg->getOrCreateDecoder(userId, userName);
+            if (dec) dec->slot_decode(payload, captureMs);
+        };
+        mediator->registerSsrc(ssrcCameraHigh, nullptr, camHighCb);
+    }
 
-    // 屏幕共享: 只注册低层回调
+    // 屏幕共享低层
     if (ssrcScreenLow) {
-        auto screenLowCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
+        auto screenCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
             static int cnt = 0;
             if (++cnt % 50 == 0)
                 TRACE("SCRN_RECV ssrc=%u len=%d captureMs=%lld", ssrc, payload.size(), captureMs);
@@ -339,9 +347,22 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
                 if (dec) dec->slot_decode(payload, captureMs);
             }
         };
-        mediator->registerSsrc(ssrcScreenLow, nullptr, screenLowCb);
+        mediator->registerSsrc(ssrcScreenLow, nullptr, screenCb);
     }
-    // 屏幕高层暂不注册
+
+    // 屏幕共享高层
+    if (ssrcScreenHigh) {
+        auto screenHighCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
+            static int cnt = 0;
+            if (++cnt % 50 == 0)
+                TRACE("SCRN_RECV_HIGH ssrc=%u len=%d captureMs=%lld", ssrc, payload.size(), captureMs);
+            if (m_pMeetingDlg) {
+                VideoDecoder* dec = m_pMeetingDlg->getScreenDecoder();
+                if (dec) dec->slot_decode(payload, captureMs);
+            }
+        };
+        mediator->registerSsrc(ssrcScreenHigh, nullptr, screenHighCb);
+    }
 
     // 发送 IDR 请求给新成员的屏幕共享
     if (ssrcScreenLow && m_pTcpMediator) {

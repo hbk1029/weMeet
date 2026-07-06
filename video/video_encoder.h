@@ -3,7 +3,6 @@
 
 #include <QObject>
 #include <QImage>
-#include <QThread>
 #include <atomic>
 
 extern "C" {
@@ -26,7 +25,6 @@ private:
     AVFrame*        m_pFrame;
     uint8_t*        m_pBuffer;
     SwsContext*     m_pScaler;
-    QThread*        m_pThread;
     int             m_width;
     int             m_height;
     std::atomic<bool> m_keyFrameRequested{false};   // IDR请求标记, slot_encode中检查并消费

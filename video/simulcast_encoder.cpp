@@ -3,7 +3,6 @@
 #include "tracelog.h"
 #include <QDebug>
 #include <QMetaObject>
-#include <cstring>
 
 SimulcastEncoder::SimulcastEncoder(QObject* parent)
     : QObject(parent)
@@ -22,18 +21,17 @@ bool SimulcastEncoder::init(const SimulcastConfig& cfg)
     for (int i = 0; i < cfg.layerCount; i++) {
         const auto& layer = cfg.layers[i];
 
-        // 创建编码器实例(无parent, VideoEncoder::init内会moveToThread)
         auto encoder = make_unique<VideoEncoder>(nullptr);
         if (!encoder->init(layer.width, layer.height, layer.fps, layer.bitrate)) {
             qWarning() << "SimulcastEncoder: layer" << i << "init failed";
             return false;
         }
 
-        // 连接编码完成信号, lambda捕获layer索引
+        // 同线程内直接转发信号（AutoConnection=Direct, 零开销）
         int layerIdx = i;
         connect(encoder.get(), &VideoEncoder::sig_encodedData, this,
                 [this, layerIdx](QByteArray data, qint64 capMs) {
-                    if (!m_started) { TRACE("SIMULCAST sig dropped: not started"); return; }
+                    if (!m_started) return;
 
                     static int emitCount[3] = {};
                     int& cnt = emitCount[layerIdx];
@@ -41,12 +39,20 @@ bool SimulcastEncoder::init(const SimulcastConfig& cfg)
                         TRACE("SIMULCAST sig_encodedData layer=%d #%d len=%d capMs=%lld",
                               layerIdx, cnt, data.size(), capMs);
                     Q_EMIT sig_encodedData(data, layerIdx, capMs);
-                }, Qt::QueuedConnection);
+                });
 
         m_encoders.push_back(move(encoder));
     }
 
-    qDebug() << "SimulcastEncoder: initialized" << cfg.layerCount << "layers";
+    // 创建工作线程, 所有编码器+自身移入
+    m_pThread = new QThread(this);
+    for (auto& enc : m_encoders) {
+        enc->moveToThread(m_pThread);
+    }
+    this->moveToThread(m_pThread);
+    m_pThread->start();
+
+    qDebug() << "SimulcastEncoder: initialized" << cfg.layerCount << "layers, worker thread started";
     return true;
 }
 
@@ -54,10 +60,14 @@ void SimulcastEncoder::destroy()
 {
     stop();
 
+    if (m_pThread) {
+        m_pThread->quit();
+        m_pThread->wait(3000);
+        m_pThread = nullptr;
+    }
+
     for (auto& enc : m_encoders) {
-        if (enc) {
-            enc->destroy();
-        }
+        if (enc) enc->destroy();
     }
     m_encoders.clear();
 }
@@ -81,45 +91,40 @@ void SimulcastEncoder::slot_encodeFrameWithMs(QImage img, qint64 captureMs)
 {
     if (!m_started || m_encoders.empty()) return;
 
-    static int encCount = 0;
-    if (++encCount % 50 == 0)
-        TRACE("SIMULCAST encode #%d layers=%d started=%d", encCount, m_config.layerCount, (int)m_started.load());
+    // 投递到工作线程, QImage 隐式共享零拷贝
+    QMetaObject::invokeMethod(this, [this, img, captureMs]() {
+        static int encCount = 0;
+        if (++encCount % 50 == 0)
+            TRACE("SIMULCAST encode #%d layers=%d", encCount, m_config.layerCount);
 
-    int layerCount = m_config.layerCount;
-    bool tcpMode = m_tcpFallback.load();
+        int layerCount = m_config.layerCount;
+        bool tcpMode = m_tcpFallback.load();
 
-    for (int i = 0; i < layerCount; i++) {
-        // TCP降级: 只发高层(layer=最高层), 跳过低层节省CPU
-        if (tcpMode && i < layerCount - 1) continue;
+        for (int i = 0; i < layerCount; i++) {
+            if (tcpMode && i < layerCount - 1) continue;
 
-        QImage frame;
-        if (i == layerCount - 1) {
-            // 最高层: 原分辨率直送
-            frame = img;
-        } else {
-            // 低层: 缩放到目标分辨率
-            frame = img.scaled(m_config.layers[i].width,
-                               m_config.layers[i].height,
-                               Qt::IgnoreAspectRatio,
-                               Qt::FastTransformation);
+            QImage frame;
+            if (i == layerCount - 1) {
+                frame = img;
+            } else {
+                frame = img.scaled(m_config.layers[i].width,
+                                   m_config.layers[i].height,
+                                   Qt::IgnoreAspectRatio,
+                                   Qt::FastTransformation);
+            }
+            // 同线程直接调用, 无 invokeMethod 开销
+            m_encoders[i]->slot_encode(frame, captureMs);
         }
-
-        // 跨线程调用编码器, captureMs 随帧穿越（消除 m_currentCaptureMs 竞争）
-        QMetaObject::invokeMethod(m_encoders[i].get(), "slot_encode",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(QImage, frame),
-                                  Q_ARG(qint64, captureMs));
-    }
+    }, Qt::QueuedConnection);
 }
 
 void SimulcastEncoder::slot_requestKeyFrame()
 {
-    for (auto& enc : m_encoders) {
-        if (enc) {
-            QMetaObject::invokeMethod(enc.get(), "slot_requestKeyFrame",
-                                      Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this]() {
+        for (auto& enc : m_encoders) {
+            if (enc) enc->slot_requestKeyFrame();
         }
-    }
+    }, Qt::QueuedConnection);
 }
 
 void SimulcastEncoder::slot_setTcpFallback(bool enabled)
@@ -131,10 +136,9 @@ void SimulcastEncoder::slot_setTcpFallback(bool enabled)
 void SimulcastEncoder::setLayerBitrate(int layer, int bitrate)
 {
     if (layer < 0 || layer >= (int)m_encoders.size()) return;
-    auto& enc = m_encoders[layer];
-    if (enc) {
-        QMetaObject::invokeMethod(enc.get(), "slot_setBitrate",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(int, bitrate));
-    }
+
+    QMetaObject::invokeMethod(this, [this, layer, bitrate]() {
+        auto& enc = m_encoders[layer];
+        if (enc) enc->slot_setBitrate(bitrate);
+    }, Qt::QueuedConnection);
 }
