@@ -29,9 +29,14 @@ bool UDPClient::initNet()
     int reuse = 1;
     setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, (char*)&reuse, sizeof(reuse));
 
-    // 3. 扩大接收缓冲区（2MB），应对音视频突发流量
-    int rcvBuf = 8 * 1024 * 1024;  // 8MB：屏幕共享 FU-A 分片洪峰 ~590pps 需要更大缓冲
-    setsockopt(m_sock, SOL_SOCKET, SO_RCVBUF, (char*)&rcvBuf, sizeof(rcvBuf));
+    // 3. 扩大收发缓冲区（8MB），应对音视频突发流量
+    int bufSize = 8 * 1024 * 1024;
+    setsockopt(m_sock, SOL_SOCKET, SO_RCVBUF, (char*)&bufSize, sizeof(bufSize));
+    setsockopt(m_sock, SOL_SOCKET, SO_SNDBUF, (char*)&bufSize, sizeof(bufSize));
+
+    // 3.5 非阻塞模式：sendto 不阻塞主线程，recvfrom 配合 select 使用
+    u_long nonBlock = 1;
+    ioctlsocket(m_sock, FIONBIO, &nonBlock);
 
     // 4. 绑定到系统分配的随机端口
     sockaddr_in localAddr{};
@@ -66,30 +71,47 @@ void UDPClient::setServerAddr(const char* ip, unsigned short port)
     m_serverAddr.sin_addr.s_addr = inet_addr(ip);
 }
 
-// 发送数据：通过 UDP 发送到预设的服务器地址
-// 参数 to 未使用（UDP 无连接，目标由 setServerAddr 指定），保留以兼容 Net 接口
+// 发送数据：通过 UDP 发送到预设的服务器地址（非阻塞，缓冲区满则丢弃）
 bool UDPClient::sendData(const char* data, int len)
 {
     if (!data || len <= 0 || m_sock == INVALID_SOCKET) return false;
 
     int ret = sendto(m_sock, data, len, 0,
                      (sockaddr*)&m_serverAddr, sizeof(m_serverAddr));
-    return ret != SOCKET_ERROR;
+    if (ret == SOCKET_ERROR) {
+        int err = WSAGetLastError();
+        if (err == WSAEWOULDBLOCK) return false;  // 非阻塞模式：发送缓冲区满
+        return false;
+    }
+    return true;
 }
 
-// 接收线程主循环：阻塞等待 UDP 数据，收到后转发给中介者
+// 接收线程主循环：select 等待 → recvfrom → 转发给中介者
 void UDPClient::recvData()
 {
     std::vector<char> buf(65536); // UDP 最大报文 64KB-头部
     while (m_isRunning) {
+        fd_set readSet;
+        FD_ZERO(&readSet);
+        FD_SET(m_sock, &readSet);
+        timeval timeout = {0, 500000}; // 500ms 超时，及时响应 m_isRunning 变化
+
+        int selRet = select(0, &readSet, nullptr, nullptr, &timeout);
+        if (selRet == SOCKET_ERROR) break;
+        if (selRet == 0) continue;     // 超时，重新检查 m_isRunning
+
         sockaddr_in fromAddr{};
         int fromLen = sizeof(fromAddr);
         int ret = recvfrom(m_sock, buf.data(), buf.size(), 0,
                            (sockaddr*)&fromAddr, &fromLen);
 
-        if (ret == SOCKET_ERROR) break;   // socket 出错/已 shutdown → 退出
-        if (ret <= 0) continue;           // 空数据报 → 跳过
-        if (!m_pMediator) continue;       // 无转发目标 → 跳过
+        if (ret == SOCKET_ERROR) {
+            int err = WSAGetLastError();
+            if (err == WSAEWOULDBLOCK) continue;  // 非阻塞模式正常
+            break;                                 // 其他错误退出
+        }
+        if (ret <= 0) continue;
+        if (!m_pMediator) continue;
 
         m_pMediator->transmitData(buf.data(), ret);
     }

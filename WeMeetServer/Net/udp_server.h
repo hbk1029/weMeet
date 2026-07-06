@@ -1,10 +1,10 @@
-﻿#pragma once
-
+#pragma once
 
 #include <map>
 #include <vector>
 #include <mutex>
 #include <atomic>
+#include <cstdint>
 #include <netinet/in.h>
 #include <pthread.h>
 using namespace std;
@@ -14,36 +14,39 @@ struct SsrcEntry {
     unsigned int ssrc;
     int userId;
     int meetingId;
-    int streamType;  // 0=Audio, 1=Camera, 2=Screen
+    int streamType;  // 0=Audio, 1=CameraLow, 2=ScreenLow, 3=CameraHigh, 4=ScreenHigh
     sockaddr_in clientAddr;
 };
 
-// UDPServer：基于 SSRC 路由表的 UDP 纯转发器
+// Simulcast 接收端状态：每个接收端的带宽评估和选层决策
+struct ReceiverState {
+    float lossRate = 0.0f;       // 当前丢包率 (0.0 ~ 1.0)
+    float jitterMs = 0.0f;       // 当前抖动 (ms)
+    int   currentLayer = 1;     // 当前选中层 (0=低层, 1=高层)
+    int   highLossCount = 0;    // 连续高丢包计数
+    int   lowLossCount  = 0;    // 连续低丢包计数
+    uint64_t lastUpdateMs = 0; // 上次 RTCP 更新时间
+};
+
+// UDPServer：基于 SSRC 路由表的 UDP 纯转发器 + Simulcast 选层
 // - 接收客户端 RTP 包，解析 SSRC，查表后转发给同会议的其他成员
-// - 服务器不编码/解码媒体，仅 recvfrom→sendto 纯转发
+// - 解析 RTCP RR 包，评估每个接收端带宽，为每个接收端独立选层
+// - 服务器不编码/解码媒体，仅 recvfrom→sendto 纯转发 + 丢高层包
 class UDPServer
 {
 public:
     UDPServer();
     ~UDPServer();
 
-    // 启动 UDP 监听，绑定指定端口，创建转发线程
     bool initNet(unsigned short port);
-    // 停止转发，关闭 socket，等待线程退出
     void uninitNet();
 
-    // 添加一条 SSRC 路由（客户端开始推流时调用）
     void addSsrc(const SsrcEntry& entry);
-    // 移除指定 SSRC 的路由（停止推流时调用）
     void removeSsrc(unsigned int ssrc);
-    // 移除某用户在指定会议中的所有路由（用户退出时调用）
     void removeUserFromMeeting(int userId, int meetingId);
-    // 清理整个会议的路由表（会议结束时调用）
     void clearMeeting(int meetingId);
-    // 添加/更新会议成员的 UDP 地址（用于转发目标）
     void addMemberAddr(int userId, int meetingId, const sockaddr_in& addr);
 
-    // 转发线程入口（pthread callback）
     static void* recvThread(void* arg);
 
 private:
@@ -51,12 +54,22 @@ private:
     atomic<bool> m_running;
     pthread_t m_thread;
 
-    // 保护 SSRC 表和会议地址表的互斥锁
     mutex m_mutex;
-    // SSRC → 路由条目
     map<unsigned int, SsrcEntry> m_ssrcTable;
-    // meetingId → [(userId, clientAddr), ...]
     map<int, vector<pair<int, sockaddr_in>>> m_meetingAddrs;
 
+    // Simulcast 选层: meetingId → (userId → ReceiverState)
+    map<int, map<int, ReceiverState>> m_receiverStates;
+
     unsigned short m_port;
+
+    // 根据 RTCP RR 更新接收端状态 + 选层决策
+    void updateReceiverState(int meetingId, int userId, float lossRate, float jitterMs);
+    // 获取接收端当前应接收的层 (0=低层, 1=高层)
+    int  getCurrentLayer(int meetingId, int userId) const;
+    // 检查并重置超时的接收端(>10s 无 RTCP → 降到最低层)
+    void checkTimeoutReceivers();
+
+    // 大端序读取 32 位整数
+    static uint32_t readBE32(const unsigned char* p);
 };

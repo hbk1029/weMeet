@@ -2,8 +2,8 @@
 #define UDP_CLIENT_MEDIATOR_H
 
 #include "net_mediator.h"
-#include "../Net/rtp_packeter.h"
-#include "../Net/byte_order.h"
+#include "../network/rtp_packeter.h"
+#include "../network/byte_order.h"
 #include <map>
 #include <deque>
 #include <functional>

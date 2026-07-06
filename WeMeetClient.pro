@@ -12,13 +12,13 @@ QT += multimedia opengl
 
 LIBS += -lWs2_32 \
     -lopengl32 \
-    $$PWD/AudioApi/opus/libopus.a -lssp \
-    $$PWD/AudioApi/speex/lib/libspeexdsp.dll.a
+    $$PWD/audio/opus/libopus.a -lssp \
+    $$PWD/audio/speex/lib/libspeexdsp.dll.a
 
-INCLUDEPATH += $$PWD/AudioApi \
-    $$PWD/AudioApi/opus \
-    $$PWD/AudioApi/speex/include
-INCLUDEPATH += $$PWD/VideoApi \
+INCLUDEPATH += $$PWD/audio \
+    $$PWD/audio/opus \
+    $$PWD/audio/speex/include
+INCLUDEPATH += $$PWD/video \
     $$PWD/opencv/include \
     $$PWD/ffmpeg-4.2.2/include \
     $$PWD/SDL2-2.0.10/include
@@ -43,24 +43,25 @@ LIBS += $$PWD/SDL2-2.0.10/lib/x86/SDL2.lib \
 
 SOURCES += \
     tracelog.cpp \
-    AudioApi/audio_capture.cpp \
-    AudioApi/audio_playback.cpp \
-    AudioApi/opus_enc.cpp \
-    AudioApi/opus_dec.cpp \
-    AudioApi/audio_dsp.cpp \
-    VideoApi/camera_capture.cpp \
-    VideoApi/video_dec.cpp \
-    VideoApi/opengl_render.cpp \
-    VideoApi/video_enc.cpp \
-    VideoApi/screen_capture.cpp \
-    VideoApi/media_recorder.cpp \
+    audio/audio_capture.cpp \
+    audio/audio_playback.cpp \
+    audio/audio_encoder.cpp \
+    audio/audio_decoder.cpp \
+    audio/audio_dsp.cpp \
+    video/camera_capture.cpp \
+    video/video_decoder.cpp \
+    video/opengl_render.cpp \
+    video/video_encoder.cpp \
+    video/screen_capture.cpp \
+    video/simulcast_encoder.cpp \
+    video/media_recorder.cpp \
     Mediator/net_mediator.cpp \
     Mediator/tcp_client_mediator.cpp \
-    Net/tcp_client.cpp \
-    Net/udp_client.cpp \
-    Net/rtp_packeter.cpp \
-    Net/rtcp_manager.cpp \
-    Net/rtp_retrans.cpp \
+    network/tcp_client.cpp \
+    network/udp_client.cpp \
+    network/rtp_packeter.cpp \
+    network/rtcp_manager.cpp \
+    network/rtp_retrans.cpp \
     Mediator/udp_client_mediator.cpp \
     add_friend_dialog.cpp \
     friend_request_dialog.cpp \
@@ -80,14 +81,14 @@ HEADERS += \
     tracelog.h \
     Mediator/net_mediator.h \
     Mediator/tcp_client_mediator.h \
-    Net/net.h \
-    Net/tcp_client.h \
-    Net/udp_client.h \
-    Net/rtp_packeter.h \
-    Net/rtcp_manager.h \
-    Net/rtp_retrans.h \
+    network/net.h \
+    network/tcp_client.h \
+    network/udp_client.h \
+    network/rtp_packeter.h \
+    network/rtcp_manager.h \
+    network/rtp_retrans.h \
     Mediator/udp_client_mediator.h \
-    Net/def.h \
+    network/def.h \
     add_friend_dialog.h \
     friend_request_dialog.h \
     friend_request_list_dialog.h \
@@ -99,17 +100,18 @@ HEADERS += \
     recording_files_dialog.h \
     chat_dialog.h \
     chat_bubble_delegate.h \
-    AudioApi/audio_capture.h \
-    AudioApi/audio_playback.h \
-    AudioApi/opus_enc.h \
-    AudioApi/opus_dec.h \
-    AudioApi/audio_dsp.h \
-    VideoApi/camera_capture.h \
-    VideoApi/video_dec.h \
-    VideoApi/opengl_render.h \
-    VideoApi/video_enc.h \
-    VideoApi/screen_capture.h \
-    VideoApi/media_recorder.h \
+    audio/audio_capture.h \
+    audio/audio_playback.h \
+    audio/audio_encoder.h \
+    audio/audio_decoder.h \
+    audio/audio_dsp.h \
+    video/camera_capture.h \
+    video/video_decoder.h \
+    video/opengl_render.h \
+    video/video_encoder.h \
+    video/screen_capture.h \
+    video/simulcast_encoder.h \
+    video/media_recorder.h \
     stats_collector.h
 
 FORMS += \

@@ -1,11 +1,11 @@
 ﻿#include "kernel.h"
 #include "tracelog.h"
-#include"./Net/def.h"
+#include"./network/def.h"
 #include"./Mediator/tcp_client_mediator.h"
 #include"./Mediator/udp_client_mediator.h"
-#include"./Net/rtp_packeter.h"
+#include"./network/rtp_packeter.h"
 #include"friend_request_list_dialog.h"
-#include"VideoApi/video_dec.h"
+#include "video/video_decoder.h"
 #include<QSettings>
 #include<QTimer>
 #include<QInputDialog>
@@ -92,7 +92,8 @@ QStringList Kernel::listAccounts()
 Kernel::Kernel(QObject *parent) :
     QObject(parent),
     m_pRtcpTimer(nullptr),
-    m_ssrcAudio(0), m_ssrcCamera(0), m_ssrcScreen(0),
+    m_ssrcAudio(0), m_ssrcCameraLow(0), m_ssrcCameraHigh(0),
+    m_ssrcScreenLow(0), m_ssrcScreenHigh(0),
     m_udpLocalPort(0),
     m_pLoginDlg(nullptr),
     m_pFriendList(nullptr),
@@ -104,9 +105,13 @@ Kernel::Kernel(QObject *parent) :
     m_serverIP = loadServerIP();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
     m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), _DEF_TCP_PORT);
-    m_ssrcAudio  = generateSsrc();
-    m_ssrcCamera = generateSsrc();
-    m_ssrcScreen = generateSsrc();
+    // Simulcast SSRC: Audio为基址, +1/+2=Camera Low/High, +3/+4=Screen Low/High
+    unsigned int baseSsrc = generateSsrc();
+    m_ssrcAudio       = baseSsrc;
+    m_ssrcCameraLow   = baseSsrc + 1;
+    m_ssrcCameraHigh  = baseSsrc + 2;
+    m_ssrcScreenLow   = baseSsrc + 3;
+    m_ssrcScreenHigh  = baseSsrc + 4;
     m_pLoginDlg = new LoginDialog;
     m_pFriendList = new FriendList;
     m_pLoginDlg->show();
@@ -167,8 +172,10 @@ void Kernel::resetLogCounters() {
     m_cameraSkipCount = 0;
     m_rtcpTickCount  = 0;
     m_audioSeq       = 0;
-    m_cameraSeq         = 0;
-    m_screenSeq      = 0;
+    m_cameraSeqLow   = 0;
+    m_cameraSeqHigh  = 0;
+    m_screenSeqLow   = 0;
+    m_screenSeqHigh  = 0;
 }
 
 // ---- RTCP 自适应码率 ----
@@ -183,10 +190,16 @@ void Kernel::initRtcp()
     m_pRtcpManager.reset(new RtcpManager());
 
     // 注册本地 SSRC（发送端统计 + 自适应参数）
-    if (m_ssrcCamera > 0)
-        m_pRtcpManager->addLocalStream(m_ssrcCamera, RtcpManager::STREAM_CAMERA, CAMERA_BITRATE);
-    if (m_ssrcScreen > 0)
-        m_pRtcpManager->addLocalStream(m_ssrcScreen, RtcpManager::STREAM_SCREEN, SCREEN_BITRATE);
+    // 摄像头两层
+    if (m_ssrcCameraLow > 0)
+        m_pRtcpManager->addLocalStream(m_ssrcCameraLow, RtcpManager::STREAM_CAMERA, 300000);
+    if (m_ssrcCameraHigh > 0)
+        m_pRtcpManager->addLocalStream(m_ssrcCameraHigh, RtcpManager::STREAM_CAMERA, 2000000);
+    // 屏幕共享两层
+    if (m_ssrcScreenLow > 0)
+        m_pRtcpManager->addLocalStream(m_ssrcScreenLow, RtcpManager::STREAM_SCREEN, 400000);
+    if (m_ssrcScreenHigh > 0)
+        m_pRtcpManager->addLocalStream(m_ssrcScreenHigh, RtcpManager::STREAM_SCREEN, 2000000);
     if (m_ssrcAudio > 0)
         m_pRtcpManager->addLocalStream(m_ssrcAudio, RtcpManager::STREAM_CAMERA, 0);  // 音频不调码率
 
@@ -232,7 +245,7 @@ void Kernel::initRtcp()
     m_pRtcpTimer->start(RtcpManager::INTERVAL_MS);
 
     TRACE("RTCP manager started: cameraSsrc=%u screenSsrc=%u audioSsrc=%u",
-          m_ssrcCamera, m_ssrcScreen, m_ssrcAudio);
+          m_ssrcCameraLow, m_ssrcCameraHigh, m_ssrcScreenLow, m_ssrcScreenHigh, m_ssrcAudio);
 }
 
 void Kernel::uninitRtcp()
@@ -266,21 +279,27 @@ void Kernel::ensureUdpReady()
     }
 }
 
-void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
-                                 unsigned int ssrcScreen, unsigned int userId,
-                                 const QString& userName)
+void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
+                                 unsigned int ssrcCameraLow, unsigned int ssrcCameraHigh,
+                                 unsigned int ssrcScreenLow, unsigned int ssrcScreenHigh,
+                                 unsigned int userId, const QString& userName)
 {
     if (!m_pUdpMediator || !m_pMeetingDlg || !ssrcAudio) return;
     auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
 
-    m_ssrcToUserId[ssrcAudio]  = userId;
-    m_ssrcToUserId[ssrcCamera] = userId;
-    m_ssrcToUserId[ssrcScreen] = userId;
-    m_remoteScreenSsrc = ssrcScreen;
+    // 注册所有远端 SSRC → userId 映射
+    m_ssrcToUserId[ssrcAudio]       = userId;
+    if (ssrcCameraLow)  m_ssrcToUserId[ssrcCameraLow]  = userId;
+    if (ssrcCameraHigh) m_ssrcToUserId[ssrcCameraHigh] = userId;
+    if (ssrcScreenLow)  m_ssrcToUserId[ssrcScreenLow]  = userId;
+    if (ssrcScreenHigh) m_ssrcToUserId[ssrcScreenHigh] = userId;
+    m_remoteScreenSsrc = ssrcScreenLow;  // 用于 IDR 请求判断 videoSource
 
     m_pMeetingDlg->setRemoteAudioSsrc(userId, ssrcAudio);
-    m_pMeetingDlg->setRemoteScreenSsrc(userId, ssrcScreen);
+    if (ssrcScreenLow || ssrcScreenHigh)
+        m_pMeetingDlg->setRemoteScreenSsrc(userId, ssrcScreenLow);
 
+    // 音频回调
     auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
                            unsigned short seq) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback()) {
@@ -289,17 +308,14 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
     };
     mediator->registerSsrc(ssrcAudio, audioCb, nullptr);
 
-    if (ssrcCamera) {
-        // 为每个远端成员创建独立解码器+卡片
-        VideoDec* dec = m_pMeetingDlg->getOrCreateDecoder(userId, userName);
-        auto camCb = [this, dec](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
-            QByteArray pkt(payload);
-            QMetaObject::invokeMethod(dec, "slot_decode",
-                Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
+    // 摄像头: 懒加载解码器——首帧到达时才创建卡片（避免B没开摄像头A却看到卡片）
+    if (ssrcCameraLow) {
+        auto camLowCb = [this, userId, userName](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
+            if (!m_pMeetingDlg) return;
+            VideoDecoder* dec = m_pMeetingDlg->getOrCreateDecoder(userId, userName);
+            if (dec) dec->slot_decode(payload, captureMs);
         };
-        mediator->registerSsrc(ssrcCamera, nullptr, camCb);
-
-        QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
+        mediator->registerSsrc(ssrcCameraLow, nullptr, camLowCb);
 
         if (m_pTcpMediator) {
             _STRU_MEETING_IDR_REQUEST req{};
@@ -310,35 +326,31 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera,
             m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
         }
     }
-    if (ssrcScreen) {
-        TRACE("REGISTER_SSRC screen ssrc=%u userId=%d", ssrcScreen, userId);
-        auto screenCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
+    // 摄像头高层暂不注册（TODO: SFU选层后动态切换）
+
+    // 屏幕共享: 只注册低层回调
+    if (ssrcScreenLow) {
+        auto screenLowCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
             static int cnt = 0;
             if (++cnt % 50 == 0)
                 TRACE("SCRN_RECV ssrc=%u len=%d captureMs=%lld", ssrc, payload.size(), captureMs);
             if (m_pMeetingDlg) {
-                VideoDec* dec = m_pMeetingDlg->getScreenDecoder();
-                if (dec) {
-                    QByteArray pkt(payload);
-                    QMetaObject::invokeMethod(dec, "slot_decode",
-                        Qt::QueuedConnection, Q_ARG(QByteArray, pkt), Q_ARG(qint64, captureMs));
-                } else if (cnt <= 5)
-                    TRACE("SCRN_RECV no screen decoder");
+                VideoDecoder* dec = m_pMeetingDlg->getScreenDecoder();
+                if (dec) dec->slot_decode(payload, captureMs);
             }
         };
-        mediator->registerSsrc(ssrcScreen, nullptr, screenCb);
-        if (m_pMeetingDlg) {
-            VideoDec* dec = m_pMeetingDlg->getScreenDecoder();
-            if (dec) QMetaObject::invokeMethod(dec, "slot_reset", Qt::QueuedConnection);
-        }
-        if (m_pTcpMediator) {
-            _STRU_MEETING_IDR_REQUEST req{};
-            req.type = _DEF_MEETING_IDR_REQUEST;
-            req.meetingId = m_currentMeetingId;
-            req.targetUserId = userId;
-            req.videoSource = 1;
-            m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
-        }
+        mediator->registerSsrc(ssrcScreenLow, nullptr, screenLowCb);
+    }
+    // 屏幕高层暂不注册
+
+    // 发送 IDR 请求给新成员的屏幕共享
+    if (ssrcScreenLow && m_pTcpMediator) {
+        _STRU_MEETING_IDR_REQUEST req{};
+        req.type = _DEF_MEETING_IDR_REQUEST;
+        req.meetingId = m_currentMeetingId;
+        req.targetUserId = userId;
+        req.videoSource = 1;
+        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
     }
 }
 
@@ -399,11 +411,12 @@ void Kernel::slot_rtcpTick()
 
     // 2. 发送 RR（每个远端 SSRC，用本地第一个 SSRC 作为 reporter）
     unsigned int reporterSsrc = m_ssrcAudio > 0 ? m_ssrcAudio
-                              : (m_ssrcCamera > 0 ? m_ssrcCamera : m_ssrcScreen);
+                              : (m_ssrcCameraLow > 0 ? m_ssrcCameraLow : m_ssrcScreenLow);
     m_pRtcpManager->sendAllReceiverReports(reporterSsrc, sendFunc);
 
-    TRACE("RTCP_TICK #%d SR+RR sent (audioSsrc=%u camSsrc=%u screenSsrc=%u)",
-          m_rtcpTickCount, m_ssrcAudio, m_ssrcCamera, m_ssrcScreen);
+    TRACE("RTCP_TICK #%d SR+RR sent (audioSsrc=%u camLow=%u camHigh=%u screenLow=%u screenHigh=%u)",
+          m_rtcpTickCount, m_ssrcAudio, m_ssrcCameraLow, m_ssrcCameraHigh,
+          m_ssrcScreenLow, m_ssrcScreenHigh);
 
     // 3. AIMD 自适应：根据丢包率调整码率（循环处理所有流的决策）
     if (!m_pMeetingDlg) return;
@@ -412,12 +425,18 @@ void Kernel::slot_rtcpTick()
         auto dec = m_pRtcpManager->tuneBitrate();
         if (dec.bitrate <= 0 || dec.ssrc == 0) break;
         TRACE("RTCP_ADAPT ssrc=%u newBitrate=%d kbps", dec.ssrc, dec.bitrate / 1000);
-        if (dec.ssrc == m_ssrcCamera) {
+        if (dec.ssrc == m_ssrcCameraLow) {
             m_pMeetingDlg->setCameraBitrate(dec.bitrate);
-            m_pRtcpManager->updateBitrate(m_ssrcCamera, dec.bitrate);
-        } else if (dec.ssrc == m_ssrcScreen) {
+            m_pRtcpManager->updateBitrate(m_ssrcCameraLow, dec.bitrate);
+        } else if (dec.ssrc == m_ssrcCameraHigh) {
+            m_pMeetingDlg->setCameraBitrate(dec.bitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcCameraHigh, dec.bitrate);
+        } else if (dec.ssrc == m_ssrcScreenLow) {
             m_pMeetingDlg->setScreenBitrate(dec.bitrate);
-            m_pRtcpManager->updateBitrate(m_ssrcScreen, dec.bitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcScreenLow, dec.bitrate);
+        } else if (dec.ssrc == m_ssrcScreenHigh) {
+            m_pMeetingDlg->setScreenBitrate(dec.bitrate);
+            m_pRtcpManager->updateBitrate(m_ssrcScreenHigh, dec.bitrate);
         }
     }
 }
@@ -809,7 +828,8 @@ void Kernel::dealMeetingJoinNotify(const char* data, int len) {
         m_pMeetingDlg->requestScreenKeyFrame();
     }
 
-    registerRemoteSsrc(notify->ssrcAudio, notify->ssrcCamera, notify->ssrcScreen, notify->userId, notify->userName);
+    registerRemoteSsrc(notify->ssrcAudio, notify->ssrcCameraLow, notify->ssrcCameraHigh,
+                       notify->ssrcScreenLow, notify->ssrcScreenHigh, notify->userId, notify->userName);
 }
 
 //处理成员退出通知
@@ -867,9 +887,11 @@ void Kernel::dealMeetingMemberInfo(const char* data, int len) {
     }
     // 注册远端成员的 RTP SSRC 回调（新加入者通过 MEMBER_INFO 获知已有成员，排除自己）
     if (info->userId != m_myId) {
-        registerRemoteSsrc(info->ssrcAudio, info->ssrcCamera, info->ssrcScreen, info->userId, info->userName);
-        TRACE("MEMBER_INFO SSRC registered: audio=%u cam=%u screen=%u userId=%d",
-              info->ssrcAudio, info->ssrcCamera, info->ssrcScreen, info->userId);
+        registerRemoteSsrc(info->ssrcAudio, info->ssrcCameraLow, info->ssrcCameraHigh,
+                           info->ssrcScreenLow, info->ssrcScreenHigh, info->userId, info->userName);
+        TRACE("MEMBER_INFO SSRC registered: audio=%u camLow=%u camHigh=%u screenLow=%u screenHigh=%u userId=%d",
+              info->ssrcAudio, info->ssrcCameraLow, info->ssrcCameraHigh,
+              info->ssrcScreenLow, info->ssrcScreenHigh, info->userId);
     }
 }
 
@@ -889,8 +911,10 @@ void Kernel::slot_meetingCreate() {
     strcpy(rq.userName, m_name.toStdString().c_str());
     rq.udpPort = m_udpLocalPort;
     rq.ssrcAudio = m_ssrcAudio;
-    rq.ssrcCamera = m_ssrcCamera;
-    rq.ssrcScreen = m_ssrcScreen;
+    rq.ssrcCameraLow  = m_ssrcCameraLow;
+    rq.ssrcCameraHigh = m_ssrcCameraHigh;
+    rq.ssrcScreenLow  = m_ssrcScreenLow;
+    rq.ssrcScreenHigh = m_ssrcScreenHigh;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
@@ -933,8 +957,10 @@ void Kernel::sendJoinMeetingRequest(int meetingCode) {
     strcpy(rq.userName, m_name.toStdString().c_str());
     rq.udpPort = m_udpLocalPort;
     rq.ssrcAudio = m_ssrcAudio;
-    rq.ssrcCamera = m_ssrcCamera;
-    rq.ssrcScreen = m_ssrcScreen;
+    rq.ssrcCameraLow  = m_ssrcCameraLow;
+    rq.ssrcCameraHigh = m_ssrcCameraHigh;
+    rq.ssrcScreenLow  = m_ssrcScreenLow;
+    rq.ssrcScreenHigh = m_ssrcScreenHigh;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
@@ -1002,11 +1028,8 @@ void Kernel::slot_openChat(int friendId, const QString& friendName)
         return;
     }
     ChatDialog* dlg = new ChatDialog(friendId, friendName);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setAttribute(Qt::WA_DeleteOnClose, false);
     connect(dlg, &ChatDialog::sig_sendMessage, this, &Kernel::slot_sendUserChat);
-    connect(dlg, &QDialog::finished, this, [this, friendId]() {
-        m_userChatDlgs.remove(friendId);
-    });
     m_userChatDlgs[friendId] = dlg;
     dlg->show();
 }
@@ -1083,7 +1106,7 @@ void Kernel::dealMeetingAudioNotify(const char* data, int len) {
 }
 
 //发送会议视频
-void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
+void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint64 captureMs)
 {
     if (m_currentMeetingId == 0) return;
 
@@ -1091,41 +1114,50 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource)
     if (data.isEmpty()) {
         TRACE("KERNEL sending empty video frame videoSource=%d meetingId=%d",
               videoSource, m_currentMeetingId);
-        _STRU_MEETING_VIDEO_RQ rq = {};
+        // 只发送协议头（24B），不分配 512KB 的 data 数组到栈上，避免栈溢出
+        struct { packType type; int userId; int meetingId; int dataLen; int codec; int videoSource; } rq;
+        memset(&rq, 0, sizeof(rq));
         rq.type = _DEF_MEETING_VIDEO_RQ;
         rq.userId = m_myId;
         rq.meetingId = m_currentMeetingId;
         rq.dataLen = 0;
         rq.codec = 1;
         rq.videoSource = videoSource;
-        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq) - sizeof(rq.data));
+        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
         return;
     }
 
-    unsigned int ssrc = (videoSource == STREAM_SCREEN) ? m_ssrcScreen : m_ssrcCamera;
-    unsigned char pt   = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
+    // 根据 videoSource + layer 选择 SSRC 和序列号
+    unsigned int ssrc = 0;
+    unsigned short* pSeq = nullptr;
+    if (videoSource == STREAM_SCREEN) {
+        ssrc = (layer == 0) ? m_ssrcScreenLow : m_ssrcScreenHigh;
+        pSeq = (layer == 0) ? &m_screenSeqLow : &m_screenSeqHigh;
+    } else {
+        ssrc = (layer == 0) ? m_ssrcCameraLow : m_ssrcCameraHigh;
+        pSeq = (layer == 0) ? &m_cameraSeqLow : &m_cameraSeqHigh;
+    }
 
-    unsigned short& seq = (videoSource == STREAM_SCREEN) ? m_screenSeq : m_cameraSeq;
-    qint64 captureMs = (videoSource == STREAM_SCREEN)
-        ? m_pMeetingDlg->screenCaptureMs()
-        : m_pMeetingDlg->cameraCaptureMs();
-    unsigned int ts = static_cast<unsigned int>(captureMs * 90);
+    unsigned char pt = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
+    unsigned int ts = static_cast<unsigned int>(captureMs * 90);  // 90000Hz 时钟
 
     // 周期诊断：每 50 帧打印一次
     {
-        static int camCnt = 0, scrCnt = 0;
-        int& cnt = (videoSource == STREAM_SCREEN) ? scrCnt : camCnt;
+        static int camLowCnt = 0, camHighCnt = 0, scrLowCnt = 0, scrHighCnt = 0;
+        int& cnt = (videoSource == STREAM_SCREEN)
+            ? (layer == 0 ? scrLowCnt : scrHighCnt)
+            : (layer == 0 ? camLowCnt : camHighCnt);
         cnt++;
         if (cnt % 50 == 0)
-            TRACE("VIDEO_SEND stream=%d #%d seq=%u len=%d ssrc=%u",
-                  videoSource, cnt, seq, data.size(), ssrc);
+            TRACE("VIDEO_SEND stream=%d layer=%d #%d seq=%u len=%d ssrc=%u",
+                  videoSource, layer, cnt, *pSeq, data.size(), ssrc);
     }
 
-    if (sendRtpPacket(data, pt, seq, ts, ssrc)) return;
+    if (sendRtpPacket(data, pt, *pSeq, ts, ssrc)) return;
 
-    // 降级：走 TCP
+    // 降级：走 TCP（headerSize 用常量 24B，避免 sizeof(_STRU_MEETING_VIDEO_RQ) 触发 512KB 栈分配）
     int len = data.size();
-    int headerSize = sizeof(_STRU_MEETING_VIDEO_RQ) - sizeof(_STRU_MEETING_VIDEO_RQ().data);
+    static constexpr int headerSize = 24;  // type+userId+meetingId+dataLen+codec+videoSource
     int sendLen = headerSize + len;
     vector<char> buf(sendLen);
     _STRU_MEETING_VIDEO_RQ* rq = reinterpret_cast<_STRU_MEETING_VIDEO_RQ*>(buf.data());
@@ -1151,7 +1183,7 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
         if (rq->videoSource == STREAM_SCREEN) {
             m_pMeetingDlg->clearRemoteScreenVideo();
         } else {
-            m_pMeetingDlg->clearRemoteCameraVideo();
+            m_pMeetingDlg->clearRemoteCameraVideo(rq->userId);
         }
         return;
     }
@@ -1162,20 +1194,20 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
     }
     // 根据 VideoStreamType 分轨
     if (rq->videoSource == STREAM_SCREEN) {
-        VideoDec* dec = m_pMeetingDlg->getScreenDecoder();
+        VideoDecoder*dec = m_pMeetingDlg->getScreenDecoder();
         if (dec) {
             QByteArray packetData(rq->data, rq->dataLen);
             QMetaObject::invokeMethod(dec, "slot_decode", Qt::QueuedConnection,
-                                      Q_ARG(QByteArray, packetData), Q_ARG(qint64, 0));
+                                      Q_ARG(QByteArray, packetData));
         }
     } else if (rq->userId > 0) {
         // 摄像头帧：按 userId 创建/获取独立解码器（TCP 降级路径）
         QString name = m_pMeetingDlg->memberName(rq->userId);
-        VideoDec* dec = m_pMeetingDlg->getOrCreateDecoder(rq->userId, name);
+        VideoDecoder*dec = m_pMeetingDlg->getOrCreateDecoder(rq->userId, name);
         if (dec) {
             QByteArray packetData(rq->data, rq->dataLen);
             QMetaObject::invokeMethod(dec, "slot_decode", Qt::QueuedConnection,
-                                      Q_ARG(QByteArray, packetData), Q_ARG(qint64, 0));
+                                      Q_ARG(QByteArray, packetData));
         }
     }
 }

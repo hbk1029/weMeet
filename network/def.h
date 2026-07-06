@@ -23,7 +23,7 @@
 #define _DEF_VERSION_LOW            (2)
 #define _DEF_VERSION_HIGH           (2)
 //服务器IP
-#define _DEF_SERVER_IP              ("192.168.91.204")
+#define _DEF_SERVER_IP              ("192.168.0.106")
 //服务器端口号
 #define _DEF_TCP_PORT            (8080)
 //UDP 媒体中继端口
@@ -240,11 +240,14 @@ typedef struct _STRU_MEETING_CREATE_RQ {
     int userId;
     char userName[_DEF_MAX_LENGTH];
     unsigned short udpPort;       // 客户端绑定的 UDP 端口
-    unsigned int ssrcAudio;     // 音频流 SSRC
-    unsigned int ssrcCamera;    // 摄像头流 SSRC
-    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned int ssrcAudio;       // 音频流 SSRC
+    unsigned int ssrcCameraLow;   // 摄像头低层 SSRC
+    unsigned int ssrcCameraHigh;  // 摄像头高层 SSRC
+    unsigned int ssrcScreenLow;   // 屏幕共享低层 SSRC
+    unsigned int ssrcScreenHigh;  // 屏幕共享高层 SSRC
     _STRU_MEETING_CREATE_RQ() : type(_DEF_MEETING_CREATE_RQ), userId(0),
-        udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
+        udpPort(0), ssrcAudio(0), ssrcCameraLow(0), ssrcCameraHigh(0),
+        ssrcScreenLow(0), ssrcScreenHigh(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_CREATE_RQ;
@@ -263,11 +266,14 @@ typedef struct _STRU_MEETING_JOIN_RQ {
     char userName[_DEF_MAX_LENGTH];
     int meetingId;
     unsigned short udpPort;       // 客户端绑定的 UDP 端口
-    unsigned int ssrcAudio;     // 音频流 SSRC
-    unsigned int ssrcCamera;    // 摄像头流 SSRC
-    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned int ssrcAudio;       // 音频流 SSRC
+    unsigned int ssrcCameraLow;   // 摄像头低层 SSRC
+    unsigned int ssrcCameraHigh;  // 摄像头高层 SSRC
+    unsigned int ssrcScreenLow;   // 屏幕共享低层 SSRC
+    unsigned int ssrcScreenHigh;  // 屏幕共享高层 SSRC
     _STRU_MEETING_JOIN_RQ() : type(_DEF_MEETING_JOIN_RQ), userId(0), meetingId(0),
-        udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
+        udpPort(0), ssrcAudio(0), ssrcCameraLow(0), ssrcCameraHigh(0),
+        ssrcScreenLow(0), ssrcScreenHigh(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_JOIN_RQ;
@@ -296,11 +302,14 @@ typedef struct _STRU_MEETING_JOIN_NOTIFY {
     char userName[_DEF_MAX_LENGTH];
     int isCreator;  // 新成员是否为会议主持人
     unsigned short udpPort;       // 客户端绑定的 UDP 端口
-    unsigned int ssrcAudio;     // 音频流 SSRC
-    unsigned int ssrcCamera;    // 摄像头流 SSRC
-    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned int ssrcAudio;       // 音频流 SSRC
+    unsigned int ssrcCameraLow;   // 摄像头低层 SSRC
+    unsigned int ssrcCameraHigh;  // 摄像头高层 SSRC
+    unsigned int ssrcScreenLow;   // 屏幕共享低层 SSRC
+    unsigned int ssrcScreenHigh;  // 屏幕共享高层 SSRC
     _STRU_MEETING_JOIN_NOTIFY() : type(_DEF_MEETING_JOIN_NOTIFY), meetingId(0), userId(0), isCreator(0),
-        udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
+        udpPort(0), ssrcAudio(0), ssrcCameraLow(0), ssrcCameraHigh(0),
+        ssrcScreenLow(0), ssrcScreenHigh(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_JOIN_NOTIFY;
@@ -345,11 +354,14 @@ typedef struct _STRU_MEETING_MEMBER_INFO {
     char userName[_DEF_MAX_LENGTH];
     int isCreator;  // 是否为会议主持人
     unsigned short udpPort;       // 客户端绑定的 UDP 端口
-    unsigned int ssrcAudio;     // 音频流 SSRC
-    unsigned int ssrcCamera;    // 摄像头流 SSRC
-    unsigned int ssrcScreen;    // 屏幕共享流 SSRC
+    unsigned int ssrcAudio;       // 音频流 SSRC
+    unsigned int ssrcCameraLow;   // 摄像头低层 SSRC
+    unsigned int ssrcCameraHigh;  // 摄像头高层 SSRC
+    unsigned int ssrcScreenLow;   // 屏幕共享低层 SSRC
+    unsigned int ssrcScreenHigh;  // 屏幕共享高层 SSRC
     _STRU_MEETING_MEMBER_INFO() : type(_DEF_MEETING_MEMBER_INFO), meetingId(0), userId(0), isCreator(0),
-        udpPort(0), ssrcAudio(0), ssrcCamera(0), ssrcScreen(0) {
+        udpPort(0), ssrcAudio(0), ssrcCameraLow(0), ssrcCameraHigh(0),
+        ssrcScreenLow(0), ssrcScreenHigh(0) {
         memset(userName, 0, _DEF_MAX_LENGTH);
     }
 }_STRU_MEETING_MEMBER_INFO;

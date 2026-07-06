@@ -7,7 +7,8 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <atomic>
-#include "VideoApi/video_dec.h"  // YuvFrame
+#include <QImage>
+#include "video/opengl_render.h"  // YuvFrame
 
 // 音视频实时统计采集：信号计数 + JSONL 输出 → Python 仪表盘
 // 通过 --stats-dump 命令行开关启用，默认关闭
@@ -29,8 +30,8 @@ public slots:
     void countSentAudio(const QByteArray& data);
     void countReceivedAudio(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/);
     void countSentVideo(const QByteArray& data, int videoSource);
-    void countCameraFrame(YuvFrame /*frame*/, int /*w*/, int /*h*/, qint64 /*captureMs*/);
-    void countScreenFrame(YuvFrame /*frame*/, int /*w*/, int /*h*/, qint64 /*captureMs*/);
+    void countCameraFrame(QImage /*frame*/);
+    void countScreenFrame(QImage /*frame*/);
 
 private slots:
     void tick();  // 每秒触发：输出 JSONL → 重置计数器

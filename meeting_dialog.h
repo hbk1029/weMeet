@@ -17,14 +17,16 @@
 #include <map>
 #include <set>
 #include <memory>
-#include"VideoApi/camera_capture.h"
-#include "AudioApi/audio_capture.h"
-#include "AudioApi/audio_playback.h"
-#include "AudioApi/opus_enc.h"
-#include "AudioApi/audio_dsp.h"
-#include "VideoApi/opengl_render.h"
-#include "VideoApi/video_dec.h"
-#include "VideoApi/screen_capture.h"
+#include"video/camera_capture.h"
+#include "audio/audio_capture.h"
+#include "audio/audio_playback.h"
+#include "audio/audio_encoder.h"
+#include "audio/audio_dsp.h"
+#include "video/opengl_render.h"
+#include "video/video_decoder.h"
+#include "video/screen_capture.h"
+#include "video/simulcast_encoder.h"
+#include "video/syncer.h"
 
 namespace Ui {
 class MeetingDialog;
@@ -34,7 +36,7 @@ class RtcpManager;
 
 // 远端成员摄像头解码器信息（每人独立一套解码器+渲染器+UI卡片）
 struct MemberDecoderInfo {
-    VideoDec*       pDecoder  = nullptr;
+    VideoDecoder*   pDecoder  = nullptr;
     OpenGLRenderer* pRenderer = nullptr;
     QWidget*        pCard     = nullptr;
     QLabel*         pNameLabel = nullptr;
@@ -57,9 +59,9 @@ public:
     //获取音频播放对象
     AudioPlayback* getAudioPlayback() { return m_pAudioPlayer.get(); }
     //获取视频显示对象
-    VideoDec* getScreenDecoder() { return m_pScreenDecoder.get(); }
+    VideoDecoder* getScreenDecoder() { return m_pScreenDecoder.get(); }
     // 获取或创建远端成员的摄像头解码器（按 userId 索引）
-    VideoDec* getOrCreateDecoder(int userId, const QString& userName);
+    VideoDecoder* getOrCreateDecoder(int userId, const QString& userName);
     // 销毁指定成员的摄像头解码器+UI卡片
     void destroyDecoder(int userId);
     void destroyAllDecoders();
@@ -93,6 +95,7 @@ public:
     void setMutedByHost(bool muted);
     //清空远端视频
     void clearRemoteCameraVideo();
+    void clearRemoteCameraVideo(int userId);
     void clearRemoteScreenVideo();
     //添加系统消息
     void appendSystemMsg(QString msg);
@@ -109,7 +112,7 @@ signals:
     //发送音频帧信号
     void sig_meetingAudio(QByteArray data);
     //发送视频帧信号（videoSource: 0=摄像头, 1=屏幕共享）
-    void sig_videoFrame(QByteArray data, int videoSource = 0);
+    void sig_videoFrame(QByteArray data, int videoSource, int layer, qint64 captureMs);
     //踢人请求信号（主持人 → Kernel）
     void sig_kickMember(int meetingId, int targetUserId);
     //禁言请求信号（主持人 → Kernel）
@@ -149,6 +152,7 @@ private:
     void stopAudio();
 
     // ====== [视频管理] 原子函数 ======
+    void connectCameraSignals();  // 重建 CameraCapture 后重新绑定信号
     void startCamera();
     void stopCamera();
     void startScreen();
@@ -160,9 +164,6 @@ private:
     void removeCardFromLayout(QWidget* card);
     void createLocalCard();   // 创建本地摄像头卡片（侧边栏）
     void destroyLocalCard();  // 销毁本地摄像头卡片
-    bool isAudioStalled(qint64 audioPlayTime);
-    bool syncScreenFrame(qint64 captureMs);
-
     // 初始化拆分
     void initAudioPipe();
     void initCameraPipe();
@@ -179,11 +180,14 @@ private:
     int m_selectedMemberId;
     std::unique_ptr<AudioCapture>  m_pAudioCapture;
     std::unique_ptr<AudioPlayback> m_pAudioPlayer;
-    std::unique_ptr<OpusEnc>   m_pAudioEncoder;
+    std::unique_ptr<AudioEncoder>   m_pAudioEncoder;
     std::unique_ptr<CameraCapture>  m_pCameraCapture;
-    std::unique_ptr<VideoDec> m_pScreenDecoder;
+    std::unique_ptr<VideoDecoder> m_pScreenDecoder;
     std::unique_ptr<OpenGLRenderer> m_pMainRenderer;  // 主渲染器（GPU 合成主画面+PIP）
     std::unique_ptr<ScreenCapture> m_pScreenCapture;
+    // Simulcast 多层编码器（管理每个源的 N 个 VideoEncoder）
+    std::unique_ptr<SimulcastEncoder> m_pCameraEncoder;
+    std::unique_ptr<SimulcastEncoder> m_pScreenEncoder;
     // 远端成员摄像头解码器（按 userId 索引）
     std::map<int, MemberDecoderInfo> m_userDecoders;
     // 屏幕共享容器（始终可见，无流时纯黑占位，自动吃满剩余宽度）
@@ -201,9 +205,6 @@ private:
     void switchToMainViewMode();
     static constexpr int GALLERY_CARD_MAX_W = 260;
     static constexpr int GALLERY_CARD_MAX_H = 195;
-    // 每用户渲染限速
-    std::map<int, qint64> m_lastCardRender;
-    static constexpr int CARD_RENDER_INTERVAL_MS = 66;  // ~15fps
     // 码率自适应
     void adjustBitrateForMemberCount();
     // 本地摄像头卡片（仅无屏幕共享时存在，与远端卡片并列）
@@ -230,7 +231,9 @@ private:
     struct PendingFrame {
         QImage img;
         qint64 captureMs = 0;
-        qint64 queueTimeMs = 0;
+        qint64 queuedAt   = 0;
+        unsigned int ssrc = 0;
+        bool isScreen     = false;
     };
     std::deque<PendingFrame> m_pendingFrames;
     static constexpr size_t MAX_PENDING_FRAMES = 12;
@@ -239,14 +242,10 @@ private:
     qint64 m_lastAudioPlayTime = 0;
     int m_audioStallFrames = 0;
     static constexpr int AUDIO_STALL_MAX = 15;
+    Syncer m_syncer;
     // 渲染节拍器
     QTimer* m_renderTimer = nullptr;
     QElapsedTimer m_renderClock;
-    qint64 m_lastCameraRenderMs = 0;
-    qint64 m_lastScreenRenderMs = 0;
-    QImage m_pendingScreenImg;
-    static constexpr int CAMERA_FRAME_INTERVAL_MS = 40;
-    static constexpr int SCREEN_FRAME_INTERVAL_MS = 40;
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）
@@ -264,10 +263,6 @@ private:
     static constexpr int REMOTE_AUDIO_TIMEOUT_MS = 500;
     // 音频 DSP
     std::unique_ptr<AudioDsp> m_pAudioDsp;
-    // 侧边栏
-    static constexpr int SYNC_WINDOW_CAMERA_MS = 200;
-    static constexpr int SYNC_WINDOW_SCREEN_MS = 250;
-
 protected:
 };
 

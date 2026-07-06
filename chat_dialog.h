@@ -24,6 +24,9 @@ public:
 signals:
     void sig_sendMessage(int friendId, const QString& content);
 
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
 private slots:
     void on_pb_send_clicked();
 

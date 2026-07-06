@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QTime>
 #include <QLineEdit>
+#include <QCloseEvent>
 
 static constexpr int ROLE_TEXT   = Qt::UserRole;
 static constexpr int ROLE_IS_SELF = Qt::UserRole + 1;
@@ -33,10 +34,12 @@ ChatDialog::ChatDialog(int friendId, const QString& friendName, QWidget* parent)
     // ── 回车发送 ──
     connect(ui->le_input, &QLineEdit::returnPressed,
             this, &ChatDialog::on_pb_send_clicked);
+}
 
-    // ── 测试消息 ──
-    addMessageRow(friendName, QString::fromUtf8("你好！我们开始聊天吧"), false);
-    addMessageRow(QString::fromUtf8("我"), QString::fromUtf8("你好呀！"), true);
+void ChatDialog::closeEvent(QCloseEvent* event)
+{
+    event->ignore();
+    hide();
 }
 
 ChatDialog::~ChatDialog()

@@ -1,0 +1,33 @@
+#ifndef AUDIO_ENCODER_H
+#define AUDIO_ENCODER_H
+
+#include <QObject>
+extern "C" {
+#include <opus/opus.h>
+}
+
+class AudioEncoder : public QObject
+{
+    Q_OBJECT
+public:
+    explicit AudioEncoder(QObject *parent = nullptr);
+    ~AudioEncoder();
+    bool init(int sampleRate, int samples, int channels = 1, int bitrate = 32000);
+    void encode(QByteArray frame);
+    void destroy();
+
+    static constexpr int BUFFER_SIZE   = 4096;
+    static constexpr int FEC_ENABLED   = 1;
+    static constexpr int FEC_LOSS      = 10;
+    static constexpr int CVBR_ENABLED  = 1;
+
+private:
+    OpusEncoder* m_pEncoder;
+    int m_samples;
+    QByteArray m_buffer;
+
+signals:
+    void sig_encodedData(QByteArray data);
+};
+
+#endif // AUDIO_ENCODER_H

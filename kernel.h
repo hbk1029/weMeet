@@ -3,11 +3,11 @@
 #include"login_dialog.h"
 #include"friend_list.h"
 #include"friend_item.h"
-#include"./Net/def.h"
+#include"./network/def.h"
 #include"./Mediator/net_mediator.h"
 #include"./Mediator/udp_client_mediator.h"
-#include"./Net/rtcp_manager.h"
-#include"./Net/rtp_retrans.h"
+#include"./network/rtcp_manager.h"
+#include"./network/rtp_retrans.h"
 #include<memory>
 #include<QObject>
 #include<QTimer>
@@ -87,8 +87,10 @@ private:
     std::unique_ptr<RtpRetrans> m_pRtpRetrans;  // NACK 丢包重传
     //本地SSRC（加入会议时随机生成）
     unsigned int m_ssrcAudio;
-    unsigned int m_ssrcCamera;
-    unsigned int m_ssrcScreen;
+    unsigned int m_ssrcCameraLow;
+    unsigned int m_ssrcCameraHigh;
+    unsigned int m_ssrcScreenLow;
+    unsigned int m_ssrcScreenHigh;
     unsigned int m_remoteScreenSsrc = 0;  // 远端屏幕共享 SSRC（用于 IDR 请求时判断 videoSource）
     //本地UDP端口（bind后由OS分配）
     unsigned short m_udpLocalPort;
@@ -122,8 +124,10 @@ private:
     int m_cameraRecvCount = 0;  // dealMeetingVideoNotify 接收计数
     int m_cameraSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
     unsigned short m_audioSeq = 0;   // RTP 音频序列号（跨会议重置）
-    unsigned short m_cameraSeq   = 0;   // RTP 摄像头序列号
-    unsigned short m_screenSeq = 0;  // RTP 屏幕共享序列号
+    unsigned short m_cameraSeqLow = 0;   // RTP 摄像头低层序列号
+    unsigned short m_cameraSeqHigh = 0;  // RTP 摄像头高层序列号
+    unsigned short m_screenSeqLow = 0;   // RTP 屏幕共享低层序列号
+    unsigned short m_screenSeqHigh = 0;  // RTP 屏幕共享高层序列号
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void cleanLogout();  // 登出公共清理：关窗口/清数据/重建网络
@@ -134,7 +138,7 @@ private:
     void sendJoinMeetingRequest(int meetingCode);
     bool sendRtpPacket(const QByteArray& data, unsigned char pt,
                        unsigned short& seq, unsigned int ts, unsigned int ssrc);
-    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen, unsigned int userId, const QString& userName);
+    void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCameraLow, unsigned int ssrcCameraHigh, unsigned int ssrcScreenLow, unsigned int ssrcScreenHigh, unsigned int userId, const QString& userName);
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
 
@@ -154,7 +158,7 @@ public slots:
     void slot_openChat(int friendId, const QString& friendName);     // 打开私聊窗口
     void slot_sendUserChat(int friendId, const QString& content);    // 发送私聊消息
     void slot_meetingAudio(QByteArray data);
-    void slot_meetingVideo(QByteArray data, int videoSource = 0);
+    void slot_meetingVideo(QByteArray data, int videoSource, int layer, qint64 captureMs);
     void slot_deleteFriend(int friendId);
     void slot_showFriendRequests();
     void slot_acceptFriendRequest(int requestId, int fromId, const QString& fromName);

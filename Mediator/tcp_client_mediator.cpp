@@ -1,6 +1,6 @@
 ﻿#include "tcp_client_mediator.h"
-#include "../Net/tcp_client.h"
-#include "../Net/def.h"
+#include "../network/tcp_client.h"
+#include "../network/def.h"
 #include <QDebug>
 
 //打开网络

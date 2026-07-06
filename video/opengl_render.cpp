@@ -161,7 +161,7 @@ void OpenGLRenderer::paintGL()
 
     GLenum err = glGetError();
     drawCnt++;
-    if (drawCnt <= 5 || drawCnt % 30 == 0)
+    if (drawCnt <= 3 || drawCnt % 150 == 0)
         TRACE("GL_PAINT draw #%d fb=%dx%d dpr=%d main=%d pip=%d glErr=%d",
               drawCnt, fbW, fbH, dpr, m_hasFrame ? 1 : 0, m_hasPipFrame ? 1 : 0, err);
 }
@@ -174,34 +174,36 @@ void OpenGLRenderer::resizeGL(int w, int h)
 
 // ── Slots ──────────────────────────────────────────────────
 
-void OpenGLRenderer::slot_setFrame(YuvFrame frame, int width, int height)
+void OpenGLRenderer::slot_setFrame(YuvFrame frame, int width, int height, qint64 captureMs)
 {
     static int cnt = 0;
     if (m_yTexture == 0) {
-        if (++cnt <= 3) TRACE("GL_MAIN tex=0 skip #%d", cnt);
+        if (++cnt % 150 == 0) TRACE("GL_MAIN tex=0 skip #%d", cnt);
         update(); return;
     }
     makeCurrent();
     uploadMain(frame, width, height);
     m_hasFrame = true;
+    m_mainCaptureMs = captureMs;
     doneCurrent();
     update();
-    if (++cnt <= 3) TRACE("GL_MAIN frame %dx%d tex=%u", width, height, m_yTexture);
+    if (++cnt % 150 == 0) TRACE("GL_MAIN frame %dx%d tex=%u capMs=%lld", width, height, m_yTexture, captureMs);
 }
 
-void OpenGLRenderer::slot_setPipFrame(YuvFrame frame, int width, int height)
+void OpenGLRenderer::slot_setPipFrame(YuvFrame frame, int width, int height, qint64 captureMs)
 {
     static int cnt = 0;
     if (m_pipYTexture == 0) {
-        if (++cnt <= 3) TRACE("GL_PIP tex=0 skip #%d", cnt);
+        if (++cnt % 30 == 0) TRACE("GL_PIP tex=0 skip #%d", cnt);
         return;
     }
     makeCurrent();
     uploadPip(frame, width, height);
     m_hasPipFrame = true;
+    m_pipCaptureMs = captureMs;
     doneCurrent();
     update();
-    if (++cnt <= 3) TRACE("GL_PIP frame %dx%d tex=%u", width, height, m_pipYTexture);
+    if (++cnt % 30 == 0) TRACE("GL_PIP frame %dx%d tex=%u capMs=%lld", width, height, m_pipYTexture, captureMs);
 }
 
 void OpenGLRenderer::slot_clear()

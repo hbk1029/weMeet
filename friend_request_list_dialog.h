@@ -3,7 +3,7 @@
 
 #include <QDialog>
 #include <QList>
-#include "./Net/def.h"
+#include "./network/def.h"
 
 namespace Ui { class FriendRequestListDialog; }
 

@@ -1,6 +1,6 @@
 ﻿#include "friend_item.h"
 #include "ui_friend_item.h"
-#include "./Net/def.h"
+#include "./network/def.h"
 #include "qt_utils.h"
 
 FriendItem::FriendItem(QWidget *parent) :

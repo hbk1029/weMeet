@@ -11,12 +11,14 @@ class TCPServer;
 #include <mutex>
 using namespace std;
 
-// 成员 UDP/SSRC 信息（用于通知新加入者）
+// 成员 UDP/SSRC 信息（用于通知新加入者，Simulcast 每源2层）
 struct MemberUdpInfo {
     unsigned short udpPort;
     unsigned int ssrcAudio;
-    unsigned int ssrcCamera;
-    unsigned int ssrcScreen;
+    unsigned int ssrcCameraLow;
+    unsigned int ssrcCameraHigh;
+    unsigned int ssrcScreenLow;
+    unsigned int ssrcScreenHigh;
 };
 
 class Kernel;
@@ -75,7 +77,8 @@ public:
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 
-    void registerSsrc(unsigned int ssrcAudio, unsigned int ssrcCamera, unsigned int ssrcScreen,
+    void registerSsrc(unsigned int ssrcAudio, unsigned int ssrcCameraLow, unsigned int ssrcCameraHigh,
+                       unsigned int ssrcScreenLow, unsigned int ssrcScreenHigh,
                        int userId, int meetingId);
     bool isMeetingCreator(int meetingId, int userId);
     int  getMeetingCreator(int meetingId);       // 查询会议主持人 userId

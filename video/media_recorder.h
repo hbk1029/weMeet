@@ -8,7 +8,7 @@
 #include <QElapsedTimer>
 #include <atomic>
 #include <memory>
-#include "video_dec.h"  // YuvFrame
+#include "opengl_render.h"  // YuvFrame
 
 // 抑制 GCC 8.x + FFmpeg 的 SSE 内联函数声明冲突
 #ifdef __GNUC__

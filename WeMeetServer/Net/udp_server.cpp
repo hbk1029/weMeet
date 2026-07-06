@@ -1,9 +1,10 @@
-﻿#include "udp_server.h"
+#include "udp_server.h"
 #include <iostream>
 #include <cstring>
 #include <algorithm>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <arpa/inet.h>
 using namespace std;
 
@@ -16,9 +17,9 @@ bool UDPServer::initNet(unsigned short port)
     m_sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (m_sock < 0) { perror("UDPServer socket"); return false; }
 
-    // 设置接收缓冲区 2MB，减少丢包
-    int rcvBuf = 2 * 1024 * 1024;
-    setsockopt(m_sock, SOL_SOCKET, SO_RCVBUF, &rcvBuf, sizeof(rcvBuf));
+    int bufSize = 8 * 1024 * 1024;
+    setsockopt(m_sock, SOL_SOCKET, SO_RCVBUF, &bufSize, sizeof(bufSize));
+    setsockopt(m_sock, SOL_SOCKET, SO_SNDBUF, &bufSize, sizeof(bufSize));
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -51,11 +52,91 @@ void UDPServer::uninitNet()
     }
 }
 
+uint32_t UDPServer::readBE32(const unsigned char* p)
+{
+    return (static_cast<uint32_t>(p[0]) << 24)
+         | (static_cast<uint32_t>(p[1]) << 16)
+         | (static_cast<uint32_t>(p[2]) << 8)
+         |  p[3];
+}
+
+void UDPServer::updateReceiverState(int meetingId, int userId,
+                                     float lossRate, float jitterMs)
+{
+    auto& st = m_receiverStates[meetingId][userId];
+    st.lossRate = lossRate;
+    st.jitterMs = jitterMs;
+
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    st.lastUpdateMs = static_cast<uint64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+
+    // ──── 降层条件 (任一满足) ────
+    if (lossRate > 0.08f || jitterMs > 50.0f) {
+        st.highLossCount++;
+        st.lowLossCount = 0;
+        if (st.highLossCount >= 2 && st.currentLayer > 0) {
+            st.currentLayer--;
+            st.highLossCount = 0;
+            printf("[UDPServer] LAYER_DOWN meetingId=%d userId=%d layer=%d loss=%.3f jitter=%.1f\n",
+                   meetingId, userId, st.currentLayer, lossRate, jitterMs);
+        }
+    }
+    // ──── 升层条件 (全部满足) ────
+    else if (lossRate < 0.02f && jitterMs < 20.0f) {
+        st.lowLossCount++;
+        st.highLossCount = 0;
+        if (st.lowLossCount >= 5 && st.currentLayer < 1) {
+            st.currentLayer++;
+            st.lowLossCount = 0;
+            printf("[UDPServer] LAYER_UP meetingId=%d userId=%d layer=%d loss=%.3f jitter=%.1f\n",
+                   meetingId, userId, st.currentLayer, lossRate, jitterMs);
+        }
+    }
+    else {
+        st.highLossCount = 0;
+        st.lowLossCount = 0;
+    }
+}
+
+int UDPServer::getCurrentLayer(int meetingId, int userId) const
+{
+    auto mIt = m_receiverStates.find(meetingId);
+    if (mIt == m_receiverStates.end()) return 0;  // 默认低层（避免双分辨率花屏，RTCP反馈后自动升级）
+    auto uIt = mIt->second.find(userId);
+    if (uIt == mIt->second.end()) return 0;       // 默认低层
+    return uIt->second.currentLayer;
+}
+
+void UDPServer::checkTimeoutReceivers()
+{
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    uint64_t nowMs = static_cast<uint64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+
+    for (auto& mkv : m_receiverStates) {
+        for (auto& ukv : mkv.second) {
+            auto& st = ukv.second;
+            if (nowMs - st.lastUpdateMs > 10000) {
+                if (st.currentLayer > 0) {
+                    st.currentLayer = 0;
+                    st.highLossCount = 0;
+                    st.lowLossCount = 0;
+                    printf("[UDPServer] LAYER_TIMEOUT meetingId=%d userId=%d → layer=0\n",
+                           mkv.first, ukv.first);
+                }
+            }
+        }
+    }
+}
+
 void* UDPServer::recvThread(void* arg)
 {
     auto* self = static_cast<UDPServer*>(arg);
     char buf[65536];
     int pktCount = 0;
+    int timeoutCheckCounter = 0;
+    int fwdCount = 0; // 转发成功计数
 
     while (self->m_running) {
         sockaddr_in fromAddr{};
@@ -64,28 +145,40 @@ void* UDPServer::recvThread(void* arg)
                            (sockaddr*)&fromAddr, &fromLen);
         if (len < 12) continue;
 
-        // 读取 PT 判断包类型：RTP (96-127) vs RTCP (200-204)
-        unsigned char pt = buf[1] & 0x7F;
-        bool isRtcp = (pt >= 200 && pt <= 204);
+        // 注意：RTCP PT 在 byte[1] 不掩码(200-204), RTP PT 在 byte[1]&0x7F(96-98)
+        unsigned char rawPt = buf[1];
+        unsigned char pt = rawPt & 0x7F;
+        bool isRtcp = (rawPt >= 200 && rawPt <= 204);
 
-        // RTP: SSRC 在偏移 8..11，RTCP: SSRC 在偏移 4..7
         unsigned int ssrc;
         if (isRtcp) {
-            ssrc = (static_cast<unsigned int>(buf[4] & 0xFF) << 24)
-                 | (static_cast<unsigned int>(buf[5] & 0xFF) << 16)
-                 | (static_cast<unsigned int>(buf[6] & 0xFF) << 8)
-                 | (buf[7] & 0xFF);
+            ssrc = readBE32(reinterpret_cast<unsigned char*>(buf + 4));
         } else {
-            ssrc = (static_cast<unsigned int>(buf[8] & 0xFF) << 24)
-                 | (static_cast<unsigned int>(buf[9] & 0xFF) << 16)
-                 | (static_cast<unsigned int>(buf[10] & 0xFF) << 8)
-                 | (buf[11] & 0xFF);
+            ssrc = readBE32(reinterpret_cast<unsigned char*>(buf + 8));
         }
 
         ++pktCount;
 
-        // 锁内：SSRC 查表、地址更新、拷贝目标列表
-        vector<pair<int, sockaddr_in>> targets;
+        // 诊断：打印前10个包的详细SSRC信息 + 每100包统计
+        if (pktCount <= 10) {
+            printf("[UDPServer] pkt#%d ssrc=%u pt=%d isRtcp=%d tableSize=%zu\n",
+                   pktCount, ssrc, pt, isRtcp, self->m_ssrcTable.size());
+        }
+        // 打印表中注册的SSRC（表大小变化时）
+        static size_t lastTableSize = 0;
+        if (self->m_ssrcTable.size() != lastTableSize) {
+            lastTableSize = self->m_ssrcTable.size();
+            printf("[UDPServer] TABLE_DUMP size=%zu:", lastTableSize);
+            for (const auto& kv : self->m_ssrcTable) {
+                printf(" %u(%d)", kv.first, kv.second.streamType);
+            }
+            printf("\n");
+        }
+        if (pktCount % 100 == 0) {
+            printf("[UDPServer] DIAG pktCount=%d fwdCount=%d tableSize=%zu pt=%d isRtcp=%d lastSsrc=%u\n",
+                   pktCount, fwdCount, self->m_ssrcTable.size(), pt, isRtcp, ssrc);
+        }
+
         {
             lock_guard<mutex> lock(self->m_mutex);
 
@@ -97,31 +190,90 @@ void* UDPServer::recvThread(void* arg)
             }
 
             int meetingId = it->second.meetingId;
-            int senderId = it->second.userId;
+            int senderId  = it->second.userId;
+            int streamType = it->second.streamType;
 
-            // 更新发送端的实际地址（用于 NAT rebinding 后地址变更）
+            // ──── RTCP RR 解析 + 选层更新 ────
+            if (isRtcp && pt == 201) {  // PT=201 = Receiver Report
+                // reporter SSRC 在 buf[4..7]
+                unsigned int reporterSsrc = readBE32(reinterpret_cast<unsigned char*>(buf + 4));
+                // 通过 reporter SSRC 查找对应的 userId
+                int reporterId = -1;
+                auto repIt = self->m_ssrcTable.find(reporterSsrc);
+                if (repIt != self->m_ssrcTable.end()) {
+                    reporterId = repIt->second.userId;
+                }
+
+                // 解析 RR 中的 report blocks
+                int rc = buf[0] & 0x1F;  // reception report count
+                for (int i = 0; i < rc; i++) {
+                    int offset = 8 + i * 24;  // 跳过 8B RTCP header
+                    if (offset + 24 > len) break;
+
+                    float fracLost = static_cast<unsigned char>(buf[offset + 12]) / 256.0f;
+                    float jitter = static_cast<float>(readBE32(
+                        reinterpret_cast<unsigned char*>(buf + offset + 20)));
+
+                    // 更新 reporter 的接收端状态（reporter 在会议 meetingId 中）
+                    if (reporterId > 0) {
+                        self->updateReceiverState(meetingId, reporterId, fracLost, jitter);
+                    }
+                }
+            }
+
+            // ──── Simulcast 选层过滤 ────
+            // streamType: 0=Audio, 1=CameraLow, 2=ScreenLow, 3=CameraHigh, 4=ScreenHigh
+            // 音频(0) 始终转发; 低层(1,2) 始终转发; 高层(3,4) 仅目标端当前层>=1时转发
+            int packetLayer = (streamType >= 3) ? 1 : 0;  // 0=低层/音频, 1=高层
+
+            // 更新发送端地址，构建目标列表
             it->second.clientAddr = fromAddr;
             for (auto& m : self->m_meetingAddrs[meetingId]) {
                 if (m.first == senderId) { m.second = fromAddr; break; }
             }
 
             auto addrsIt = self->m_meetingAddrs.find(meetingId);
-            if (addrsIt == self->m_meetingAddrs.end()) continue;
+            if (addrsIt == self->m_meetingAddrs.end()) {
+                if (fwdCount == 0 && pktCount <= 5)
+                    printf("[UDPServer] NO MEETING meetingId=%d\n", meetingId);
+                continue;
+            }
 
+            // 锁内：构建转发目标（已过滤选层）
+            vector<pair<int, sockaddr_in>> targets;
             for (const auto& member : addrsIt->second) {
-                if (member.first != senderId)
+                if (member.first == senderId) continue;
+
+                // 音频或低层：始终转发
+                if (packetLayer == 0) {
                     targets.push_back(member);
+                    continue;
+                }
+
+                // 高层：仅目标端当前层 >= 1 时转发
+                int targetLayer = self->getCurrentLayer(meetingId, member.first);
+                if (targetLayer >= 1) {
+                    targets.push_back(member);
+                }
+            }
+
+            // 锁内：sendto 转发
+            if (targets.empty() && fwdCount == 0 && pktCount <= 5)
+                printf("[UDPServer] NO TARGETS meetingId=%d senderId=%d addrCount=%zu streamType=%d\n",
+                       meetingId, senderId, addrsIt->second.size(), streamType);
+            for (const auto& target : targets) {
+                int sent = sendto(self->m_sock, buf, len, 0,
+                                 (const sockaddr*)&target.second, sizeof(sockaddr_in));
+                if (sent < 0 && fwdCount <= 5)
+                    printf("[UDPServer] sendto failed errno=%d userId=%d\n", errno, target.first);
+                if (sent >= 0) ++fwdCount;
             }
         }
 
-        // 锁外：sendto 转发（不阻塞主线程协议分发）
-        for (const auto& target : targets) {
-            int sent = sendto(self->m_sock, buf, len, 0,
-                             (const sockaddr*)&target.second, sizeof(sockaddr_in));
-            if (sent < 0 && pktCount <= 5)
-                printf("[UDPServer] sendto failed errno=%d userId=%d\n", errno, target.first);
-            else if (sent != len && pktCount <= 5)
-                printf("[UDPServer] sendto partial %d/%d userId=%d\n", sent, len, target.first);
+        // 每 ~100 包检查一次超时接收端
+        if (++timeoutCheckCounter >= 100) {
+            timeoutCheckCounter = 0;
+            self->checkTimeoutReceivers();
         }
     }
     return nullptr;
@@ -139,25 +291,27 @@ void UDPServer::removeSsrc(unsigned int ssrc) {
 
 void UDPServer::removeUserFromMeeting(int userId, int meetingId) {
     lock_guard<mutex> lock(m_mutex);
-    // 移除该用户在该会议中的所有 SSRC 路由
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
         if (it->second.userId == userId && it->second.meetingId == meetingId)
             it = m_ssrcTable.erase(it);
         else
             ++it;
     }
-    // 移除该用户在会议地址表中的记录
     auto addrIt = m_meetingAddrs.find(meetingId);
     if (addrIt != m_meetingAddrs.end()) {
         auto& v = addrIt->second;
         v.erase(remove_if(v.begin(), v.end(),
             [userId](const pair<int, sockaddr_in>& p) { return p.first == userId; }), v.end());
     }
+    // 清理接收端状态
+    auto rIt = m_receiverStates.find(meetingId);
+    if (rIt != m_receiverStates.end()) {
+        rIt->second.erase(userId);
+    }
 }
 
 void UDPServer::clearMeeting(int meetingId) {
     lock_guard<mutex> lock(m_mutex);
-    // 移除该会议的所有 SSRC 路由
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
         if (it->second.meetingId == meetingId)
             it = m_ssrcTable.erase(it);
@@ -165,12 +319,12 @@ void UDPServer::clearMeeting(int meetingId) {
             ++it;
     }
     m_meetingAddrs.erase(meetingId);
+    m_receiverStates.erase(meetingId);
 }
 
 void UDPServer::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr) {
     lock_guard<mutex> lock(m_mutex);
     auto& v = m_meetingAddrs[meetingId];
-    // 如果用户已存在，更新地址；否则新增
     for (auto& m : v) {
         if (m.first == userId) { m.second = addr; return; }
     }

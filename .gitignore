@@ -15,8 +15,8 @@ Makefile.*
 
 # 依赖库（通过包管理器或源码安装）
 opencv/
-AudioApi/speex/lib/
-AudioApi/speex/lib64/
+audio/speex/lib/
+audio/speex/lib64/
 ffmpeg-4.2.2/lib/
 ffmpeg-4.2.2/bin/
 
@@ -33,7 +33,7 @@ config.ini
 *.log
 
 # Opus 预编译库
-AudioApi/opus/libopus.a
+audio/opus/libopus.a
 
 # 临时文件
 *.bak
@@ -50,3 +50,4 @@ WeMeetServer/*.pro.user*
 .qmake.stash
 .clangd
 __pycache__/
+audio/speexdsp-src/

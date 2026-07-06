@@ -4,7 +4,11 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
-#include "video_dec.h"  // YuvFrame
+#include <QByteArray>
+// YUV420P 裸数据结构体：Y 层完整分辨率，U/V 层各半分辨率
+struct YuvFrame {
+    QByteArray y, u, v;
+};
 
 // GPU 纹理渲染器：YUV 数据上传到显卡 → shader 转成 RGB → 显示
 class OpenGLRenderer : public QOpenGLWidget, protected QOpenGLFunctions
@@ -15,8 +19,9 @@ public:
     ~OpenGLRenderer();
 
 public slots:
-    void slot_setFrame(YuvFrame frame, int width, int height);      // 主画面
-    void slot_setPipFrame(YuvFrame frame, int width, int height);   // 画中画（屏幕共享时叠摄像头）
+    // captureMs: 采集端会话时钟（ms），-1 表示无时间戳（本地预览）
+    void slot_setFrame(YuvFrame frame, int width, int height, qint64 captureMs = -1);
+    void slot_setPipFrame(YuvFrame frame, int width, int height, qint64 captureMs = -1);
     void slot_clear();
 
     // 帮本地预览把 QImage(RGB) 转成 YuvFrame，统一走 YUV 渲染管线
@@ -44,4 +49,8 @@ private:
     int  m_lastW = 0, m_lastH = 0;
     bool m_hasPipFrame = false;
     int  m_lastPipW = 0, m_lastPipH = 0;
+
+    // 诊断用：采集端时间戳水印
+    qint64 m_mainCaptureMs = -1;
+    qint64 m_pipCaptureMs = -1;
 };

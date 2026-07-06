@@ -572,15 +572,16 @@ void Kernel::getInfoById(int userId, _STRU_FRIEND_INFO* info) {
 
 // 生成9位不重复会议号
 // 注册用户所有媒体流的 SSRC 到 UDPServer（创建/加入会议共用）
-void Kernel::registerSsrc(unsigned int ssrcA, unsigned int ssrcC, unsigned int ssrcS,
-                                  int userId, int meetingId)
+void Kernel::registerSsrc(unsigned int ssrcA, unsigned int ssrcCL, unsigned int ssrcCH,
+                                   unsigned int ssrcSL, unsigned int ssrcSH,
+                                   int userId, int meetingId)
 {
     if (!m_pUdpServer) return;
-    m_pUdpServer->addSsrc({ssrcA, userId, meetingId, 0, {}});
-    if (ssrcC)
-        m_pUdpServer->addSsrc({ssrcC, userId, meetingId, 1, {}});
-    if (ssrcS)
-        m_pUdpServer->addSsrc({ssrcS, userId, meetingId, 2, {}});
+    m_pUdpServer->addSsrc({ssrcA,  userId, meetingId, 0, {}});  // Audio
+    if (ssrcCL) m_pUdpServer->addSsrc({ssrcCL, userId, meetingId, 1, {}});  // CameraLow
+    if (ssrcCH) m_pUdpServer->addSsrc({ssrcCH, userId, meetingId, 3, {}});  // CameraHigh
+    if (ssrcSL) m_pUdpServer->addSsrc({ssrcSL, userId, meetingId, 2, {}});  // ScreenLow
+    if (ssrcSH) m_pUdpServer->addSsrc({ssrcSH, userId, meetingId, 4, {}});  // ScreenHigh
 }
 
 // 校验用户是否是指定会议的创建者
@@ -691,20 +692,37 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
     memberInfo.meetingId = meetingCode;
     memberInfo.userId = rq->userId;
     memberInfo.isCreator = 1;  // 创建者即主持人
+    memberInfo.ssrcAudio = rq->ssrcAudio;
+    memberInfo.ssrcCameraLow  = rq->ssrcCameraLow;
+    memberInfo.ssrcCameraHigh = rq->ssrcCameraHigh;
+    memberInfo.ssrcScreenLow  = rq->ssrcScreenLow;
+    memberInfo.ssrcScreenHigh = rq->ssrcScreenHigh;
     strcpy(memberInfo.userName, rq->userName);
     m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
 
-    registerSsrc(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
-                        rq->userId, meetingCode);
+    registerSsrc(rq->ssrcAudio, rq->ssrcCameraLow, rq->ssrcCameraHigh,
+                 rq->ssrcScreenLow, rq->ssrcScreenHigh, rq->userId, meetingCode);
 
-    m_mapMemberUdp[meetingCode][rq->userId] = {rq->udpPort, rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen};
+    m_mapMemberUdp[meetingCode][rq->userId] = {rq->udpPort, rq->ssrcAudio,
+        rq->ssrcCameraLow, rq->ssrcCameraHigh,
+        rq->ssrcScreenLow, rq->ssrcScreenHigh};
+    printf("[Kernel] CREATE addr: m_pUdpServer=%d udpPort=%u userId=%d meetingId=%d\n",
+           (m_pUdpServer ? 1 : 0), rq->udpPort, rq->userId, meetingCode);
     if (m_pUdpServer && rq->udpPort > 0) {
         sockaddr_in clientAddr{};
         socklen_t addrLen = sizeof(clientAddr);
         if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
             clientAddr.sin_port = htons(rq->udpPort);
+            printf("[Kernel] addMemberAddr userId=%d meetingId=%d ip=%s port=%d\n",
+                   rq->userId, meetingCode,
+                   inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
             m_pUdpServer->addMemberAddr(rq->userId, meetingCode, clientAddr);
+        } else {
+            printf("[Kernel] getpeername failed for userId=%d\n", rq->userId);
         }
+    } else {
+        printf("[Kernel] CREATE SKIP addMemberAddr: udpServer=%d udpPort=%u\n",
+               (m_pUdpServer ? 1 : 0), rq->udpPort);
     }
 }
 
@@ -778,8 +796,10 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
             if (itUdp != m_mapMemberUdp[rq->meetingId].end()) {
                 memberInfo.udpPort = itUdp->second.udpPort;
                 memberInfo.ssrcAudio = itUdp->second.ssrcAudio;
-                memberInfo.ssrcCamera = itUdp->second.ssrcCamera;
-                memberInfo.ssrcScreen = itUdp->second.ssrcScreen;
+                memberInfo.ssrcCameraLow  = itUdp->second.ssrcCameraLow;
+                memberInfo.ssrcCameraHigh = itUdp->second.ssrcCameraHigh;
+                memberInfo.ssrcScreenLow  = itUdp->second.ssrcScreenLow;
+                memberInfo.ssrcScreenHigh = itUdp->second.ssrcScreenHigh;
             }
             m_pTcpServer->sendData((char*)&memberInfo, sizeof(memberInfo), sockfd);
         }
@@ -800,21 +820,35 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         // 传递 UDP/SSRC 信息给其他成员
         notify.udpPort = rq->udpPort;
         notify.ssrcAudio = rq->ssrcAudio;
-        notify.ssrcCamera = rq->ssrcCamera;
-        notify.ssrcScreen = rq->ssrcScreen;
+        notify.ssrcCameraLow  = rq->ssrcCameraLow;
+        notify.ssrcCameraHigh = rq->ssrcCameraHigh;
+        notify.ssrcScreenLow  = rq->ssrcScreenLow;
+        notify.ssrcScreenHigh = rq->ssrcScreenHigh;
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), sockfd);
 
-        registerSsrc(rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen,
-                            rq->userId, rq->meetingId);
+        registerSsrc(rq->ssrcAudio, rq->ssrcCameraLow, rq->ssrcCameraHigh,
+                     rq->ssrcScreenLow, rq->ssrcScreenHigh, rq->userId, rq->meetingId);
 
-        m_mapMemberUdp[rq->meetingId][rq->userId] = {rq->udpPort, rq->ssrcAudio, rq->ssrcCamera, rq->ssrcScreen};
+        m_mapMemberUdp[rq->meetingId][rq->userId] = {rq->udpPort, rq->ssrcAudio,
+            rq->ssrcCameraLow, rq->ssrcCameraHigh,
+            rq->ssrcScreenLow, rq->ssrcScreenHigh};
+        printf("[Kernel] JOIN addr: m_pUdpServer=%d udpPort=%u userId=%d meetingId=%d\n",
+               (m_pUdpServer ? 1 : 0), rq->udpPort, rq->userId, rq->meetingId);
         if (m_pUdpServer && rq->udpPort > 0) {
             sockaddr_in clientAddr{};
             socklen_t addrLen = sizeof(clientAddr);
             if (getpeername(sockfd, (sockaddr*)&clientAddr, &addrLen) == 0) {
                 clientAddr.sin_port = htons(rq->udpPort);
+                printf("[Kernel] addMemberAddr userId=%d meetingId=%d ip=%s port=%d\n",
+                       rq->userId, rq->meetingId,
+                       inet_ntoa(clientAddr.sin_addr), ntohs(clientAddr.sin_port));
                 m_pUdpServer->addMemberAddr(rq->userId, rq->meetingId, clientAddr);
+            } else {
+                printf("[Kernel] getpeername failed for userId=%d\n", rq->userId);
             }
+        } else {
+            printf("[Kernel] SKIP addMemberAddr: udpServer=%d udpPort=%u\n",
+                   (m_pUdpServer ? 1 : 0), rq->udpPort);
         }
     }
 }
@@ -1274,8 +1308,10 @@ void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
         for (auto& kv : meetingIt->second) {
             auto& info = kv.second;
             if (info.ssrcAudio == nack->ssrc ||
-                info.ssrcCamera == nack->ssrc ||
-                info.ssrcScreen == nack->ssrc) {
+                info.ssrcCameraLow  == nack->ssrc ||
+                info.ssrcCameraHigh == nack->ssrc ||
+                info.ssrcScreenLow  == nack->ssrc ||
+                info.ssrcScreenHigh == nack->ssrc) {
                 targetUserId = kv.first;
                 break;
             }
