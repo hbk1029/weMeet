@@ -99,13 +99,11 @@ void UDPClientMediator::processPacket(QByteArray data, uint recvMs) {
         m_pRtcpManager->recordReceived(hdr.ssrc, hdr.seq, len, hdr.timestamp, recvMs, hdr.pt);
     }
 
-    // 视频丢包检测 + NACK 重传 + IDR 升级（RtpRetrans 自闭环）
-    // ⚠️ 暂时禁用：FU-A 分片场景下 16-bit 序列号频繁回绕导致误报洪水，
-    // 触发发送端主线程 NACK_RESEND 风暴，拖死采集帧率。
-    // TODO: 修复 seq 回绕检测后再启用
-    // if (m_pRtpRetrans && hdr.ssrc > 0 && hdr.pt != PT_OPUS) {
-    //     m_pRtpRetrans->onPacketReceived(hdr.ssrc, hdr.seq);
-    // }
+    // 视频丢包检测 + NACK 重传 / IDR 升级（RtpRetrans 自闭环）
+    // 已修复：MAX_NACK_COUNT 上限 + 按 SSRC 限速 + 大间隙直接 IDR
+    if (m_pRtpRetrans && hdr.ssrc > 0 && hdr.pt != PT_OPUS) {
+        m_pRtpRetrans->onPacketReceived(hdr.ssrc, hdr.seq);
+    }
 
     // RTP 解包 → 按 PT 路由
     RtpPacket pkt = RtpPacketer::unpack(raw, len, m_fuABuffers);

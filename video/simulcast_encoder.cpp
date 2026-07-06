@@ -1,70 +1,9 @@
 #include "simulcast_encoder.h"
 #include "video_encoder.h"
-#include "sei_timestamp.h"
 #include "tracelog.h"
 #include <QDebug>
 #include <QMetaObject>
-#include <vector>
 #include <cstring>
-
-namespace {
-
-// 对 payload 做防竞争处理：每遇到 00 00 后接 00/01/02/03，在中间插入 0x03
-std::vector<uint8_t> addEmulationPrevention(const uint8_t* data, int len)
-{
-    std::vector<uint8_t> out;
-    out.reserve(len + len / 128);
-    int zeroRun = 0;
-    for (int i = 0; i < len; ++i) {
-        if (zeroRun == 2 && data[i] <= 0x03) {
-            out.push_back(0x03);
-            zeroRun = 0;
-        }
-        out.push_back(data[i]);
-        zeroRun = (data[i] == 0x00) ? zeroRun + 1 : 0;
-    }
-    return out;
-}
-
-// 构造 SEI NALU：起始码 + NAL头 + payloadType=5 + payloadSize + UUID + captureMs(大端)
-std::vector<uint8_t> buildSeiNalu(int64_t captureMs)
-{
-    // 原始 payload：UUID(16B) + captureMs(8B 大端)
-    uint8_t raw[24];
-    memcpy(raw, SEI_UUID, 16);
-    for (int i = 7; i >= 0; --i)
-        raw[16 + (7 - i)] = static_cast<uint8_t>((captureMs >> (i * 8)) & 0xFF);
-
-    // 防竞争处理
-    std::vector<uint8_t> safe = addEmulationPrevention(raw, sizeof(raw));
-
-    // 计算 payloadSize 变长编码的字节数
-    int sz = static_cast<int>(safe.size());
-    int sizeBytes = (sz < 128) ? 1 : 2;
-
-    std::vector<uint8_t> nalu(4 + 1 + 1 + sizeBytes + safe.size() + 1);
-    int pos = 0;
-
-    nalu[pos++] = 0x00; nalu[pos++] = 0x00;
-    nalu[pos++] = 0x00; nalu[pos++] = 0x01;   // 起始码
-    nalu[pos++] = 0x06;                         // NAL type=6 (SEI)
-    nalu[pos++] = 0x05;                         // payloadType=5 (user_data_unregistered)
-
-    if (sz < 128) {
-        nalu[pos++] = static_cast<uint8_t>(sz);
-    } else {
-        nalu[pos++] = static_cast<uint8_t>((sz & 0x7F) | 0x80);
-        nalu[pos++] = static_cast<uint8_t>(sz >> 7);
-    }
-
-    memcpy(&nalu[pos], safe.data(), safe.size());
-    pos += safe.size();
-    nalu[pos++] = 0x80;  // RBSP 尾部
-
-    return nalu;
-}
-
-} // namespace
 
 SimulcastEncoder::SimulcastEncoder(QObject* parent)
     : QObject(parent)
@@ -95,10 +34,6 @@ bool SimulcastEncoder::init(const SimulcastConfig& cfg)
         connect(encoder.get(), &VideoEncoder::sig_encodedData, this,
                 [this, layerIdx](QByteArray data, qint64 capMs) {
                     if (!m_started) { TRACE("SIMULCAST sig dropped: not started"); return; }
-
-                    // 将采集时间戳以 SEI 形式嵌入码流（capMs 随帧穿越编码线程，无竞争）
-                    std::vector<uint8_t> sei = buildSeiNalu(capMs);
-                    data.prepend(reinterpret_cast<const char*>(sei.data()), sei.size());
 
                     static int emitCount[3] = {};
                     int& cnt = emitCount[layerIdx];

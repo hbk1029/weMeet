@@ -264,6 +264,7 @@ private:
     // 音频 DSP
     std::unique_ptr<AudioDsp> m_pAudioDsp;
 protected:
+    void closeEvent(QCloseEvent* event) override;
 };
 
 #endif // MEETINGDIALOG_H

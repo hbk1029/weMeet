@@ -1,5 +1,4 @@
 #include "video_decoder.h"
-#include "sei_timestamp.h"
 #include "tracelog.h"
 #include <QDebug>
 #include <QElapsedTimer>
@@ -62,91 +61,6 @@ static bool hasIdrNal(const QByteArray& data)
     return false;
 }
 
-// ── SEI 时间戳解析 ──────────────────────────────────────────
-
-// 剥离防竞争字节：00 00 03 0X → 00 00 0X
-static std::vector<uint8_t> removeEmulationPrevention(const uint8_t* data, int len)
-{
-    std::vector<uint8_t> out;
-    out.reserve(len);
-    int zeroRun = 0;
-    for (int i = 0; i < len; ++i) {
-        if (zeroRun == 2 && data[i] == 0x03) {
-            zeroRun = 0;
-            continue;
-        }
-        out.push_back(data[i]);
-        zeroRun = (data[i] == 0x00) ? zeroRun + 1 : 0;
-    }
-    return out;
-}
-
-// 匹配 UUID + 提取大端序 int64_t captureMs
-static bool parseSeiPayload(const uint8_t* payload, int payloadLen, int64_t& outCaptureMs)
-{
-    std::vector<uint8_t> clean = removeEmulationPrevention(payload, payloadLen);
-    if (clean.size() < 24) return false;
-    if (memcmp(clean.data(), SEI_UUID, 16) != 0) return false;
-
-    const uint8_t* ts = clean.data() + 16;
-    outCaptureMs = 0;
-    for (int i = 0; i < 8; ++i)
-        outCaptureMs = (outCaptureMs << 8) | ts[i];
-    return true;
-}
-
-// 遍历 H.264 码流，定位自定义 SEI 并提取 captureMs；无匹配返回 -1
-static int64_t extractCaptureMsFromSei(const QByteArray& data)
-{
-    const uint8_t* buf = reinterpret_cast<const uint8_t*>(data.constData());
-    int len = data.size();
-    int pos = 0;
-
-    while (pos + 4 <= len) {
-        if (buf[pos] != 0x00 || buf[pos+1] != 0x00) { ++pos; continue; }
-
-        int startPos;
-        if (pos + 3 <= len && buf[pos+2] == 0x01) {
-            startPos = pos + 3; pos += 3;
-        } else if (pos + 4 <= len && buf[pos+2] == 0x00 && buf[pos+3] == 0x01) {
-            startPos = pos + 4; pos += 4;
-        } else { ++pos; continue; }
-
-        if (startPos + 1 > len) break;
-        int nalType = buf[startPos] & 0x1F;
-        if (nalType != 6) continue;  // 只处理 SEI
-
-        int seiPos = startPos + 1;
-
-        // payloadType（变长）
-        int payloadType = 0;
-        while (seiPos < len) {
-            payloadType += static_cast<uint8_t>(buf[seiPos]);
-            if (buf[seiPos] != 0xFF) { ++seiPos; break; }
-            ++seiPos;
-        }
-        if (seiPos >= len) break;
-
-        // payloadSize（变长）
-        int payloadSize = 0;
-        while (seiPos < len) {
-            payloadSize += static_cast<uint8_t>(buf[seiPos]);
-            if (buf[seiPos] != 0xFF) { ++seiPos; break; }
-            ++seiPos;
-        }
-        if (seiPos >= len) break;
-        if (payloadType != 5) { pos = seiPos + payloadSize; continue; }
-        if (seiPos + payloadSize > len) break;
-
-        int64_t capMs = -1;
-        if (parseSeiPayload(&buf[seiPos], payloadSize, capMs))
-            return capMs;
-
-        pos = seiPos + payloadSize;
-    }
-    return -1;
-}
-
 // 获取当前系统时间 ms（单调递增，不受 NTP 跳变影响）
 static qint64 wallMs()
 {
@@ -162,11 +76,6 @@ static qint64 wallMs()
 void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
 {
     if (!m_pDecoder || !m_pFrame || !m_pScaler) return;
-
-    // SEI 内嵌时间戳优先级高于外层携带的（绕过 SFU 可能的重写）
-    int64_t seiMs = extractCaptureMsFromSei(data);
-    if (seiMs >= 0)
-        captureMs = seiMs;
 
     // ── 第一步：等首个 IDR（缺参考帧时 P/B 帧无意义）──
     if (!m_hasIdr) {

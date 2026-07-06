@@ -1,49 +1,52 @@
 #pragma once
 #include <QObject>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <map>
 #include <QMutex>
-// 丢包恢复自闭环模块（对齐 WebRTC NackModule）
-// 收包端：检测 seq 间隙 → NACK 重传 → 连续失败升级 IDR
-// 发包端：环形缓冲保存已发 RTP 包，供对端 NACK 重传查询
+
+// 丢包恢复自闭环模块
+// 接收端：检测 seq 间隙 → 小间隙 NACK 重传 / 大间隙直接请求 IDR
+// 发送端：环形缓冲保存已发 RTP 包，供对端 NACK 重传查询
 class RtpRetrans : public QObject
 {
     Q_OBJECT
 public:
-    static constexpr int MAX_BUFFER_SIZE  = 256;   // 每个 SSRC 环形缓冲容量
-    static constexpr int MAX_NACK_RETRIES = 3;     // NACK 连续失败阈值
-    static constexpr int SEQ_HALF_RANGE   = 32768;
-    static constexpr int SEQ_MODULO       = 65536;
-    static constexpr int RECOVERY_STREAK  = 30;   // consecutive non-gap packets to consider loss recovered
+    static constexpr int MAX_BUFFER_SIZE      = 256;
+    static constexpr int SEQ_HALF_RANGE       = 32768;
+    static constexpr int SEQ_MODULO           = 65536;
+    static constexpr int MAX_NACK_COUNT       = 30;    // 单次 NACK 最多请求 30 个包
+    static constexpr int MAX_IDR_GAP          = 255;   // 超此阈值视为状态异常，直接 IDR
+    static constexpr int MIN_NACK_INTERVAL_MS = 200;   // 同一 SSRC 两次 NACK 最小间隔
+    static constexpr int MIN_IDR_INTERVAL_MS  = 500;   // 同一 SSRC 两次 IDR 最小间隔
 
     struct LossRange {
         unsigned short startSeq  = 0;
         unsigned short lossCount = 0;
     };
 
-    explicit RtpRetrans(QObject* parent = nullptr) : QObject(parent) {}
+    explicit RtpRetrans(QObject* parent = nullptr) : QObject(parent) { m_clock.start(); }
 
-    // ---- 发送端（不变）----
+    // ---- 发送端 ----
     void savePacket(unsigned int ssrc, unsigned short seq, const QByteArray& rtpPacket);
     QByteArray getPacket(unsigned int ssrc, unsigned short seq);
 
-    // ---- 接收端 ----
-    // 每收到一个 RTP 包调用一次，内部自闭环处理丢包 → NACK → IDR
+    // ---- 接收端（每收到一个 RTP 包调用一次）----
     void onPacketReceived(unsigned int ssrc, unsigned short seq);
 
     void cleanSsrc(unsigned int ssrc);
 
 signals:
-    // 向外层请求发送 NACK（Kernel 填 meetingId 后 TCP 发出）
     void sig_sendNack(unsigned int ssrc, unsigned short firstLost, unsigned short count);
-    // NACK 连续失败 3 次 → 升级请求 IDR（Kernel 查 userId/videoSource 后 TCP 发出）
     void sig_requestKeyFrame(unsigned int ssrc);
 
 private:
-    // 检测 seq 间隙（逻辑与旧的 checkLoss 完全一致，仅改为 private）
     LossRange checkLoss(unsigned int ssrc, unsigned short seq);
 
-    // ---- 发送端数据结构（不变）----
+    bool canSendNack(unsigned int ssrc);
+    bool canRequestIdr(unsigned int ssrc);
+
+    // ---- 发送端数据结构 ----
     struct StoredPacket {
         unsigned short seq;
         QByteArray     data;
@@ -60,16 +63,10 @@ private:
         bool           isStarted = false;
     };
 
-    // NACK 重试追踪
-    struct NackState {
-        unsigned short firstLostSeq = 0;
-        unsigned short count        = 0;
-        int           retries       = 0;
-        int           consecutiveOk = 0;
-    };
-
     std::map<unsigned int, RingBuf>       m_senders;
     std::map<unsigned int, ReceiverState> m_receivers;
-    std::map<unsigned int, NackState>     m_nackTracker;
+    std::map<unsigned int, qint64>        m_lastNackMs;   // 上次 NACK 时间（elapsed ms）
+    std::map<unsigned int, qint64>        m_lastIdrMs;    // 上次 IDR 时间
+    QElapsedTimer m_clock;
     mutable QMutex m_mutex;
 };

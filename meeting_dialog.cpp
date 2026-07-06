@@ -7,6 +7,7 @@
 #include "qt_utils.h"
 #include "stats_collector.h"
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QStandardPaths>
@@ -250,6 +251,14 @@ void MeetingDialog::on_pb_send_clicked()
     if (text.isEmpty()) return;
     ui->le_input->clear();
     Q_EMIT sig_meetingChat(text);
+}
+
+void MeetingDialog::closeEvent(QCloseEvent* event)
+{
+    event->ignore();
+    QTimer::singleShot(0, this, [this]() {
+        on_pb_exit_clicked();
+    });
 }
 
 void MeetingDialog::on_pb_exit_clicked()

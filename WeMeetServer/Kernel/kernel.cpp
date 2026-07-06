@@ -1043,11 +1043,15 @@ void Kernel::handleDisconnect(int sockfd) {
         m_mapIdToSockfd.erase(userId);
     }
 
-    // 清理该用户在所有会议中的 SSRC 路由
-    if (m_pUdpServer) {
-        for (int meetingId : affectedMeetings) {
+    // 清理该用户在所有会议中的 SSRC 路由 + 数据库成员记录
+    for (int meetingId : affectedMeetings) {
+        if (m_pUdpServer) {
             m_pUdpServer->removeUserFromMeeting(userId, meetingId);
         }
+        char sql[256];
+        sprintf(sql, "delete from t_meeting_member where meeting_id = %d and user_id = %d;",
+                meetingId, userId);
+        m_sql.UpdateMysql(sql);
     }
 
     // 锁外: 从数据库获取用户名

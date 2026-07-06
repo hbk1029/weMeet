@@ -839,30 +839,12 @@ void Kernel::dealMeetingExitNotify(const char* data, int len) {
     if (!m_pMeetingDlg) return;
     if (notify->isMeetingEnd) {
         m_pMeetingDlg->appendSystemMsg(QString::fromUtf8("主持人已结束会议"));
-        m_pMeetingDlg->hide();
-        m_pMeetingDlg->deleteLater();
-        m_pMeetingDlg = nullptr;
         m_pFriendList->updateMeetingStatus(QString::number(notify->meetingId), false);
-        m_currentMeetingId = 0;
-        uninitRtcp();
-        m_sessionClockStarted = false;  // 音视频同步：重置时钟
+        cleanupLocalMeeting();
     } else {
         m_pMeetingDlg->removeMember(notify->userId);
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
-        // 清理远端 RTP 流
-        if (m_pUdpMediator && notify->userId > 0) {
-            auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
-            for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
-                if (it->second == notify->userId) {
-                    // 同时清理 RTCP 远端统计
-                    if (m_pRtcpManager) m_pRtcpManager->removeRemoteStream(it->first);
-                    mediator->unregisterSsrc(it->first);
-                    it = m_ssrcToUserId.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-        }
+        cleanupRemoteMember(notify->userId);
     }
 }
 
@@ -964,6 +946,40 @@ void Kernel::sendJoinMeetingRequest(int meetingCode) {
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
+// 统一清理本地会议状态（自己退出/结束/被踢时调用）
+void Kernel::cleanupLocalMeeting()
+{
+    if (m_pMeetingDlg) {
+        m_pMeetingDlg->hide();
+        m_pMeetingDlg->deleteLater();
+        m_pMeetingDlg = nullptr;
+    }
+    m_currentMeetingId = 0;
+    uninitRtcp();
+    m_sessionClockStarted = false;
+    if (m_pUdpMediator) {
+        auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+        if (mediator) mediator->unregisterAllSsrcs();
+    }
+    m_ssrcToUserId.clear();
+}
+
+// 清理远端成员的 SSRC 流（别人离开时调用）
+void Kernel::cleanupRemoteMember(int userId)
+{
+    if (!m_pUdpMediator || userId <= 0) return;
+    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
+        if (it->second == userId) {
+            if (m_pRtcpManager) m_pRtcpManager->removeRemoteStream(it->first);
+            mediator->unregisterSsrc(it->first);
+            it = m_ssrcToUserId.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 //退出会议
 void Kernel::slot_meetingExit() {
     qDebug()<<__func__;
@@ -972,20 +988,7 @@ void Kernel::slot_meetingExit() {
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
-    if (m_pMeetingDlg) {
-        m_pMeetingDlg->hide();
-        m_pMeetingDlg->deleteLater();
-        m_pMeetingDlg = nullptr;
-    }
-    m_currentMeetingId = 0;
-    // 清理 RTP/RTCP 状态
-    uninitRtcp();
-    if (m_pUdpMediator) {
-        auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
-        if (mediator) mediator->unregisterAllSsrcs();
-    }
-    m_ssrcToUserId.clear();
-    m_sessionClockStarted = false;  // 音视频同步：重置时钟
+    cleanupLocalMeeting();
 }
 
 //结束会议（仅主持人）
@@ -997,15 +1000,7 @@ void Kernel::slot_meetingEnd() {
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
-    // 同步清理本地状态（服务端 EXIT_NOTIFY 回来时 m_pMeetingDlg 已空，有 guard 保护）
-    if (m_pMeetingDlg) {
-        m_pMeetingDlg->hide();
-        m_pMeetingDlg->deleteLater();
-        m_pMeetingDlg = nullptr;
-    }
-    m_currentMeetingId = 0;
-    uninitRtcp();
-    m_sessionClockStarted = false;
+    cleanupLocalMeeting();
 }
 
 //发送会议聊天
@@ -1023,6 +1018,7 @@ void Kernel::slot_meetingChat(QString content) {
 void Kernel::slot_openChat(int friendId, const QString& friendName)
 {
     if (m_userChatDlgs.contains(friendId)) {
+        m_userChatDlgs[friendId]->show();
         m_userChatDlgs[friendId]->raise();
         m_userChatDlgs[friendId]->activateWindow();
         return;
@@ -1360,15 +1356,12 @@ void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
 void Kernel::dealMeetingKickNotify(const char* data, int len) {
     Q_UNUSED(len);
     _STRU_MEETING_KICK_NOTIFY* notify = (_STRU_MEETING_KICK_NOTIFY*)data;
-    Q_UNUSED(notify);
     qDebug() << __func__ << "meetingId=" << notify->meetingId;
     if (m_pMeetingDlg) {
-        m_pMeetingDlg->hide();
-        m_pMeetingDlg->deleteLater();
-        m_pMeetingDlg = nullptr;
-        m_currentMeetingId = 0;
-        // 注意：不调 updateMeetingStatus(false)，会议仍在进行中（主持人还在）
-        QMessageBox::about(m_pFriendList, "提示", "你已被主持人移出会议");
+        cleanupLocalMeeting();
+        QTimer::singleShot(0, this, [this]() {
+            QMessageBox::about(m_pFriendList, "提示", "你已被主持人移出会议");
+        });
     }
 }
 

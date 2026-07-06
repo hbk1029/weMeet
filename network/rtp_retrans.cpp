@@ -2,7 +2,7 @@
 #include <QMutexLocker>
 
 // =========================================================================
-// 发送端：缓存已发出的 RTP 包（不变）
+// 发送端：缓存已发出的 RTP 包
 // =========================================================================
 
 void RtpRetrans::savePacket(unsigned int ssrc, unsigned short seq,
@@ -38,7 +38,7 @@ QByteArray RtpRetrans::getPacket(unsigned int ssrc, unsigned short seq)
 }
 
 // =========================================================================
-// 接收端：丢包检测（private，逻辑与旧版完全一致）
+// 接收端：丢包检测
 // =========================================================================
 
 RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short seq)
@@ -65,8 +65,16 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
     if (diff < -SEQ_HALF_RANGE) {
         int gap = ((SEQ_MODULO - 1) - prevSeq) + seq;
         state.lastSeq = seq;
-        if (gap > 0)
+        // 回绕时 gap 上限：prevSeq~65535 之间的包，最多 SEQ_MODULO 个
+        if (gap > 0 && gap <= MAX_NACK_COUNT) {
             return { static_cast<unsigned short>(prevSeq + 1), static_cast<unsigned short>(gap) };
+        }
+        // 间隙太大 → 状态异常，直接请求 IDR
+        if (gap > MAX_NACK_COUNT && gap <= MAX_IDR_GAP) {
+            return {0, gap};
+        }
+        // 极其巨大的间隙（如 FU-A 导致的误报）→ 重置状态
+        state.lastSeq = seq;
         return {0, 0};
     }
 
@@ -75,58 +83,67 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
 
     if (diff == 1) return {0, 0};
 
-    return { static_cast<unsigned short>(prevSeq + 1), static_cast<unsigned short>(diff - 1) };
+    // diff > 1：有丢包
+    unsigned short gapCount = static_cast<unsigned short>(diff - 1);
+    if (gapCount <= MAX_NACK_COUNT) {
+        return { static_cast<unsigned short>(prevSeq + 1), gapCount };
+    }
+    if (gapCount <= MAX_IDR_GAP) {
+        return {0, gapCount};
+    }
+    // 极大间隙 → 状态异常，不报告（可能是编码器重启、SSRC 复用等）
+    return {0, 0};
 }
 
 // =========================================================================
-// 接收端：丢包恢复状态机（核心新增逻辑）
+// 接收端：丢包恢复决策
 // =========================================================================
 
 void RtpRetrans::onPacketReceived(unsigned int ssrc, unsigned short seq)
 {
-    bool shouldNack = false;
-    unsigned short nackStart = 0, nackCount = 0;
-    bool shouldIdr = false;
-    unsigned int idrSsrc = ssrc;
-
+    LossRange loss;
     {
         QMutexLocker lock(&m_mutex);
 
-        LossRange loss = checkLoss(ssrc, seq);
+        // 时钟已在构造函数中启动
+        loss = checkLoss(ssrc, seq);
+    }
 
-        if (loss.lossCount > 0) {
-            shouldNack  = true;
-            nackStart   = loss.startSeq;
-            nackCount   = loss.lossCount;
+    if (loss.lossCount == 0) return;
 
-            NackState& ns = m_nackTracker[ssrc];
-            ns.firstLostSeq  = loss.startSeq;
-            ns.count         = loss.lossCount;
-            ns.retries++;
-            ns.consecutiveOk = 0;
-
-            if (ns.retries >= MAX_NACK_RETRIES) {
-                shouldIdr    = true;
-                ns.retries       = 0;
-                ns.consecutiveOk = 0;
-            }
-        } else {
-            // No gap — count toward recovery streak
-            auto it = m_nackTracker.find(ssrc);
-            if (it != m_nackTracker.end() && it->second.retries > 0) {
-                it->second.consecutiveOk++;
-                if (it->second.consecutiveOk >= RECOVERY_STREAK) {
-                    it->second.retries       = 0;
-                    it->second.consecutiveOk = 0;
-                }
-            }
+    if (loss.lossCount <= MAX_NACK_COUNT && loss.startSeq > 0) {
+        // 小间隙：NACK 请求重传（需限速）
+        if (canSendNack(ssrc)) {
+            QMutexLocker lock(&m_mutex);
+            m_lastNackMs[ssrc] = m_clock.elapsed();
+            lock.unlock();
+            Q_EMIT sig_sendNack(ssrc, loss.startSeq, loss.lossCount);
         }
-    } // unlock before emit
+    } else {
+        // 大间隙或纯计数：直接请求 IDR（需限速）
+        if (canRequestIdr(ssrc)) {
+            QMutexLocker lock(&m_mutex);
+            m_lastIdrMs[ssrc] = m_clock.elapsed();
+            lock.unlock();
+            Q_EMIT sig_requestKeyFrame(ssrc);
+        }
+    }
+}
 
-    if (shouldNack)
-        Q_EMIT sig_sendNack(ssrc, nackStart, nackCount);
-    if (shouldIdr)
-        Q_EMIT sig_requestKeyFrame(idrSsrc);
+bool RtpRetrans::canSendNack(unsigned int ssrc)
+{
+    QMutexLocker lock(&m_mutex);
+    auto it = m_lastNackMs.find(ssrc);
+    if (it == m_lastNackMs.end()) return true;
+    return (m_clock.elapsed() - it->second) >= MIN_NACK_INTERVAL_MS;
+}
+
+bool RtpRetrans::canRequestIdr(unsigned int ssrc)
+{
+    QMutexLocker lock(&m_mutex);
+    auto it = m_lastIdrMs.find(ssrc);
+    if (it == m_lastIdrMs.end()) return true;
+    return (m_clock.elapsed() - it->second) >= MIN_IDR_INTERVAL_MS;
 }
 
 // =========================================================================
@@ -138,5 +155,6 @@ void RtpRetrans::cleanSsrc(unsigned int ssrc)
     QMutexLocker lock(&m_mutex);
     m_senders.erase(ssrc);
     m_receivers.erase(ssrc);
-    m_nackTracker.erase(ssrc);
+    m_lastNackMs.erase(ssrc);
+    m_lastIdrMs.erase(ssrc);
 }
