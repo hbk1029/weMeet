@@ -23,7 +23,7 @@
 #define _DEF_VERSION_LOW            (2)
 #define _DEF_VERSION_HIGH           (2)
 //服务器IP
-#define _DEF_SERVER_IP              ("192.168.0.106")
+#define _DEF_SERVER_IP              ("172.20.10.13")
 //服务器端口号
 #define _DEF_TCP_PORT            (8080)
 //UDP 媒体中继端口
@@ -124,7 +124,9 @@ typedef int packType;
 #define _DEF_MEETING_IDR_REQUEST    (_DEF_PROTOCOL_BASE + 37)
 //NACK 丢包重传请求（接收端 → 发送端，要求重发丢失的 RTP 包）
 #define _DEF_MEETING_NACK_RQ        (_DEF_PROTOCOL_BASE + 38)
-#define _DEF_PROTOCOL_COUNT         (41)
+//订阅请求（客户端 → 服务端，声明要收哪些用户的流）
+#define _DEF_MEETING_SUBSCRIBE_RQ   (_DEF_PROTOCOL_BASE + 39)
+#define _DEF_PROTOCOL_COUNT         (42)
 
 //结构体声明
 //注册请求
@@ -552,3 +554,17 @@ typedef struct _STRU_MEETING_NACK_RQ {
     _STRU_MEETING_NACK_RQ() : type(_DEF_MEETING_NACK_RQ),
                                meetingId(0), ssrc(0), firstLostSeq(0), count(0) {}
 }_STRU_MEETING_NACK_RQ;
+
+//订阅请求：客户端 → 服务端，声明要收哪些发布者的流
+#define _DEF_MAX_SUBSCRIBE_TARGETS  (10)
+typedef struct _STRU_MEETING_SUBSCRIBE_RQ {
+    packType type;          // _DEF_MEETING_SUBSCRIBE_RQ (1039)
+    int userId;             // 订阅者（谁发起订阅）
+    int meetingId;
+    int count;              // publisherIds 有效个数，0 表示取消全部订阅
+    int publisherIds[_DEF_MAX_SUBSCRIBE_TARGETS];  // 要订阅的发布者 userId 列表
+    _STRU_MEETING_SUBSCRIBE_RQ() : type(_DEF_MEETING_SUBSCRIBE_RQ),
+        userId(0), meetingId(0), count(0) {
+        memset(publisherIds, 0, sizeof(publisherIds));
+    }
+}_STRU_MEETING_SUBSCRIBE_RQ;

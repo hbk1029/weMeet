@@ -197,6 +197,15 @@ void MeetingDialog::slot_handleScreen()
 {
     if (!m_pScreenCapture) return;
 
+    // 远端优先：远端正在共享屏幕时，本地不能开启共享
+    if (!m_isScreenOn && m_hasRemoteScreen) {
+        QString msg = m_remoteScreenSharerName.isEmpty()
+            ? QString::fromUtf8("远端正在共享屏幕")
+            : QString::fromUtf8("%1 正在共享屏幕").arg(m_remoteScreenSharerName);
+        appendSystemMsg(msg);
+        return;
+    }
+
     if (m_isScreenOn)
         stopScreen();
     else
@@ -263,6 +272,11 @@ void MeetingDialog::closeEvent(QCloseEvent* event)
 
 void MeetingDialog::on_pb_exit_clicked()
 {
+    // 立即释放硬件设备，防止 deleteLater 异步销毁期间新旧管线并存
+    if (m_isCameraOn) stopCamera();
+    if (m_isScreenOn) stopScreen();
+    stopAudio();
+
     m_pTimer->stop();
     if (StatsCollector::isEnabled()) StatsCollector::instance()->stop();
 
@@ -538,8 +552,16 @@ void MeetingDialog::clearRemoteScreenVideo()
     }
 
     m_hasRemoteScreen = false;
+    m_remoteScreenSharerName.clear();
     if (m_pMainRenderer) m_pMainRenderer->slot_clear();
     m_remoteScreenStopped = true;
+
+    // 恢复屏幕共享按钮（屏幕共享互斥：远端流结束后释放按钮）
+    if (!m_isScreenOn) {
+        ui->pb_screenShare->setEnabled(true);
+        ui->pb_screenShare->setText(QString::fromUtf8("屏幕共享"));
+        ui->pb_screenShare->setStyleSheet(btnGray);
+    }
 
     TRACE("VIDEO remote screen stream ended");
 }
@@ -856,9 +878,10 @@ void MeetingDialog::initCameraPipe()
     m_pScreenDecoder = make_unique<VideoDecoder>(nullptr);
     m_pScreenDecoder->init(640, 360);  // 与 Simulcast 屏幕低层分辨率一致
     m_hasRemoteScreen = false;
+    m_remoteScreenSharerName.clear();
     m_remoteScreenStopped = false;
 
-    // 远端屏幕共享解码帧 → 渲染
+    // 远端屏幕共享解码帧 → 渲染（含屏幕共享互斥：首帧到达时抢占）
     connect(m_pScreenDecoder.get(), &VideoDecoder::sig_decodedData, this,
             [this](QImage img, qint64 captureMs) {
         static int scrFrameCnt = 0;
@@ -866,7 +889,25 @@ void MeetingDialog::initCameraPipe()
             TRACE("SCRN_DECODE #%d size=%dx%d capMs=%lld stopped=%d",
                   scrFrameCnt, img.width(), img.height(), captureMs, (int)m_remoteScreenStopped);
         if (m_remoteScreenStopped) m_remoteScreenStopped = false;
-        if (!m_hasRemoteScreen) m_hasRemoteScreen = true;
+        // 首帧：远端屏幕共享开始，禁用本地共享按钮（屏幕共享互斥）
+        if (!m_hasRemoteScreen) {
+            m_hasRemoteScreen = true;
+            // 本地正在共享时收到远端流 → 停止本地共享，让位给远端
+            if (m_isScreenOn) {
+                TRACE("SCREEN_MUTEX: local screen stopped, yielding to remote sharer [%s]",
+                      m_remoteScreenSharerName.toStdString().c_str());
+                stopScreen();
+            }
+            // 禁用屏幕共享按钮，显示当前共享者
+            QString sharer = m_remoteScreenSharerName.isEmpty()
+                ? QString::fromUtf8("远端")
+                : m_remoteScreenSharerName;
+            ui->pb_screenShare->setEnabled(false);
+            ui->pb_screenShare->setText(QString::fromUtf8("%1 正在共享").arg(sharer));
+            ui->pb_screenShare->setStyleSheet(
+                "QPushButton { background: #E5E6EB; color: #999; border-radius: 8px; font-size: 14px;"
+                "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }");
+        }
         m_pMainRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
                                        img.width(), img.height(), captureMs);
         m_screenFrame = img.copy();
@@ -1115,6 +1156,53 @@ void MeetingDialog::destroyAllDecoders()
     m_userDecoders.clear();
 }
 
+void MeetingDialog::shutdownMedia()
+{
+    // 1. 停止所有硬件采集
+    if (m_isCameraOn) stopCamera();
+    if (m_isScreenOn) stopScreen();
+
+    // 停止音频采集并销毁音频管线
+    if (m_pAudioCapture) {
+        m_pAudioCapture->stop();
+        m_pAudioCapture.reset();
+    }
+    m_pAudioEncoder.reset();
+    if (m_pAudioDsp) m_pAudioDsp.reset();
+    if (m_pAudioPlayer) m_pAudioPlayer.reset();
+    m_isSelfOff = true;
+
+    // 2. 销毁所有远端解码器+卡片
+    destroyAllDecoders();
+    // 屏幕共享解码器
+    if (m_pScreenDecoder) {
+        m_pScreenDecoder->slot_reset();
+        m_pScreenDecoder.reset();
+    }
+    // Simulcast 编码器
+    if (m_pCameraEncoder) m_pCameraEncoder.reset();
+    if (m_pScreenEncoder) m_pScreenEncoder.reset();
+    // 屏幕采集器（stopScreen 只调 slot_stop，不 reset unique_ptr）
+    if (m_pScreenCapture) m_pScreenCapture.reset();
+
+    // 3. 停止录制
+    if (m_pMediaRecorder && m_pMediaRecorder->isRecording()) {
+        m_pMediaRecorder->stop();
+    }
+    if (m_pRecordTimer) m_pRecordTimer->stop();
+    if (m_pFrameTimer) m_pFrameTimer->stop();
+
+    // 4. 停止所有定时器
+    if (m_pTimer) m_pTimer->stop();
+    if (m_renderTimer) m_renderTimer->stop();
+
+    // 5. 断开 RTCP 引用
+    m_pRtcpManager = nullptr;
+
+    // 6. 释放 Qt 父子树持有的渲染器——unique_ptr 放弃所有权，避免析构时 double-delete
+    if (m_pMainRenderer) m_pMainRenderer.release();
+}
+
 void MeetingDialog::addCardToLayout(QWidget* card)
 {
     m_pCardLayout->addWidget(card);
@@ -1276,6 +1364,26 @@ QString MeetingDialog::memberName(int userId) const
         }
     }
     return QString::fromUtf8("User%1").arg(userId);
+}
+
+// 远端屏幕数据到达时记录共享者名字（屏幕共享互斥：kernel 回调 → 记录首帧发送者）
+void MeetingDialog::onRemoteScreenData(int userId)
+{
+    if (m_remoteScreenSharerName.isEmpty()) {
+        m_remoteScreenSharerName = memberName(userId);
+        TRACE("SCREEN_MUTEX: remote sharer identified as [%s] (userId=%d)",
+              m_remoteScreenSharerName.toStdString().c_str(), userId);
+    }
+}
+
+void MeetingDialog::onRemoteMemberLeft(int userId)
+{
+    // 如果离开的成员是当前远端屏幕共享者，清理屏幕显示并恢复按钮
+    if (m_userScreenSsrc.count(userId) > 0) {
+        m_userScreenSsrc.erase(userId);
+        clearRemoteScreenVideo();
+        TRACE("SCREEN_MUTEX: remote sharer left (userId=%d), screen cleared", userId);
+    }
 }
 
 void MeetingDialog::adjustBitrateForMemberCount()

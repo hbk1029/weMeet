@@ -244,7 +244,11 @@ void Kernel::initRtcp()
     connect(m_pRtcpTimer, &QTimer::timeout, this, &Kernel::slot_rtcpTick);
     m_pRtcpTimer->start(RtcpManager::INTERVAL_MS);
 
-    TRACE("RTCP manager started: cameraSsrc=%u screenSsrc=%u audioSsrc=%u",
+    // RFC 3550 允许首次 RTCP 提前发送：入会后 200ms 急发首次 SR
+    // 消除新成员 0-3 秒的 NTP 时钟映射盲区（等音频采集产出首批 RTP 包后生效）
+    QTimer::singleShot(200, this, &Kernel::slot_rtcpTick);
+
+    TRACE("RTCP manager started: cameraLow=%u cameraHigh=%u screenLow=%u screenHigh=%u audio=%u",
           m_ssrcCameraLow, m_ssrcCameraHigh, m_ssrcScreenLow, m_ssrcScreenHigh, m_ssrcAudio);
 }
 
@@ -259,11 +263,13 @@ void Kernel::uninitRtcp()
     if (m_pUdpMediator) {
         auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
         mediator->setRtcpManager(nullptr);
+        mediator->setRtpRetrans(nullptr);
     }
     if (m_pRtcpManager) {
         if (m_pMeetingDlg) m_pMeetingDlg->setRtcpManager(nullptr);
         m_pRtcpManager.reset();
     }
+    m_pRtpRetrans.reset();
 }
 
 void Kernel::ensureUdpReady()
@@ -300,22 +306,22 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
         m_pMeetingDlg->setRemoteScreenSsrc(userId, ssrcScreenLow);
 
     // 音频回调
-    auto audioCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
+    auto audioCallback = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
                            unsigned short seq) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback()) {
             m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(payload, captureMs, ssrc, seq);
         }
     };
-    mediator->registerSsrc(ssrcAudio, audioCb, nullptr);
+    mediator->registerSsrc(ssrcAudio, audioCallback, nullptr);
 
     // 摄像头: 懒加载解码器——首帧到达时才创建卡片（避免B没开摄像头A却看到卡片）
-    auto camCb = [this, userId, userName](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
+    auto cameraCallback = [this, userId, userName](unsigned int, const QByteArray& payload, qint64 captureMs, unsigned short) {
         if (!m_pMeetingDlg) return;
         VideoDecoder* dec = m_pMeetingDlg->getOrCreateDecoder(userId, userName);
         if (dec) dec->slot_decode(payload, captureMs);
     };
     if (ssrcCameraLow) {
-        mediator->registerSsrc(ssrcCameraLow, nullptr, camCb);
+        mediator->registerSsrc(ssrcCameraLow, nullptr, cameraCallback);
         if (m_pTcpMediator) {
             _STRU_MEETING_IDR_REQUEST req{};
             req.type = _DEF_MEETING_IDR_REQUEST;
@@ -326,24 +332,25 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
         }
     }
     if (ssrcCameraHigh) {
-        mediator->registerSsrc(ssrcCameraHigh, nullptr, camCb);
+        mediator->registerSsrc(ssrcCameraHigh, nullptr, cameraCallback);
     }
 
-    // 屏幕共享
-    auto screenCb = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
+    // 屏幕共享（捕获 userId，用于客户端屏幕共享互斥）
+    auto screenCallback = [this, userId](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
         static int cnt = 0;
         if (++cnt % 50 == 0)
             TRACE("SCRN_RECV ssrc=%u len=%d", ssrc, payload.size());
         if (m_pMeetingDlg) {
             VideoDecoder* dec = m_pMeetingDlg->getScreenDecoder();
             if (dec) dec->slot_decode(payload, captureMs);
+            m_pMeetingDlg->onRemoteScreenData(userId);
         }
     };
     if (ssrcScreenLow) {
-        mediator->registerSsrc(ssrcScreenLow, nullptr, screenCb);
+        mediator->registerSsrc(ssrcScreenLow, nullptr, screenCallback);
     }
     if (ssrcScreenHigh) {
-        mediator->registerSsrc(ssrcScreenHigh, nullptr, screenCb);
+        mediator->registerSsrc(ssrcScreenHigh, nullptr, screenCallback);
     }
 
     // 发送 IDR 请求给新成员的屏幕共享
@@ -355,6 +362,19 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
         req.videoSource = 1;
         m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
     }
+}
+
+void Kernel::sendSubscribeRequest(int meetingId, const QVector<int>& publisherIds)
+{
+    _STRU_MEETING_SUBSCRIBE_RQ rq;
+    rq.meetingId = meetingId;
+    rq.userId = m_myId;
+    rq.count = qMin(publisherIds.size(), static_cast<int>(_DEF_MAX_SUBSCRIBE_TARGETS));
+    for (int i = 0; i < rq.count; i++) {
+        rq.publisherIds[i] = publisherIds[i];
+    }
+    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    TRACE("SUBSCRIBE_SEND meetingId=%d count=%d", meetingId, rq.count);
 }
 
 void Kernel::dealMeetingIdrRequest(const char* data, int len)
@@ -839,6 +859,8 @@ void Kernel::dealMeetingExitNotify(const char* data, int len) {
         m_pMeetingDlg->removeMember(notify->userId);
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
         cleanupRemoteMember(notify->userId);
+        // 如果离开的是远端屏幕共享者，清理屏幕显示
+        m_pMeetingDlg->onRemoteMemberLeft(notify->userId);
     }
 }
 
@@ -944,6 +966,8 @@ void Kernel::sendJoinMeetingRequest(int meetingCode) {
 void Kernel::cleanupLocalMeeting()
 {
     if (m_pMeetingDlg) {
+        m_pMeetingDlg->shutdownMedia();    // 立即释放硬件和解码器
+        m_pMeetingDlg->disconnect();        // 断开所有信号，防止残余事件触发
         m_pMeetingDlg->hide();
         m_pMeetingDlg->deleteLater();
         m_pMeetingDlg = nullptr;
@@ -953,7 +977,7 @@ void Kernel::cleanupLocalMeeting()
     m_sessionClockStarted = false;
     if (m_pUdpMediator) {
         auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
-        if (mediator) mediator->unregisterAllSsrcs();
+        if (mediator) mediator->clearSsrcs();
     }
     m_ssrcToUserId.clear();
 }
@@ -966,7 +990,7 @@ void Kernel::cleanupRemoteMember(int userId)
     for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
         if (it->second == userId) {
             if (m_pRtcpManager) m_pRtcpManager->removeRemoteStream(it->first);
-            mediator->unregisterSsrc(it->first);
+            mediator->removeSsrc(it->first);
             it = m_ssrcToUserId.erase(it);
         } else {
             ++it;

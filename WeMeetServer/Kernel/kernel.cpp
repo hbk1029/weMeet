@@ -53,6 +53,7 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_DELETE_FRIEND_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealDeleteFriendRq;
     m_protocol[_DEF_MEETING_IDR_REQUEST - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingIdrRequest;
     m_protocol[_DEF_MEETING_NACK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingNackRq;
+    m_protocol[_DEF_MEETING_SUBSCRIBE_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingSubscribeRq;
 }
 
 bool Kernel::startServer() {
@@ -601,6 +602,7 @@ void Kernel::removeMember(int meetingId, int userId)
         if (m_mapMemberUdp[meetingId].empty())
             m_mapMemberUdp.erase(meetingId);
     }
+    // 清理订阅（UDPServer::removeUserFromMeeting 中同步处理）
 }
 
 bool Kernel::isMeetingCreator(int meetingId, int userId)
@@ -850,6 +852,11 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
             printf("[Kernel] SKIP addMemberAddr: udpServer=%d udpPort=%u\n",
                    (m_pUdpServer ? 1 : 0), rq->udpPort);
         }
+
+        // 注意：加入会议时无需显式互订阅。
+        // isSubscribed() 在订阅条目不存在时返回 true（允许全部），
+        // 新成员默认收全部流、已有成员也默认收新成员的流。
+        // 只有当客户端主动发送 SUBSCRIBE_RQ 限定列表后，才启用白名单过滤。
     }
 }
 
@@ -1327,5 +1334,34 @@ void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
         if (it != m_mapIdToSockfd.end()) {
             m_pTcpServer->sendData(data, len, it->second);
         }
+    }
+}
+
+// 处理订阅请求：客户端声明要收哪些发布者的流
+void Kernel::dealMeetingSubscribeRq(const char* data, int len, int sockfd)
+{
+    if (len < static_cast<int>(sizeof(_STRU_MEETING_SUBSCRIBE_RQ))) return;
+    auto* rq = (_STRU_MEETING_SUBSCRIBE_RQ*)data;
+
+    // 从 TCP 连接反查 userId，防止伪造
+    int subscriberId = -1;
+    {
+        lock_guard<mutex> lock(m_mutex);
+        auto it = m_mapIdToSockfd.find(rq->userId);
+        if (it != m_mapIdToSockfd.end() && it->second == sockfd) {
+            subscriberId = rq->userId;
+        }
+    }
+    if (subscriberId < 0) return;
+
+    set<int> publisherIds;
+    for (int i = 0; i < rq->count && i < _DEF_MAX_SUBSCRIBE_TARGETS; i++) {
+        publisherIds.insert(rq->publisherIds[i]);
+    }
+
+    if (m_pUdpServer) {
+        m_pUdpServer->updateSubscription(rq->meetingId, subscriberId, publisherIds);
+        printf("[Kernel] SUBSCRIBE meetingId=%d subscriber=%d count=%zu\n",
+               rq->meetingId, subscriberId, publisherIds.size());
     }
 }

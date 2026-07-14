@@ -202,6 +202,7 @@ void RtcpManager::sendAllSenderReports(SendFunc send)
         QMutexLocker lock(&m_mutex);
         for (auto& kv : m_senders) {
             auto& s = kv.second;
+            if (s.lastRtpTimestamp == 0) continue;  // 还没发过 RTP 包，跳过（避免 SR 携带无效 timestamp）
             packets.push_back(buildSenderReport(kv.first, s.packetCount,
                                                 s.byteCount, s.lastRtpTimestamp));
         }

@@ -141,6 +141,7 @@ private:
     bool sendRtpPacket(const QByteArray& data, unsigned char pt,
                        unsigned short& seq, unsigned int ts, unsigned int ssrc);
     void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCameraLow, unsigned int ssrcCameraHigh, unsigned int ssrcScreenLow, unsigned int ssrcScreenHigh, unsigned int userId, const QString& userName);
+    void sendSubscribeRequest(int meetingId, const QVector<int>& publisherIds);  // 订阅请求
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
 

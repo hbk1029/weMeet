@@ -1,4 +1,4 @@
-﻿#ifndef UDP_CLIENT_MEDIATOR_H
+#ifndef UDP_CLIENT_MEDIATOR_H
 #define UDP_CLIENT_MEDIATOR_H
 
 #include "net_mediator.h"
@@ -24,38 +24,44 @@ public:
     explicit UDPClientMediator();
     ~UDPClientMediator();
 
-    // NetMediator 接口
+    // 生命周期
     bool openNet() override;
     void closeNet() override;
+    // 发送
     bool sendData(const char* data, int len) override;
+    // 接收（收包线程回调）
     void transmitData(const char* data, int len) override;
 
-    // UDP 端口 & 服务端地址
+    // 地址
     unsigned short localPort() const;
     void setServerAddr(const char* ip, unsigned short port) override;
 
-    // RTP 回调注册：每个 SSRC 注册音频+视频回调，pt 字段自动路由
-    void registerSsrc(unsigned int ssrc, RtpCallback audioCb, RtpCallback videoCb);
-    void unregisterSsrc(unsigned int ssrc);
-    void unregisterAllSsrcs();
+    // SSRC 管理
+    void registerSsrc(unsigned int ssrc, RtpCallback audioCallback, RtpCallback videoCallback);
+    void removeSsrc(unsigned int ssrc);
+    void clearSsrcs();
 
-    // RTCP 管理器（由 Kernel 注入）
+    // 依赖注入
     void setRtcpManager(RtcpManager* mgr) { m_pRtcpManager = mgr; }
-
     void setRtpRetrans(RtpRetrans* p) { m_pRtpRetrans = p; }
 
 private:
-    map<unsigned int, FuABuffer> m_fuABuffers;  // FU-A 分片重组缓冲（RtpPacketer::unpack 用）
-    RtcpManager* m_pRtcpManager = nullptr;
-    RtpRetrans* m_pRtpRetrans = nullptr;
-    int m_recvCount = 0;
+    // 接收管线步骤
+    Q_INVOKABLE void processPacket(QByteArray data, uint recvMs);
+    void handleRtcp(const unsigned char* raw, int len, uint recvMs);
+    void recordRecv(const RtpHeader& hdr, int len, uint recvMs);
+    void checkLoss(const RtpHeader& hdr);
+    void route(const RtpPacket& pkt, qint64 captureMs, uint recvMs);
+
+    void popPending(unsigned int ssrc, const RtpCallback& audioCallback);
+    void dropPending(unsigned int ssrc);
+    void timeoutPending();
+    void clearPending();
 
     struct SsrcHandlers {
         RtpCallback onAudio;
         RtpCallback onVideo;
     };
-    std::map<unsigned int, SsrcHandlers> m_ssrcMap;
-
     struct PendingPacket {
         QByteArray payload;
         unsigned char pt;
@@ -63,15 +69,18 @@ private:
         qint64 captureMs;
         unsigned int recvTimeMs;
     };
+
+    std::map<unsigned int, SsrcHandlers> m_ssrcMap;
+    std::map<unsigned int, FuABuffer> m_fuABuffers;
     std::map<unsigned int, std::deque<PendingPacket>> m_pendingPackets;
+    size_t m_pendingTotal = 0;
+    RtcpManager* m_pRtcpManager = nullptr;
+    RtpRetrans* m_pRtpRetrans = nullptr;
+    int m_recvCount = 0;
+
     static constexpr size_t MAX_PENDING_PER_SSRC = 30;
     static constexpr size_t MAX_PENDING_TOTAL = 150;
     static constexpr unsigned int PENDING_TIMEOUT_MS = 3000;
-    size_t m_pendingTotal = 0;
-
-private slots:
-    // 在主线程执行 RTP/RTCP 处理（收包线程只拷贝+排队，业务逻辑都在主线程）
-    Q_INVOKABLE void processPacket(QByteArray data, uint recvMs);
 };
 
 #endif

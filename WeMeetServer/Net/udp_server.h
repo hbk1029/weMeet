@@ -2,6 +2,7 @@
 
 #include <map>
 #include <vector>
+#include <set>
 #include <mutex>
 #include <atomic>
 #include <cstdint>
@@ -47,6 +48,11 @@ public:
     void clearMeeting(int meetingId);
     void addMemberAddr(int userId, int meetingId, const sockaddr_in& addr);
 
+    // 订阅管理：客户端声明要收哪些发布者的流
+    void updateSubscription(int meetingId, int subscriberId, const set<int>& publisherIds);
+    void removeSubscriber(int meetingId, int subscriberId);
+    bool isSubscribed(int meetingId, int subscriberId, int publisherId) const;
+
     static void* recvThread(void* arg);
 
 private:
@@ -60,6 +66,9 @@ private:
 
     // Simulcast 选层: meetingId → (userId → ReceiverState)
     map<int, map<int, ReceiverState>> m_receiverStates;
+
+    // 订阅表: meetingId → (subscriberId → 已订阅的 publisherId 集合)
+    map<int, map<int, set<int>>> m_subscriptions;
 
     unsigned short m_port;
 

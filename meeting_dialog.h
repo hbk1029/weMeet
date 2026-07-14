@@ -73,6 +73,8 @@ public:
     void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
     void setRemoteAudioSsrc(int userId, unsigned int ssrc)  { m_userAudioSsrc[userId] = ssrc; }
     void setRemoteScreenSsrc(int userId, unsigned int ssrc) { m_userScreenSsrc[userId] = ssrc; }
+    void onRemoteScreenData(int userId);  // 远端屏幕数据到达时记录共享者（屏幕共享互斥）
+    void onRemoteMemberLeft(int userId);  // 远端成员离开时清理屏幕共享状态
     QString memberName(int userId) const;
     qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
@@ -87,6 +89,8 @@ public:
     void setMemberMuted(int userId, bool muted);
     //被主持人禁言/解除（控制麦克风）
     void setMutedByHost(bool muted);
+    //关闭所有媒体管线（硬件采集+解码器+录制+定时器），用于退出会议时立即释放
+    void shutdownMedia();
     //清空远端视频
     void clearRemoteCameraVideo();
     void clearRemoteCameraVideo(int userId);
@@ -210,6 +214,7 @@ private:
     bool m_isCameraOn;
     bool m_isScreenOn;
     bool m_hasRemoteScreen;
+    QString m_remoteScreenSharerName;    // 当前共享屏幕的远端用户名（屏幕共享互斥）
     bool m_remoteScreenStopped = false;
     bool m_isSelfOff;
     bool m_isHostOff;

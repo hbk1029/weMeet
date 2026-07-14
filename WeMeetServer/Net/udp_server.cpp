@@ -238,10 +238,14 @@ void* UDPServer::recvThread(void* arg)
                 continue;
             }
 
-            // 锁内：构建转发目标（只转发选中层）
+            // 锁内：构建转发目标（订阅过滤 → 选层过滤）
             vector<pair<int, sockaddr_in>> targets;
             for (const auto& member : addrsIt->second) {
                 if (member.first == senderId) continue;
+
+                // 第一道门：订阅过滤 —— 仅当接收端订阅了发送端才转发
+                if (!self->isSubscribed(meetingId, member.first, senderId))
+                    continue;
 
                 // 音频：始终转发
                 if (streamType == 0) {
@@ -308,6 +312,21 @@ void UDPServer::removeUserFromMeeting(int userId, int meetingId) {
     if (rIt != m_receiverStates.end()) {
         rIt->second.erase(userId);
     }
+
+    // 清理订阅（注意：removeSubscriber 内部加锁，但 lock_guard 在此已持有 m_mutex）
+    // 直接在锁内操作，避免死锁
+    {
+        auto mIt = m_subscriptions.find(meetingId);
+        if (mIt != m_subscriptions.end()) {
+            mIt->second.erase(userId);
+            if (mIt->second.empty()) m_subscriptions.erase(mIt);
+        }
+        for (auto& mkv : m_subscriptions) {
+            for (auto& skv : mkv.second) {
+                skv.second.erase(userId);
+            }
+        }
+    }
 }
 
 void UDPServer::clearMeeting(int meetingId) {
@@ -320,6 +339,7 @@ void UDPServer::clearMeeting(int meetingId) {
     }
     m_meetingAddrs.erase(meetingId);
     m_receiverStates.erase(meetingId);
+    m_subscriptions.erase(meetingId);
 }
 
 void UDPServer::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr) {
@@ -329,4 +349,47 @@ void UDPServer::addMemberAddr(int userId, int meetingId, const sockaddr_in& addr
         if (m.first == userId) { m.second = addr; return; }
     }
     v.push_back({userId, addr});
+}
+
+// ──── 订阅管理 ────
+
+bool UDPServer::isSubscribed(int meetingId, int subscriberId, int publisherId) const
+{
+    auto mIt = m_subscriptions.find(meetingId);
+    if (mIt == m_subscriptions.end()) return true;     // 该会议无订阅条目 → 允许全部
+    auto sIt = mIt->second.find(subscriberId);
+    if (sIt == mIt->second.end()) return true;          // 订阅者无条目 → 允许全部
+    return sIt->second.count(publisherId) > 0;
+}
+
+void UDPServer::updateSubscription(int meetingId, int subscriberId,
+                                    const set<int>& publisherIds)
+{
+    lock_guard<mutex> lock(m_mutex);
+    if (publisherIds.empty()) {
+        auto mIt = m_subscriptions.find(meetingId);
+        if (mIt != m_subscriptions.end()) {
+            mIt->second.erase(subscriberId);
+            if (mIt->second.empty()) m_subscriptions.erase(mIt);
+        }
+    } else {
+        m_subscriptions[meetingId][subscriberId] = publisherIds;
+    }
+}
+
+void UDPServer::removeSubscriber(int meetingId, int subscriberId)
+{
+    lock_guard<mutex> lock(m_mutex);
+    // 删除该订阅者的所有订阅
+    auto mIt = m_subscriptions.find(meetingId);
+    if (mIt != m_subscriptions.end()) {
+        mIt->second.erase(subscriberId);
+        if (mIt->second.empty()) m_subscriptions.erase(mIt);
+    }
+    // 从其他订阅者的列表中删除该用户
+    for (auto& mkv : m_subscriptions) {
+        for (auto& skv : mkv.second) {
+            skv.second.erase(subscriberId);
+        }
+    }
 }
