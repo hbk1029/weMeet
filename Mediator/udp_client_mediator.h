@@ -31,6 +31,7 @@ public:
     bool sendData(const char* data, int len) override;
     // 接收（收包线程回调）
     void transmitData(const char* data, int len) override;
+    void onDisconnected() override {}  // UDP 无连接概念，空实现
 
     // 地址
     unsigned short localPort() const;

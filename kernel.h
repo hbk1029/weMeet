@@ -172,6 +172,8 @@ public slots:
     void slot_kickMember(int meetingId, int targetUserId);    // 踢人
     void slot_muteMember(int meetingId, int targetUserId, int isMuted); // 禁言/解除
     void slot_rtcpTick();  // RTCP 定时发送 SR/RR + 自适应码率检查
+    void slot_tcpDisconnected();  // TCP 意外断线 → 自动重连
+    void tryReconnect(int retryCount);  // 异步重连（QTimer 驱动，不阻塞 UI）
 };
 
 #endif // KERNEL_H

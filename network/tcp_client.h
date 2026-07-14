@@ -18,4 +18,5 @@ public:
 private:
 	std::string m_serverIP;
 	unsigned short m_serverPort;
+	std::atomic<bool> m_intentionalShutdown{false};  // 主动关闭标记（uninitNet 设 true，recvData 据此判断是否意外断线）
 };

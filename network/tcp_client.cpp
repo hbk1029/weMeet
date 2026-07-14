@@ -6,6 +6,7 @@
 #include <string>
 
 bool TCPClient::initNet() {
+	m_intentionalShutdown = false;  // 重置意外断线标记
 	//加载库
 	WORD version = MAKEWORD(_DEF_VERSION_LOW, _DEF_VERSION_HIGH);
 	WSADATA data = {};
@@ -79,10 +80,15 @@ void TCPClient::recvData() {
 		// 3. 完整包收到，转发给中介者
 		m_pMediator->transmitData(recvBuf.data(), offset);
 	}
+	// 循环退出：如果不是主动关闭（uninitNet 未调用），通知上层断线
+	if (!m_intentionalShutdown && m_pMediator) {
+		m_pMediator->onDisconnected();
+	}
 	m_isRunning = false; // 退出循环后确保标记停止
 }
 
 void TCPClient::uninitNet() {
+	m_intentionalShutdown = true;  // 标记主动关闭，recvData 不会误报断线
 	m_isRunning = false;
 	// 先 shutdown 让阻塞的 recv() 立即返回，线程自然退出
 	if (m_sock != INVALID_SOCKET) {

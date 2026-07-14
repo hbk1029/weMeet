@@ -19,6 +19,8 @@ public:
 	virtual void setServerAddr(const char* ip, unsigned short port) = 0;
 	//转发数据
     virtual void transmitData(const char* data, int len) = 0;
+    // TCP 连接意外断开回调（由 recvData 线程调用，子类 emit 信号通知上层）
+    virtual void onDisconnected() = 0;
 
 protected:
     std::unique_ptr<Net> m_pNet;

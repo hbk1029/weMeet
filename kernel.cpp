@@ -118,6 +118,10 @@ Kernel::Kernel(QObject *parent) :
 
     connect(m_pLoginDlg, &LoginDialog::sig_closeProcess, this, &Kernel::slot_closeProcess);
     connect(m_pTcpMediator.get(), &TCPClientMediator::sig_dealData, this, &Kernel::slot_dealData, Qt::BlockingQueuedConnection);
+    {
+        auto* tcp = static_cast<TCPClientMediator*>(m_pTcpMediator.get());
+        connect(tcp, &TCPClientMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
+    }
     connect(m_pLoginDlg, &LoginDialog::sig_registerData, this, &Kernel::slot_registerData);
     connect(m_pLoginDlg, &LoginDialog::sig_loginData, this, &Kernel::slot_loginData);
     connect(m_pFriendList, &FriendList::sig_addFriendItem, this, &Kernel::slot_addFriendItem);
@@ -668,11 +672,9 @@ void Kernel::slot_closeProcess() {
 //登出公共清理：关闭会议/好友窗口 → 清好友数据 → 关闭网络 → 重建网络
 void Kernel::cleanLogout()
 {
-    // 1. 清理会议窗口
+    // 1. 清理会议窗口（必须先停采集线程再销毁，防止排队信号访问已删除对象导致崩溃）
     if (m_pMeetingDlg) {
-        m_pMeetingDlg->hide();
-        delete m_pMeetingDlg;
-        m_pMeetingDlg = nullptr;
+        cleanupLocalMeeting();
     }
     // 2. 隐藏好友列表并清空 UI
     if (m_pFriendList) {
@@ -1406,4 +1408,54 @@ void Kernel::dealForceLogoutNotify(const char* data, int len) {
         QMessageBox::about(m_pFriendList, "提示", "您的账号已在其他设备登录，您已被强制下线");
         slot_logout();
     });
+}
+
+// ---- TCP 意外断线自动重连 ----
+void Kernel::slot_tcpDisconnected()
+{
+    qDebug() << "[Kernel] TCP 意外断线，尝试重连...";
+    TRACE("TCP_DISCONNECTED: unexpected disconnect detected");
+
+    // 1. 如果在会议中，先清理本地会议状态（服务端超时后会自行清理）
+    if (m_currentMeetingId != 0) {
+        TRACE("TCP_DISCONNECTED: cleaning local meeting (id=%d)", m_currentMeetingId);
+        cleanupLocalMeeting();
+    }
+
+    // 2. 关闭旧连接
+    if (m_pTcpMediator) {
+        m_pTcpMediator->closeNet();
+    }
+
+    // 3. 启动异步重连（QTimer 避免阻塞 UI 事件循环）
+    tryReconnect(0);
+}
+
+void Kernel::tryReconnect(int retryCount)
+{
+    if (!m_pTcpMediator) {
+        if (m_pLoginDlg) m_pLoginDlg->show();
+        cleanLogout();
+        return;
+    }
+
+    bool ok = m_pTcpMediator->openNet();
+    qDebug() << "[Kernel] TCP 重连尝试" << (retryCount + 1) << "/3:" << (ok ? "成功" : "失败");
+
+    if (ok) {
+        TRACE("TCP_DISCONNECTED: reconnected successfully");
+        QMessageBox::about(m_pFriendList, "提示", "网络已恢复，请重新加入会议");
+        return;
+    }
+
+    if (retryCount < 2) {
+        QTimer::singleShot(1000, this, [this, retryCount]() {
+            tryReconnect(retryCount + 1);
+        });
+    } else {
+        TRACE("TCP_DISCONNECTED: reconnection failed, forcing logout");
+        QMessageBox::about(m_pFriendList, "提示", "与服务器连接已断开，请重新登录");
+        if (m_pLoginDlg) m_pLoginDlg->show();
+        cleanLogout();
+    }
 }

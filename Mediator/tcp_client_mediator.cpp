@@ -21,6 +21,10 @@ void TCPClientMediator::transmitData(const char* data, int len) {
     Q_EMIT sig_dealData(data, len);
 }
 
+void TCPClientMediator::onDisconnected() {
+    Q_EMIT sig_disconnected();
+}
+
 TCPClientMediator::TCPClientMediator() {
     m_pNet = std::make_unique<TCPClient>(this);
 }
