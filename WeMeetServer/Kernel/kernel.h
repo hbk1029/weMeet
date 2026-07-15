@@ -11,6 +11,23 @@ class TCPServer;
 #include <mutex>
 using namespace std;
 
+// NACK 去重 Key：同一 {会议, SSRC, 起始序号} 短时间内只转发一次
+struct NackDedupKey {
+    int meetingId;
+    unsigned int ssrc;
+    unsigned short firstLostSeq;
+    bool operator<(const NackDedupKey& o) const {
+        if (meetingId != o.meetingId) return meetingId < o.meetingId;
+        if (ssrc != o.ssrc) return ssrc < o.ssrc;
+        return firstLostSeq < o.firstLostSeq;
+    }
+};
+
+struct NackDedupEntry {
+    long long timestamp;        // 上次转发时间 ms
+    unsigned short maxCount;    // 已转发过的最大 count（用于覆盖判断）
+};
+
 // 成员 UDP/SSRC 信息（用于通知新加入者，Simulcast 每源2层）
 struct MemberUdpInfo {
     unsigned short udpPort;
@@ -36,6 +53,7 @@ public:
     map<int, set<int>> m_mapMutedUsers;  // meetingId → 被禁言 userId 集合
     // meetingId → (userId → UDP/SSRC 信息)
     map<int, map<int, MemberUdpInfo>> m_mapMemberUdp;
+    map<NackDedupKey, NackDedupEntry> m_nackDedup;       // NACK 去重表
 
 private:
     Kernel();

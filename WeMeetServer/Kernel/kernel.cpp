@@ -11,6 +11,7 @@
 #include<netinet/in.h>
 #include<arpa/inet.h>
 #include "bcrypt/BCrypt.hpp"
+#include <chrono>
 using namespace std;
 
 Kernel* Kernel::m_pKernel = nullptr;
@@ -1307,6 +1308,37 @@ void Kernel::dealMeetingNackRq(const char* data, int len, int sockfd)
     if (len < static_cast<int>(sizeof(_STRU_MEETING_NACK_RQ))) return;
     lock_guard<mutex> lock(m_mutex);
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;
+
+    // NACK 去重：同一 {meetingId, ssrc, firstLostSeq} 100ms 内只转发一次
+    // 若新 NACK 的 count 更大（覆盖范围更广），则更新记录并继续转发
+    {
+        NackDedupKey key{nack->meetingId, nack->ssrc, nack->firstLostSeq};
+        auto now = chrono::duration_cast<chrono::milliseconds>(
+            chrono::steady_clock::now().time_since_epoch()).count();
+        auto it = m_nackDedup.find(key);
+        if (it != m_nackDedup.end()) {
+            if ((now - it->second.timestamp) < 100) {
+                if (nack->count <= it->second.maxCount)
+                    return;  // 已覆盖，跳过
+                // 新 count 更大 → 更新记录并放行
+                it->second.maxCount = nack->count;
+            }
+            it->second.timestamp = now;
+        } else {
+            m_nackDedup[key] = {now, nack->count};
+        }
+
+        // 定期清理过期条目（超过 300ms 无命中），防止长期运行后 map 膨胀
+        if (m_nackDedup.size() > 500) {
+            auto dit = m_nackDedup.begin();
+            while (dit != m_nackDedup.end()) {
+                if (now - dit->second.timestamp > 300)
+                    dit = m_nackDedup.erase(dit);
+                else
+                    ++dit;
+            }
+        }
+    }
 
     // 在 m_mapMemberUdp 中查找 SSRC 对应的 userId
     int targetUserId = -1;
