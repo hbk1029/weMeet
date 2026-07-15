@@ -81,6 +81,11 @@ void MediaRecorder::pushVideoYuv(YuvFrame frame, int width, int height)
                               Q_ARG(int, height));
 }
 
+void MediaRecorder::setClock(QElapsedTimer* pClock)
+{
+    m_pClock = pClock;
+}
+
 // ─── Worker 线程槽 ────────────────────────────────────────────
 
 void MediaRecorder::slot_start(const QString &filePath, int width, int height, int fps)
@@ -103,7 +108,10 @@ void MediaRecorder::slot_start(const QString &filePath, int width, int height, i
     m_audioBuffer.clear();
     m_readPos = 0;
     m_audioPts = 0;
-    m_videoClock.start();
+    if (m_pClock)
+        m_clockOffsetMs = m_pClock->elapsed();
+    else
+        m_videoClock.start();
     m_vidSendErrCount = m_vidRecvErrCount = 0;
     m_audioSkipCount = 0;
     m_audioSzErrCount = m_swrErrCount = m_audioSendErrCount = m_audioRecvErrCount = 0;
@@ -204,8 +212,13 @@ bool MediaRecorder::encodeAudio(const int16_t* s16Buf)
         return true;  // 跳过该帧继续
     }
 
-    m_pAudioFrame->pts = m_audioPts;
-    m_audioPts += AAC_FRAME_SAMPLES;
+    if (m_pClock) {
+        // 音频 PTS：time_base={1,48000}，1ms = 48 采样
+        m_pAudioFrame->pts = (m_pClock->elapsed() - m_clockOffsetMs) * 48;
+    } else {
+        m_pAudioFrame->pts = m_audioPts;
+        m_audioPts += AAC_FRAME_SAMPLES;
+    }
 
     int ret = avcodec_send_frame(m_pAudioEncoder, m_pAudioFrame);
     if (ret < 0) {
@@ -248,8 +261,8 @@ void MediaRecorder::slot_encodeVideo(QImage image)
     sws_scale(m_pScaler, srcData, srcStride, 0, m_recHeight,
               m_pVideoFrame->data, m_pVideoFrame->linesize);
 
-    // 视频 PTS：用 QElapsedTimer 单调时钟，四舍五入
-    qint64 elapsedMs = m_videoClock.elapsed();
+    // 视频 PTS：从会话时钟派生（time_base={1,m_recFps}），四舍五入
+    qint64 elapsedMs = m_pClock ? (m_pClock->elapsed() - m_clockOffsetMs) : m_videoClock.elapsed();
     m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
 
     int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
@@ -306,8 +319,9 @@ void MediaRecorder::slot_encodeVideoYuv(YuvFrame frame, int width, int height)
         memcpy(m_pVideoFrame->data[2] + row * m_pVideoFrame->linesize[2],
                frame.v.constData() + row * halfW, halfW);
 
-    // PTS：用 QElapsedTimer 单调时钟
-    m_pVideoFrame->pts = (m_videoClock.elapsed() * m_recFps + 500) / 1000;
+    // PTS：从会话时钟派生（time_base={1,m_recFps}），四舍五入
+    qint64 elapsedMs = m_pClock ? (m_pClock->elapsed() - m_clockOffsetMs) : m_videoClock.elapsed();
+    m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
 
     int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
     if (ret < 0 && ret != AVERROR(EAGAIN)) {

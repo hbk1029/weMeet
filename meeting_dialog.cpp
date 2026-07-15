@@ -327,6 +327,7 @@ void MeetingDialog::on_pb_record_clicked()
         QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
         QString filePath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                            + "/records/recording_" + timestamp + ".mp4";
+        m_pMediaRecorder->setClock(m_pSessionClock);
         m_pMediaRecorder->start(filePath, 1280, 720, 25);
         m_remoteAudioBufs.clear();
 

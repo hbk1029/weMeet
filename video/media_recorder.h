@@ -43,6 +43,8 @@ public:
     void start(const QString &filePath, int width, int height, int fps);
     void stop();
     bool isRecording() const { return m_isRecording.load(); }
+    // 注入会话时钟：音视频 PTS 收归到同一时钟源，避免长期录制漂移
+    void setClock(QElapsedTimer* pClock);
 
     // 主线程调用的数据写入接口（QueuedConnection，线程安全）
     // 音频：48000Hz, S16LE, mono, 每帧 1920 字节（960 samples × 2 bytes）
@@ -91,9 +93,12 @@ private:
     uint8_t         *m_pVideoBuffer = nullptr;
     AVPacket         m_pPacket;                    // 复用，每帧 pack/unref
 
-    // PTS: 音频帧计数器 + 视频用 QElapsedTimer 单调时钟（不受 NTP 校时影响）
+    // PTS: 收归到会话时钟 m_pClock 派生（setClock 注入），消除音视频漂移
+    // 回退：m_pClock == nullptr 时走原逻辑（帧计数器 + 本地 clock）
     int64_t m_audioPts = 0;
     QElapsedTimer m_videoClock;
+    QElapsedTimer* m_pClock = nullptr;
+    qint64 m_clockOffsetMs = 0;
     bool m_hasHeader = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer
 
     QString  m_filePath;
