@@ -75,6 +75,7 @@ public:
     void dealMeetingIdrRequest(const char* data, int len, int sockfd);  // IDR 关键帧请求转发
     void dealMeetingNackRq(const char* data, int len, int sockfd);     // NACK 丢包重传转发
     void dealMeetingSubscribeRq(const char* data, int len, int sockfd); // 订阅请求
+    void dealHeartbeatPing(const char* data, int len, int sockfd);
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 

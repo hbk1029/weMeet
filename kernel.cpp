@@ -416,6 +416,31 @@ void Kernel::dealMeetingNackRq(const char* data, int len)
     }
 }
 
+void Kernel::dealHeartbeatPong(const char* data, int len)
+{
+    Q_UNUSED(data); Q_UNUSED(len);
+    m_heartbeatMissCount = 0;
+}
+
+void Kernel::slot_sendHeartbeat()
+{
+    if (m_currentMeetingId == 0 || !m_pTcpMediator) {
+        if (m_pHeartbeatTimer) m_pHeartbeatTimer->stop();
+        return;
+    }
+    m_heartbeatMissCount++;
+    if (m_heartbeatMissCount >= 3) {
+        TRACE("HEARTBEAT_TIMEOUT: 3 missed PONGs, triggering reconnect");
+        if (m_pHeartbeatTimer) m_pHeartbeatTimer->stop();
+        slot_tcpDisconnected();
+        return;
+    }
+    _STRU_HEARTBEAT_PING ping;
+    ping.userId = m_myId;
+    ping.meetingId = m_currentMeetingId;
+    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&ping), sizeof(ping));
+}
+
 void Kernel::slot_rtcpTick()
 {
     m_rtcpTickCount++;
@@ -491,6 +516,7 @@ void Kernel::setProtocol() {
     //好友请求列表
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRs;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRs;
+    m_protocol[_DEF_HEARTBEAT_PONG - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealHeartbeatPong;
 }
 
 void Kernel::startSessionClock()
@@ -690,6 +716,7 @@ void Kernel::cleanLogout()
     m_myId = 0;
     m_name.clear();
     m_currentMeetingId = 0;
+    m_tcpDisconnected = false;
     resetLogCounters();
     // 5. 关闭 UDP 媒体传输
     if (m_pUdpMediator) {
@@ -805,6 +832,13 @@ void Kernel::dealMeetingCreateRs(const char* data, int len) {
         m_currentMeetingId = rs->meetingId;
         resetLogCounters();  // 新会议开始，重置所有日志计数器
         initRtcp();   // 启动 RTCP 自适应码率
+        // 启动心跳
+        if (!m_pHeartbeatTimer) {
+            m_pHeartbeatTimer = new QTimer(this);
+            connect(m_pHeartbeatTimer, &QTimer::timeout, this, &Kernel::slot_sendHeartbeat);
+        }
+        m_heartbeatMissCount = 0;
+        m_pHeartbeatTimer->start(5000);
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, true);
     } else {
@@ -820,6 +854,13 @@ void Kernel::dealMeetingJoinRs(const char* data, int len) {
         m_currentMeetingId = rs->meetingId;
         resetLogCounters();  // 加入新会议，重置所有日志计数器
         initRtcp();   // 启动 RTCP 自适应码率
+        // 启动心跳
+        if (!m_pHeartbeatTimer) {
+            m_pHeartbeatTimer = new QTimer(this);
+            connect(m_pHeartbeatTimer, &QTimer::timeout, this, &Kernel::slot_sendHeartbeat);
+        }
+        m_heartbeatMissCount = 0;
+        m_pHeartbeatTimer->start(5000);
         m_pFriendList->addMeetingHistory(QString::number(rs->meetingId));
         Q_EMIT sig_showMeetingDialog(rs->meetingId, rs->isCreator != 0);
     } else if (rs->result == 1) {
@@ -975,6 +1016,9 @@ void Kernel::cleanupLocalMeeting()
         m_pMeetingDlg = nullptr;
     }
     m_currentMeetingId = 0;
+    if (m_pHeartbeatTimer) {
+        m_pHeartbeatTimer->stop();
+    }
     uninitRtcp();
     m_sessionClockStarted = false;
     if (m_pUdpMediator) {
@@ -1096,19 +1140,15 @@ bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,
 void Kernel::slot_meetingAudio(QByteArray data) {
     int len = data.size();
     if (m_currentMeetingId == 0 || len <= 0) return;
+    if (m_tcpDisconnected) return;  // TCP 断线中，暂停媒体发送
 
     qint64 captureMs = m_pMeetingDlg->audioCaptureMs();
     unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
     if (sendRtpPacket(data, PT_OPUS, m_audioSeq, audioTs, m_ssrcAudio)) return;
-
-    _STRU_MEETING_AUDIO_RQ rq;
-    rq.userId = m_myId;
-    rq.meetingId = m_currentMeetingId;
-    rq.dataLen = len;
-    if (len > static_cast<int>(sizeof(rq.data))) return;
-    memcpy(rq.data, data.constData(), len);
-    int sendLen = static_cast<int>(sizeof(rq) - sizeof(rq.data) + len);
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sendLen);
+    // UDP 不通时丢弃，禁止回退 TCP（CLAUDE.md 硬性规定）
+    static int skipCnt = 0;
+    if (++skipCnt % 200 == 1)
+        TRACE("AUDIO_UDP_FAIL: frame dropped (skipCnt=%d)", skipCnt);
 }
 
 //处理会议音频接收
@@ -1125,6 +1165,7 @@ void Kernel::dealMeetingAudioNotify(const char* data, int len) {
 void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint64 captureMs)
 {
     if (m_currentMeetingId == 0) return;
+    if (m_tcpDisconnected) return;  // TCP 断线中，暂停媒体发送
 
     // 空帧：通知远端停止显示该视频流（通过 TCP 发送，接收端 dealMeetingVideoNotify 处理 dataLen==0）
     if (data.isEmpty()) {
@@ -1170,21 +1211,9 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint
     }
 
     if (sendRtpPacket(data, pt, *pSeq, ts, ssrc)) return;
-
-    // 降级：走 TCP（headerSize 用常量 24B，避免 sizeof(_STRU_MEETING_VIDEO_RQ) 触发 512KB 栈分配）
-    int len = data.size();
-    static constexpr int headerSize = 24;  // type+userId+meetingId+dataLen+codec+videoSource
-    int sendLen = headerSize + len;
-    vector<char> buf(sendLen);
-    _STRU_MEETING_VIDEO_RQ* rq = reinterpret_cast<_STRU_MEETING_VIDEO_RQ*>(buf.data());
-    rq->type = _DEF_MEETING_VIDEO_RQ;
-    rq->userId = m_myId;
-    rq->meetingId = m_currentMeetingId;
-    rq->dataLen = len;
-    rq->codec = 1;
-    rq->videoSource = videoSource;
-    memcpy(rq->data, data.constData(), len);
-    m_pTcpMediator->sendData(buf.data(), sendLen);
+    // UDP 不通时丢弃，禁止回退 TCP
+    TRACE("VIDEO_UDP_FAIL: videoSource=%d layer=%d len=%d",
+          videoSource, layer, data.size());
 }
 
 //处理会议视频接收（根据 videoSource 分流到不同解码器）
@@ -1416,18 +1445,23 @@ void Kernel::slot_tcpDisconnected()
     qDebug() << "[Kernel] TCP 意外断线，尝试重连...";
     TRACE("TCP_DISCONNECTED: unexpected disconnect detected");
 
-    // 1. 如果在会议中，先清理本地会议状态（服务端超时后会自行清理）
-    if (m_currentMeetingId != 0) {
-        TRACE("TCP_DISCONNECTED: cleaning local meeting (id=%d)", m_currentMeetingId);
-        cleanupLocalMeeting();
+    // 停止心跳（断线期间不发 PING）
+    if (m_pHeartbeatTimer) {
+        m_pHeartbeatTimer->stop();
     }
 
-    // 2. 关闭旧连接
+    // 在会议中 → 保留状态，只暂停媒体发送
+    if (m_currentMeetingId != 0) {
+        TRACE("TCP_DISCONNECTED: preserving meeting state (id=%d)", m_currentMeetingId);
+        m_tcpDisconnected = true;
+    }
+
+    // 关闭旧连接
     if (m_pTcpMediator) {
         m_pTcpMediator->closeNet();
     }
 
-    // 3. 启动异步重连（QTimer 避免阻塞 UI 事件循环）
+    // 启动异步重连
     tryReconnect(0);
 }
 
@@ -1444,7 +1478,16 @@ void Kernel::tryReconnect(int retryCount)
 
     if (ok) {
         TRACE("TCP_DISCONNECTED: reconnected successfully");
-        QMessageBox::about(m_pFriendList, "提示", "网络已恢复，请重新加入会议");
+        if (m_tcpDisconnected && m_currentMeetingId != 0) {
+            m_tcpDisconnected = false;
+            TRACE("TCP_RECONNECT: re-joining meeting %d", m_currentMeetingId);
+            ensureUdpReady();
+            sendJoinMeetingRequest(m_currentMeetingId);
+        } else if (m_tcpDisconnected) {
+            // 用户在断线期间已退出会议，仅重置标志位
+            m_tcpDisconnected = false;
+            TRACE("TCP_RECONNECT: meeting already left, resetting flag");
+        }
         return;
     }
 
@@ -1453,7 +1496,11 @@ void Kernel::tryReconnect(int retryCount)
             tryReconnect(retryCount + 1);
         });
     } else {
-        TRACE("TCP_DISCONNECTED: reconnection failed, forcing logout");
+        TRACE("TCP_DISCONNECTED: reconnection failed after 3 attempts");
+        if (m_tcpDisconnected && m_currentMeetingId != 0) {
+            cleanupLocalMeeting();
+            m_tcpDisconnected = false;
+        }
         QMessageBox::about(m_pFriendList, "提示", "与服务器连接已断开，请重新登录");
         if (m_pLoginDlg) m_pLoginDlg->show();
         cleanLogout();

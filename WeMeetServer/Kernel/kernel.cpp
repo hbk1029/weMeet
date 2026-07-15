@@ -54,6 +54,7 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_IDR_REQUEST - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingIdrRequest;
     m_protocol[_DEF_MEETING_NACK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingNackRq;
     m_protocol[_DEF_MEETING_SUBSCRIBE_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingSubscribeRq;
+    m_protocol[_DEF_HEARTBEAT_PING - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealHeartbeatPing;
 }
 
 bool Kernel::startServer() {
@@ -813,13 +814,13 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         if (find(v.begin(), v.end(), rq->userId) == v.end())
             v.push_back(rq->userId);
     }
-    if (!isRejoin) {
+    // 通知其他成员 + 注册 SSRC + 绑定 UDP 地址（首次加入和 rejoin 都需执行）
+    {
         _STRU_MEETING_JOIN_NOTIFY notify;
         notify.meetingId = rq->meetingId;
         notify.userId = rq->userId;
         notify.isCreator = (rq->userId == creatorId);
         strcpy(notify.userName, rq->userName);
-        // 传递 UDP/SSRC 信息给其他成员
         notify.udpPort = rq->udpPort;
         notify.ssrcAudio = rq->ssrcAudio;
         notify.ssrcCameraLow  = rq->ssrcCameraLow;
@@ -852,11 +853,6 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
             printf("[Kernel] SKIP addMemberAddr: udpServer=%d udpPort=%u\n",
                    (m_pUdpServer ? 1 : 0), rq->udpPort);
         }
-
-        // 注意：加入会议时无需显式互订阅。
-        // isSubscribed() 在订阅条目不存在时返回 true（允许全部），
-        // 新成员默认收全部流、已有成员也默认收新成员的流。
-        // 只有当客户端主动发送 SUBSCRIBE_RQ 限定列表后，才启用白名单过滤。
     }
 }
 
@@ -1364,4 +1360,14 @@ void Kernel::dealMeetingSubscribeRq(const char* data, int len, int sockfd)
         printf("[Kernel] SUBSCRIBE meetingId=%d subscriber=%d count=%zu\n",
                rq->meetingId, subscriberId, publisherIds.size());
     }
+}
+
+// 处理心跳 PING：原样回 PONG
+void Kernel::dealHeartbeatPing(const char* data, int len, int sockfd) {
+    if (len < static_cast<int>(sizeof(_STRU_HEARTBEAT_PING))) return;
+    auto* ping = (_STRU_HEARTBEAT_PING*)data;
+    _STRU_HEARTBEAT_PONG pong;
+    pong.userId = ping->userId;
+    pong.meetingId = ping->meetingId;
+    m_pTcpServer->sendData((char*)&pong, sizeof(pong), sockfd);
 }

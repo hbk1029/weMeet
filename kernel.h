@@ -129,6 +129,11 @@ private:
     unsigned short m_screenSeqLow = 0;   // RTP 屏幕共享低层序列号
     unsigned short m_screenSeqHigh = 0;  // RTP 屏幕共享高层序列号
 
+    // 心跳
+    QTimer* m_pHeartbeatTimer = nullptr;
+    int m_heartbeatMissCount = 0;
+    bool m_tcpDisconnected = false;
+
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void cleanLogout();  // 登出公共清理：关窗口/清数据/重建网络
     void cleanupLocalMeeting();   // 统一清理本地会议状态
@@ -144,6 +149,7 @@ private:
     void sendSubscribeRequest(int meetingId, const QVector<int>& publisherIds);  // 订阅请求
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
+    void dealHeartbeatPong(const char* data, int len);      // 心跳 PONG 处理
 
 
 public slots:
@@ -173,6 +179,7 @@ public slots:
     void slot_muteMember(int meetingId, int targetUserId, int isMuted); // 禁言/解除
     void slot_rtcpTick();  // RTCP 定时发送 SR/RR + 自适应码率检查
     void slot_tcpDisconnected();  // TCP 意外断线 → 自动重连
+    void slot_sendHeartbeat();    // 定时发送心跳 PING
     void tryReconnect(int retryCount);  // 异步重连（QTimer 驱动，不阻塞 UI）
 };
 

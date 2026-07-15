@@ -128,8 +128,11 @@ typedef int packType;
 #define _DEF_MEETING_NACK_RQ        (_DEF_PROTOCOL_BASE + 38)
 //订阅请求（客户端 → 服务端，声明要收哪些用户的流）
 #define _DEF_MEETING_SUBSCRIBE_RQ   (_DEF_PROTOCOL_BASE + 39)
+//心跳协议
+#define _DEF_HEARTBEAT_PING          (_DEF_PROTOCOL_BASE + 40)
+#define _DEF_HEARTBEAT_PONG          (_DEF_PROTOCOL_BASE + 41)
 //结构体宏的个数
-#define _DEF_PROTOCOL_COUNT         (42)
+#define _DEF_PROTOCOL_COUNT         (44)
 
 //结构体声明
 //注册请求
@@ -568,3 +571,17 @@ typedef struct _STRU_MEETING_SUBSCRIBE_RQ {
         memset(publisherIds, 0, sizeof(publisherIds));
     }
 }_STRU_MEETING_SUBSCRIBE_RQ;
+
+typedef struct _STRU_HEARTBEAT_PING {
+    packType type;
+    int userId;
+    int meetingId;
+    _STRU_HEARTBEAT_PING() : type(_DEF_HEARTBEAT_PING), userId(0), meetingId(0) {}
+} _STRU_HEARTBEAT_PING;
+
+typedef struct _STRU_HEARTBEAT_PONG {
+    packType type;
+    int userId;
+    int meetingId;
+    _STRU_HEARTBEAT_PONG() : type(_DEF_HEARTBEAT_PONG), userId(0), meetingId(0) {}
+} _STRU_HEARTBEAT_PONG;
