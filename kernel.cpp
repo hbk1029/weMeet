@@ -144,15 +144,17 @@ Kernel::Kernel(QObject *parent) :
             connect(m_pMeetingDlg, &MeetingDialog::sig_meetingEnd, this, &Kernel::slot_meetingEnd);
             connect(m_pMeetingDlg, &MeetingDialog::sig_kickMember, this, &Kernel::slot_kickMember);
             connect(m_pMeetingDlg, &MeetingDialog::sig_muteMember, this, &Kernel::slot_muteMember);
+            connect(m_pMeetingDlg, &MeetingDialog::sig_asrControl, this, &Kernel::slot_asrControl);
+            connect(this, &Kernel::sig_asrNotify, m_pMeetingDlg, &MeetingDialog::onAsrNotify);
 
         }
+        // 音视频同步：先启动会话时钟并注入，再初始化管线（确保采集启动时时钟已就绪）
+        startSessionClock();
+        m_pMeetingDlg->setSessionClock(&m_sessionClock);
         m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
         m_pMeetingDlg->setUserName(m_name);
         // 注入 RTCP 管理器（用于时钟同步）
         if (m_pRtcpManager) m_pMeetingDlg->setRtcpManager(m_pRtcpManager.get());
-        // 音视频同步：传递会话时钟
-        startSessionClock();
-        m_pMeetingDlg->setSessionClock(&m_sessionClock);
         m_pMeetingDlg->show();
     });
 
@@ -171,7 +173,6 @@ Kernel* Kernel::getSingleInstance()
 // 重置所有日志计数器（新会议开始时调用）
 void Kernel::resetLogCounters() {
     m_dispCount      = 0;
-    m_audioRecvCount = 0;
     m_cameraRecvCount = 0;
     m_cameraSkipCount = 0;
     m_rtcpTickCount  = 0;
@@ -502,7 +503,6 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_CHAT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingChatNotify;
     m_protocol[_DEF_USER_CHAT_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealUserChatNotify;
     m_protocol[_DEF_MEETING_MEMBER_INFO - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingMemberInfo;
-    m_protocol[_DEF_MEETING_AUDIO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAudioNotify;
     m_protocol[_DEF_MEETING_VIDEO_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingVideoNotify;
     //会议管理协议
     m_protocol[_DEF_MEETING_KICK_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingKickNotify;
@@ -517,6 +517,7 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRs;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRs;
     m_protocol[_DEF_HEARTBEAT_PONG - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealHeartbeatPong;
+    m_protocol[_DEF_MEETING_ASR_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAsrNotify;
 }
 
 void Kernel::startSessionClock()
@@ -769,7 +770,7 @@ void Kernel::slot_dealData(const char* data, int len)
     packType type = *(int*)data;
     // 仅对高频类型（音频/视频）抽样记录，避免日志爆炸
     m_dispCount++;
-    bool isAV = (type == _DEF_MEETING_AUDIO_RQ || type == _DEF_MEETING_VIDEO_RQ);
+    bool isAV = (type == _DEF_MEETING_VIDEO_RQ);  // 仅视频空帧信令走 TCP
     if (!isAV || m_dispCount <= 3 || m_dispCount % 100 == 0)
         TRACE("DISPATCH #%d type=%d len=%d isAV=%d", m_dispCount, type, len, isAV);
 
@@ -1137,28 +1138,17 @@ bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,
     return true;
 }
 
-void Kernel::slot_meetingAudio(QByteArray data) {
+void Kernel::slot_meetingAudio(QByteArray data, qint64 captureMs) {
     int len = data.size();
     if (m_currentMeetingId == 0 || len <= 0) return;
     if (m_tcpDisconnected) return;  // TCP 断线中，暂停媒体发送
 
-    qint64 captureMs = m_pMeetingDlg->audioCaptureMs();
     unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
     if (sendRtpPacket(data, PT_OPUS, m_audioSeq, audioTs, m_ssrcAudio)) return;
     // UDP 不通时丢弃，禁止回退 TCP（CLAUDE.md 硬性规定）
     static int skipCnt = 0;
     if (++skipCnt % 200 == 1)
         TRACE("AUDIO_UDP_FAIL: frame dropped (skipCnt=%d)", skipCnt);
-}
-
-//处理会议音频接收
-void Kernel::dealMeetingAudioNotify(const char* data, int len) {
-
-    _STRU_MEETING_AUDIO_RQ* rq = (_STRU_MEETING_AUDIO_RQ*)data;
-    m_audioRecvCount++;
-    if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback() && rq->dataLen > 0) {
-        m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(QByteArray(rq->data, rq->dataLen));
-    }
 }
 
 //发送会议视频
@@ -1216,10 +1206,10 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint
           videoSource, layer, data.size());
 }
 
-//处理会议视频接收（根据 videoSource 分流到不同解码器）
+//处理会议视频空帧信令（TCP 信令通道，仅处理停止显示远端视频流的空帧）
 void Kernel::dealMeetingVideoNotify(const char* data, int len)
 {
-
+    Q_UNUSED(len);
     _STRU_MEETING_VIDEO_RQ* rq = (_STRU_MEETING_VIDEO_RQ*)data;
     if (!m_pMeetingDlg) return;
     m_cameraRecvCount++;
@@ -1232,27 +1222,8 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
         }
         return;
     }
-    // 仅处理 H.264 编码帧
-    if (rq->codec != 1) {
-        m_cameraSkipCount++;
-        return;
-    }
-    // 根据 VideoStreamType 分轨
-    if (rq->videoSource == STREAM_SCREEN) {
-        VideoDecoder*dec = m_pMeetingDlg->getScreenDecoder();
-        if (dec) {
-            QByteArray packetData(rq->data, rq->dataLen);
-            dec->slot_decode(packetData, 0);
-        }
-    } else if (rq->userId > 0) {
-        // 摄像头帧：按 userId 创建/获取独立解码器（TCP 降级路径）
-        QString name = m_pMeetingDlg->memberName(rq->userId);
-        VideoDecoder*dec = m_pMeetingDlg->getOrCreateDecoder(rq->userId, name);
-        if (dec) {
-            QByteArray packetData(rq->data, rq->dataLen);
-            dec->slot_decode(packetData, 0);
-        }
-    }
+    // 非空帧：媒体数据已禁止 TCP 降级，丢弃并计数
+    m_cameraSkipCount++;
 }
 
 //处理删除好友回复
@@ -1397,6 +1368,25 @@ void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
     rq.targetUserId = targetUserId;
     rq.isMuted = isMuted;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+}
+
+// ---- ASR 语音识别控制 ----
+void Kernel::slot_asrControl(int meetingId, int action) {
+    qDebug() << __func__ << "meeting=" << meetingId << "action=" << action;
+    _STRU_MEETING_ASR_CONTROL rq;
+    rq.userId = m_myId;
+    rq.meetingId = meetingId;
+    rq.action = action;
+    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+}
+
+// ---- 处理 ASR 状态通知 ----
+void Kernel::dealMeetingAsrNotify(const char* data, int len) {
+    Q_UNUSED(len);
+    _STRU_MEETING_ASR_NOTIFY* notify = (_STRU_MEETING_ASR_NOTIFY*)data;
+    TRACE("ASR_NOTIFY meetingId=%d userId=%d action=%d",
+          notify->meetingId, notify->userId, notify->action);
+    Q_EMIT sig_asrNotify(notify->action);
 }
 
 // ---- 处理被踢通知 ----

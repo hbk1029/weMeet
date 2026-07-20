@@ -42,9 +42,7 @@ public:
     void dealAddFriendRs(const char* data, int len);
     //处理好友请求通知
     void dealFriendRequestNotify(const char* data, int len);
-    //处理音频帧接收
-    void dealMeetingAudioNotify(const char* data, int len);
-    //处理视频帧接收
+    //处理视频空帧信令（停止显示远端视频流，仅通过 TCP 发送）
     void dealMeetingVideoNotify(const char* data, int len);
     //处理创建会议回复
     void dealMeetingCreateRs(const char* data, int len);
@@ -77,6 +75,7 @@ public:
 signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
+    void sig_asrNotify(int action);  // ASR 状态通知：1=START, 0=STOP
 private:
     std::unique_ptr<NetMediator> m_pTcpMediator;
     std::unique_ptr<NetMediator> m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
@@ -120,9 +119,8 @@ private:
     // 可重置计数器（避免 static 导致启停后状态残留）
     int m_dispCount      = 0;  // slot_dealData 分派计数
     int m_rtcpTickCount = 0;  // RTCP 定时器计数
-    int m_audioRecvCount = 0;  // dealMeetingAudioNotify 接收计数
-    int m_cameraRecvCount = 0;  // dealMeetingVideoNotify 接收计数
-    int m_cameraSkipCount = 0;  // dealMeetingVideoNotify 跳过计数
+    int m_cameraRecvCount = 0;  // dealMeetingVideoNotify 空帧信令计数
+    int m_cameraSkipCount = 0;  // dealMeetingVideoNotify 非空帧丢弃计数
     unsigned short m_audioSeq = 0;   // RTP 音频序列号（跨会议重置）
     unsigned short m_cameraSeqLow = 0;   // RTP 摄像头低层序列号
     unsigned short m_cameraSeqHigh = 0;  // RTP 摄像头高层序列号
@@ -150,6 +148,7 @@ private:
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
     void dealHeartbeatPong(const char* data, int len);      // 心跳 PONG 处理
+    void dealMeetingAsrNotify(const char* data, int len);    // ASR 语音识别通知
 
 
 public slots:
@@ -166,7 +165,7 @@ public slots:
     void slot_meetingChat(QString content);
     void slot_openChat(int friendId, const QString& friendName);     // 打开私聊窗口
     void slot_sendUserChat(int friendId, const QString& content);    // 发送私聊消息
-    void slot_meetingAudio(QByteArray data);
+    void slot_meetingAudio(QByteArray data, qint64 captureMs);
     void slot_meetingVideo(QByteArray data, int videoSource, int layer, qint64 captureMs);
     void slot_deleteFriend(int friendId);
     void slot_showFriendRequests();
@@ -180,6 +179,7 @@ public slots:
     void slot_rtcpTick();  // RTCP 定时发送 SR/RR + 自适应码率检查
     void slot_tcpDisconnected();  // TCP 意外断线 → 自动重连
     void slot_sendHeartbeat();    // 定时发送心跳 PING
+    void slot_asrControl(int meetingId, int action);  // ASR 控制请求
     void tryReconnect(int retryCount);  // 异步重连（QTimer 驱动，不阻塞 UI）
 };
 

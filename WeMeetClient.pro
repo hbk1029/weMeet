@@ -4,6 +4,9 @@ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++14 console
 
+# ---- ASR 语音识别 Feature Flag ----
+DEFINES += FEATURE_ASR
+
 # You can make your code fail to compile if it uses deprecated APIs.
 # In order to do so, uncomment the following line.
 #DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000    # disables all the APIs deprecated before Qt 6.0.0
@@ -17,7 +20,8 @@ LIBS += -lWs2_32 \
 
 INCLUDEPATH += $$PWD/audio \
     $$PWD/audio/opus \
-    $$PWD/audio/speex/include
+    $$PWD/audio/speex/include \
+    $$PWD/asr
 INCLUDEPATH += $$PWD/video \
     $$PWD/opencv/include \
     $$PWD/ffmpeg-4.2.2/include \
@@ -75,7 +79,10 @@ SOURCES += \
     recording_files_dialog.cpp \
     stats_collector.cpp \
     chat_dialog.cpp \
-    chat_bubble_delegate.cpp
+    chat_bubble_delegate.cpp \
+    asr/vad_processor.cpp \
+    asr/whisper_engine.cpp \
+    asr/asr_manager.cpp
 
 HEADERS += \
     tracelog.h \
@@ -112,7 +119,11 @@ HEADERS += \
     video/screen_capture.h \
     video/simulcast_encoder.h \
     video/media_recorder.h \
-    stats_collector.h
+    stats_collector.h \
+    asr/ring_buffer.h \
+    asr/vad_processor.h \
+    asr/whisper_engine.h \
+    asr/asr_manager.h
 
 FORMS += \
     add_friend_dialog.ui \

@@ -27,6 +27,9 @@
 #include "video/screen_capture.h"
 #include "video/simulcast_encoder.h"
 #include "video/syncer.h"
+#ifdef FEATURE_ASR
+#include "asr/asr_manager.h"
+#endif
 
 namespace Ui {
 class MeetingDialog;
@@ -76,13 +79,16 @@ public:
     void onRemoteScreenData(int userId);  // 远端屏幕数据到达时记录共享者（屏幕共享互斥）
     void onRemoteMemberLeft(int userId);  // 远端成员离开时清理屏幕共享状态
     QString memberName(int userId) const;
-    qint64 audioCaptureMs()   const { return m_audioCaptureMs.load(std::memory_order_acquire); }
     qint64 cameraCaptureMs()  const { return m_cameraCaptureMs.load(std::memory_order_acquire); }
     qint64 screenCaptureMs()  const { return m_screenCaptureMs.load(std::memory_order_acquire); }
     std::atomic<qint64>* cameraCapturePtr() { return &m_cameraCaptureMs; }
     std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
     // 音视频同步：获取音频播放位置（供视频帧调度）
     qint64 audioPlaybackTimeMs() const;
+    // ASR 状态通知回调（由 Kernel 调用）
+    void onAsrNotify(int action);
+    // SSRC → userId 反向查找
+    int findUserIdBySsrc(unsigned int ssrc) const;
     //移除成员
     void removeMember(int userId);
     //设置成员禁言标识（UI 更新）
@@ -108,13 +114,15 @@ signals:
     //发送聊天消息信号
     void sig_meetingChat(QString content);
     //发送音频帧信号
-    void sig_meetingAudio(QByteArray data);
+    void sig_meetingAudio(QByteArray data, qint64 captureMs);
     //发送视频帧信号（videoSource: 0=摄像头, 1=屏幕共享）
     void sig_videoFrame(QByteArray data, int videoSource, int layer, qint64 captureMs);
     //踢人请求信号（主持人 → Kernel）
     void sig_kickMember(int meetingId, int targetUserId);
     //禁言请求信号（主持人 → Kernel）
     void sig_muteMember(int meetingId, int targetUserId, int isMuted);
+    //ASR 语音识别控制信号（主持人 → Kernel）
+    void sig_asrControl(int meetingId, int action);
 
 private slots:
     // ====== [音频管理] ======
@@ -135,6 +143,9 @@ private slots:
     void slot_memberListContextMenu(const QPoint& pos);
     void slot_kickAction();
     void slot_muteAction();
+#ifdef FEATURE_ASR
+    void slot_asrToggle();
+#endif
 
     // ====== [UI 交互] ======
     void slot_renderTick();
@@ -223,7 +234,6 @@ private:
     RtcpManager* m_pRtcpManager = nullptr;
     std::map<int, unsigned int> m_userAudioSsrc;   // userId → audio SSRC
     std::map<int, unsigned int> m_userScreenSsrc;  // userId → screen SSRC
-    std::atomic<qint64> m_audioCaptureMs{0};
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
     // 视频帧暂存队列
@@ -258,6 +268,10 @@ private:
     static constexpr int REMOTE_AUDIO_TIMEOUT_MS = 500;
     // 音频 DSP
     std::unique_ptr<AudioDsp> m_pAudioDsp;
+#ifdef FEATURE_ASR
+    std::unique_ptr<AsrManager> m_pAsrManager;
+    bool m_asrActive = false;
+#endif
 protected:
     void closeEvent(QCloseEvent* event) override;
 };

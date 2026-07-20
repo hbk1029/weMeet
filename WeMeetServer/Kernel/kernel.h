@@ -94,6 +94,7 @@ public:
     void dealMeetingNackRq(const char* data, int len, int sockfd);     // NACK 丢包重传转发
     void dealMeetingSubscribeRq(const char* data, int len, int sockfd); // 订阅请求
     void dealHeartbeatPing(const char* data, int len, int sockfd);
+    void dealMeetingAsrControl(const char* data, int len, int sockfd);  // ASR 语音识别控制
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 

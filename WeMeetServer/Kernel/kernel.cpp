@@ -56,6 +56,7 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_NACK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingNackRq;
     m_protocol[_DEF_MEETING_SUBSCRIBE_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingSubscribeRq;
     m_protocol[_DEF_HEARTBEAT_PING - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealHeartbeatPing;
+    m_protocol[_DEF_MEETING_ASR_CONTROL - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAsrControl;
 }
 
 bool Kernel::startServer() {
@@ -1178,6 +1179,24 @@ void Kernel::dealMeetingMuteRq(const char* data, int len, int sockfd) {
     muteNotify.userId = rq->targetUserId;
     muteNotify.isMuted = rq->isMuted;
     broadcastToMeeting(rq->meetingId, (char*)&muteNotify, sizeof(muteNotify), -1);
+}
+
+// ASR 语音识别控制（主持人 → 服务端 → 广播全员）
+void Kernel::dealMeetingAsrControl(const char* data, int len, int sockfd) {
+    (void)len;
+    _STRU_MEETING_ASR_CONTROL* rq = (_STRU_MEETING_ASR_CONTROL*)data;
+    cout << __func__ << " userId=" << rq->userId << " meetingId=" << rq->meetingId
+         << " action=" << rq->action << endl;
+
+    // 验证操作者是否为主持人
+    if (!isMeetingCreator(rq->meetingId, rq->userId)) return;
+
+    // 广播 ASR 状态通知给全体成员
+    _STRU_MEETING_ASR_NOTIFY notify;
+    notify.meetingId = rq->meetingId;
+    notify.userId = rq->userId;
+    notify.action = rq->action;
+    broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
 }
 
 //处理获取好友请求列表

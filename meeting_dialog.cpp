@@ -25,6 +25,9 @@
 #include <QComboBox>
 #include <QDir>
 #include "video/media_recorder.h"
+#ifdef FEATURE_ASR
+#include "asr/asr_manager.h"
+#endif
 
 using namespace std;
 
@@ -54,6 +57,10 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     connect(ui->pb_microphone, &QPushButton::clicked, this, &MeetingDialog::slot_handleAudio);
     connect(ui->pb_camera, &QPushButton::clicked, this, &MeetingDialog::slot_handleCamera);
     connect(ui->pb_screenShare, &QPushButton::clicked, this, &MeetingDialog::slot_handleScreen);
+#ifdef FEATURE_ASR
+    connect(ui->pb_asr, &QPushButton::clicked, this, &MeetingDialog::slot_asrToggle);
+    ui->pb_asr->setVisible(false);  // 仅主持人可见
+#endif
 
     // ---- 聊天输入 ----
     ui->pb_send->setAutoDefault(false);
@@ -216,6 +223,7 @@ void MeetingDialog::startScreen()
 {
     m_isScreenOn = true;
 
+    m_pScreenCapture->setCaptureClock(screenCapturePtr(), m_pSessionClock);
     m_pScreenCapture->slot_start();
     updateScreenLayout();
 
@@ -351,6 +359,47 @@ void MeetingDialog::on_pb_playRecording_clicked()
     RecordingFilesDialog dlg(recordsDir, this);
     dlg.exec();
 }
+
+#ifdef FEATURE_ASR
+void MeetingDialog::slot_asrToggle()
+{
+    int action = m_asrActive ? _DEF_ASR_ACTION_STOP : _DEF_ASR_ACTION_START;
+    Q_EMIT sig_asrControl(m_meetingId, action);
+    // 按钮状态等 onAsrNotify 服务端确认后再更新
+}
+
+void MeetingDialog::onAsrNotify(int action)
+{
+    m_asrActive = (action == _DEF_ASR_ACTION_START);
+    ui->pb_asr->setText(m_asrActive ? QString::fromUtf8("停止识别") : QString::fromUtf8("语音识别"));
+    ui->pb_asr->setProperty("asrActive", m_asrActive);
+    ui->pb_asr->style()->unpolish(ui->pb_asr);
+    ui->pb_asr->style()->polish(ui->pb_asr);
+
+    if (m_asrActive) {
+        if (!m_pAsrManager) {
+            m_pAsrManager = std::make_unique<AsrManager>(this);
+            connect(m_pAsrManager.get(), &AsrManager::sig_asrResultText, this,
+                    [this](const QString& json) {
+                appendSystemMsg(QString::fromUtf8("[语音识别] ") + json);
+            });
+        }
+        m_pAsrManager->start();
+    } else {
+        if (m_pAsrManager) {
+            m_pAsrManager->stop();
+        }
+    }
+}
+
+int MeetingDialog::findUserIdBySsrc(unsigned int ssrc) const
+{
+    for (auto it = m_userAudioSsrc.begin(); it != m_userAudioSsrc.end(); ++it) {
+        if (it->second == ssrc) return it->first;
+    }
+    return 0;
+}
+#endif
 
 void MeetingDialog::slot_recordTimerTick()
 {
@@ -755,6 +804,7 @@ void MeetingDialog::setSessionClock(QElapsedTimer* pClock)
     m_pSessionClock = pClock;
     if (m_pCameraCapture)       m_pCameraCapture->setCaptureClock(cameraCapturePtr(), pClock);
     if (m_pScreenCapture)     m_pScreenCapture->setCaptureClock(screenCapturePtr(), pClock);
+    if (m_pAudioCapture)      m_pAudioCapture->setSessionClock(pClock);
 }
 
 qint64 MeetingDialog::audioPlaybackTimeMs() const
@@ -782,6 +832,11 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_elapsedSec = 0;
     ui->lb_timer->setText("00:00");
     m_remoteAudioBufs.clear();
+#ifdef FEATURE_ASR
+    m_asrActive = false;
+    ui->pb_asr->setText(QString::fromUtf8("语音识别"));
+    ui->pb_asr->setVisible(isCreator);
+#endif
 
     initAudioPipe();
     initCameraPipe();
@@ -808,6 +863,7 @@ void MeetingDialog::initAudioPipe()
 
     TRACE("AUDIO_PIPE init start");
     m_pAudioCapture = make_unique<AudioCapture>(this);
+    if (m_pSessionClock) m_pAudioCapture->setSessionClock(m_pSessionClock);
     bool capOk = m_pAudioCapture->init();
     TRACE("AUDIO_PIPE capture init=%d", capOk);
     m_pAudioPlayer = make_unique<AudioPlayback>(this);
@@ -828,18 +884,25 @@ void MeetingDialog::initAudioPipe()
 
     // 音频采集→DSP处理→编码/混音（DSP在信号链中插入，AEC+降噪+AGC）
     connect(m_pAudioCapture.get(), &AudioCapture::sig_audioFrame, this,
-            [this](QByteArray frame) {
+            [this](QByteArray frame, qint64 captureMs) {
         // 仅处理标准 1920 字节帧（960 samples × 1ch × 16bit），跳过异常大小
         if (frame.size() != AudioCapture::FRAME_BYTES) return;
         if (m_pAudioDsp) {
             m_pAudioDsp->processCapture(reinterpret_cast<spx_int16_t*>(frame.data()));
         }
-        m_pAudioEncoder->encode(frame);
+        m_pAudioEncoder->encode(frame, captureMs);
         mixAudioFrames(frame);
+#ifdef FEATURE_ASR
+        if (m_pAsrManager && m_pAsrManager->isRunning()) {
+            m_pAsrManager->feedLocalPcm(
+                reinterpret_cast<const int16_t*>(frame.constData()),
+                frame.size() / sizeof(int16_t));
+        }
+#endif
     });
     connect(m_pAudioEncoder.get(), &AudioEncoder::sig_encodedData, this,
-            [this](QByteArray data) {
-        if (!m_isSelfOff) Q_EMIT sig_meetingAudio(data);
+            [this](QByteArray data, qint64 captureMs) {
+        if (!m_isSelfOff) Q_EMIT sig_meetingAudio(data, captureMs);
     });
     if (m_pAudioPlayer) {
         connect(m_pAudioPlayer.get(), &AudioPlayback::sig_remotePcmForMix, this,
@@ -847,6 +910,16 @@ void MeetingDialog::initAudioPipe()
             auto& buf = m_remoteAudioBufs[ssrc];
             buf.pcm = data;
             buf.lastUpdateMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
+#ifdef FEATURE_ASR
+            if (m_pAsrManager && m_pAsrManager->isRunning()) {
+                int userId = findUserIdBySsrc(ssrc);
+                if (userId > 0) {
+                    m_pAsrManager->feedRemotePcm(
+                        reinterpret_cast<const int16_t*>(data.constData()),
+                        data.size() / sizeof(int16_t), ssrc, userId);
+                }
+            }
+#endif
         });
     }
 
@@ -1200,8 +1273,16 @@ void MeetingDialog::shutdownMedia()
     // 5. 断开 RTCP 引用
     m_pRtcpManager = nullptr;
 
-    // 6. 释放 Qt 父子树持有的渲染器——unique_ptr 放弃所有权，避免析构时 double-delete
+    // 6. 释放 Qt 父子树持有的渲染器
     if (m_pMainRenderer) m_pMainRenderer.release();
+
+#ifdef FEATURE_ASR
+    // 7. 停止 ASR
+    if (m_pAsrManager) {
+        m_pAsrManager->stop();
+        m_pAsrManager.reset();
+    }
+#endif
 }
 
 void MeetingDialog::addCardToLayout(QWidget* card)
