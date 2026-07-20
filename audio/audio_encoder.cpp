@@ -28,7 +28,7 @@ bool AudioEncoder::init(int sampleRate, int samples, int channels, int bitrate)
     return true;
 }
 
-void AudioEncoder::encode(QByteArray frame)
+void AudioEncoder::encode(QByteArray frame, qint64 captureMs)
 {
     if (!m_pEncoder) return;
     if (frame.size() < m_samples * 2) return;
@@ -46,7 +46,7 @@ void AudioEncoder::encode(QByteArray frame)
     static int cnt = 0;
     if (++cnt % 50 == 0)
         TRACE("AUDIO_ENC ok #%d bytes=%d", cnt, bytes);
-    Q_EMIT sig_encodedData(m_buffer.left(bytes));
+    Q_EMIT sig_encodedData(m_buffer.left(bytes), captureMs);
 }
 
 void AudioEncoder::destroy()

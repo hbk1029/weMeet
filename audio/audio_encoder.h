@@ -13,7 +13,7 @@ public:
     explicit AudioEncoder(QObject *parent = nullptr);
     ~AudioEncoder();
     bool init(int sampleRate, int samples, int channels = 1, int bitrate = 32000);
-    void encode(QByteArray frame);
+    void encode(QByteArray frame, qint64 captureMs = 0);
     void destroy();
 
     static constexpr int BUFFER_SIZE   = 4096;
@@ -27,7 +27,7 @@ private:
     QByteArray m_buffer;
 
 signals:
-    void sig_encodedData(QByteArray data);
+    void sig_encodedData(QByteArray data, qint64 captureMs);
 };
 
 #endif // AUDIO_ENCODER_H

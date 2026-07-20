@@ -27,7 +27,7 @@ public:
     void setAudioQueue(int depth) { m_audioQueueDepth = depth; }
 
 public slots:
-    void countSentAudio(const QByteArray& data);
+    void countSentAudio(const QByteArray& data, qint64 captureMs);
     void countReceivedAudio(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/);
     void countSentVideo(const QByteArray& data, int videoSource);
     void countCameraFrame(QImage /*frame*/);

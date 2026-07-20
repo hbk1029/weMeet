@@ -42,7 +42,7 @@ void StatsCollector::stop()
 
 // ──── 信号计数槽 ────
 
-void StatsCollector::countSentAudio(const QByteArray& data)
+void StatsCollector::countSentAudio(const QByteArray& data, qint64 /*captureMs*/)
 {
     m_audioSent.packets++;
     m_audioSent.bytes += data.size();

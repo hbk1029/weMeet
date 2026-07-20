@@ -3,6 +3,8 @@
 
 #include <QObject>
 #include <QByteArray>
+#include <QElapsedTimer>
+#include <atomic>
 extern "C" {
 #include <SDL_audio.h>
 }
@@ -23,16 +25,18 @@ public:
 
     void start();
     void stop();
+    void setSessionClock(QElapsedTimer* pClock) { m_pClock.store(pClock, std::memory_order_release); }
 
 private:
     SDL_AudioDeviceID m_device;
     QByteArray m_buffer;
     bool m_running;
+    std::atomic<QElapsedTimer*> m_pClock{nullptr};
 
     static void SDLCALL audioCallback(void* userdata, Uint8* stream, int len);
 
 signals:
-    void sig_audioFrame(QByteArray frame);
+    void sig_audioFrame(QByteArray frame, qint64 captureMs);
 };
 
 #endif // AUDIO_CAPTURE_H

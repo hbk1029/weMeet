@@ -68,8 +68,11 @@ void AudioCapture::audioCallback(void* userdata, Uint8* stream, int len)
     if (len < FRAME_BYTES) return;
 
     auto* self = static_cast<AudioCapture*>(userdata);
+    qint64 captureMs = 0;
+    auto* clock = self->m_pClock.load(std::memory_order_acquire);
+    if (clock) captureMs = clock->elapsed();
     memcpy(self->m_buffer.data(), stream, FRAME_BYTES);
-    Q_EMIT self->sig_audioFrame(QByteArray(self->m_buffer.data(), FRAME_BYTES));
+    Q_EMIT self->sig_audioFrame(QByteArray(self->m_buffer.data(), FRAME_BYTES), captureMs);
 }
 
 void AudioCapture::start()
