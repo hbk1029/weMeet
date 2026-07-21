@@ -6,6 +6,8 @@ CONFIG += c++14 console
 
 # ---- ASR 语音识别 Feature Flag ----
 DEFINES += FEATURE_ASR
+# ---- Last-N 视频解码策略 Feature Flag ----
+DEFINES += FEATURE_LAST_N
 
 # You can make your code fail to compile if it uses deprecated APIs.
 # In order to do so, uncomment the following line.
@@ -21,7 +23,8 @@ LIBS += -lWs2_32 \
 INCLUDEPATH += $$PWD/audio \
     $$PWD/audio/opus \
     $$PWD/audio/speex/include \
-    $$PWD/asr
+    $$PWD/asr \
+    $$PWD/asr/whisper
 INCLUDEPATH += $$PWD/video \
     $$PWD/opencv/include \
     $$PWD/ffmpeg-4.2.2/include \
@@ -43,7 +46,11 @@ LIBS += $$PWD/SDL2-2.0.10/lib/x86/SDL2.lib \
     $$PWD/ffmpeg-4.2.2/lib/libavutil.dll.a \
     $$PWD/ffmpeg-4.2.2/lib/libpostproc.dll.a \
     $$PWD/ffmpeg-4.2.2/lib/libswresample.dll.a \
-    $$PWD/ffmpeg-4.2.2/lib/libswscale.dll.a
+    $$PWD/ffmpeg-4.2.2/lib/libswscale.dll.a \
+    $$PWD/asr/whisper/libwhisper.dll.a \
+    $$PWD/asr/whisper/libggml.dll.a \
+    $$PWD/asr/whisper/libggml-base.dll.a \
+    $$PWD/asr/whisper/libggml-cpu.dll.a
 
 SOURCES += \
     tracelog.cpp \

@@ -6,7 +6,7 @@
 #include <QtGlobal>
 #include "network/rtcp_manager.h"
 
-class Syncer {
+class AVSyncer {
 public:
     enum Action { Render, Enqueue, Drop };
 
@@ -36,7 +36,7 @@ private:
 
 // decide() 的实现在头文件中（inline），因为只被一个 .cpp 包含：
 
-inline Syncer::Action Syncer::decide(unsigned int videoSsrc, unsigned int audioSsrc,
+inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int audioSsrc,
                                      qint64 captureMs, bool isScreen)
 {
     // 无时间戳 → 直接渲染
@@ -63,7 +63,9 @@ inline Syncer::Action Syncer::decide(unsigned int videoSsrc, unsigned int audioS
     qint64 bufMs = m_getBufMs ? m_getBufMs() : 0;
     qint64 offset;
 
-    // 优先 NTP 映射 → 接收端时钟域，对称窗口
+    // NTP 时钟域映射：将发送端 captureMs 转换到接收端本地时间
+    // 注意：audioTime 通过 senderToReceiverMs 时会叠加同一发送端的时钟偏移，
+    // 当 audioSsrc==videoSsrc 时偏移量抵消，等价于 captureMs - audioTime 直减
     if (m_pRtcp && audioSsrc && videoSsrc) {
         qint64 audioArrival = m_pRtcp->senderToReceiverMs(audioSsrc, audioTime);
         qint64 videoArrival = m_pRtcp->senderToReceiverMs(videoSsrc, captureMs);
@@ -97,7 +99,7 @@ inline Syncer::Action Syncer::decide(unsigned int videoSsrc, unsigned int audioS
     return Drop;
 }
 
-inline void Syncer::resetDrops(unsigned int videoSsrc)
+inline void AVSyncer::resetDrops(unsigned int videoSsrc)
 {
     m_consecutiveDrops.erase(videoSsrc);
 }

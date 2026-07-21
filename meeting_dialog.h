@@ -45,6 +45,9 @@ struct MemberDecoderInfo {
     QLabel*         pNameLabel = nullptr;
     QImage          heldImg;          // AV 同步暂存帧
     qint64          heldMs   = 0;     // 暂存帧 captureMs
+#ifdef FEATURE_LAST_N
+    bool            isFrozen  = false; // Last-N 冻结态：解码器已销毁，卡片保留静态快照
+#endif
 };
 
 class MeetingDialog : public QWidget
@@ -87,6 +90,13 @@ public:
     qint64 audioPlaybackTimeMs() const;
     // ASR 状态通知回调（由 Kernel 调用）
     void onAsrNotify(int action);
+#ifdef FEATURE_LAST_N
+    // Last-N 视频解码策略：只对最近讲话的前 N 人解码视频，其余定格最后一帧
+    void recordSpeechActivity(int userId);
+    void applyLastN();
+    void freezeDecoder(int userId);
+    void unfreezeDecoderIfNeeded(int userId);
+#endif
     // SSRC → userId 反向查找
     int findUserIdBySsrc(unsigned int ssrc) const;
     //移除成员
@@ -123,6 +133,8 @@ signals:
     void sig_muteMember(int meetingId, int targetUserId, int isMuted);
     //ASR 语音识别控制信号（主持人 → Kernel）
     void sig_asrControl(int meetingId, int action);
+    // 请求远端发送 IDR 关键帧（AVSync 连续丢帧 / Last-N 解冻 → Kernel → TCP）
+    void sig_requestRemoteIdr(int targetUserId, int videoSource);
 
 private slots:
     // ====== [音频管理] ======
@@ -146,9 +158,10 @@ private slots:
 #ifdef FEATURE_ASR
     void slot_asrToggle();
 #endif
-
-    // ====== [UI 交互] ======
-    void slot_renderTick();
+#ifdef FEATURE_LAST_N
+    void slot_lastNThrottle();   // 节流定时器触发 applyLastN
+    void slot_pinMember();       // 右键菜单：固定/取消固定画面
+#endif
 
     // 音频混合：本地 + 所有远端 PCM → MediaRecorder（信号直连）
     void mixAudioFrames(QByteArray localPcm);
@@ -236,28 +249,16 @@ private:
     std::map<int, unsigned int> m_userScreenSsrc;  // userId → screen SSRC
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
-    // 视频帧暂存队列
-    struct PendingFrame {
-        QImage img;
-        qint64 captureMs = 0;
-        qint64 queuedAt   = 0;
-        unsigned int ssrc = 0;
-        bool isScreen     = false;
-    };
-    std::deque<PendingFrame> m_pendingFrames;
-    static constexpr size_t MAX_PENDING_FRAMES = 12;
-    static constexpr int PENDING_TIMEOUT_MS = 1000;
-    Syncer m_syncer;
-    // 渲染节拍器
-    QTimer* m_renderTimer = nullptr;
-    QElapsedTimer m_renderClock;
+    AVSyncer m_avSyncer;                          // 音视频同步决策器（per-stream 音频主时钟追帧）
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）
     QTimer* m_pFrameTimer = nullptr;  // 录帧定时器（25fps）
     int m_recordSec;
-    QImage m_screenFrame;   // 屏幕快照
-    QImage m_localFrame;    // 本地摄像头快照
+    QImage m_screenFrame;         // 屏幕快照
+    QImage m_screenFrameHolder;   // 音画同步：屏幕共享暂存帧
+    qint64 m_screenHolderMs = 0;  // 暂存帧 captureMs
+    QImage m_localFrame;          // 本地摄像头快照
     std::map<int, QImage> m_remoteFrames;  // 远端摄像头快照
     // 远端音频缓冲
     struct RemoteAudioBuf {
@@ -271,6 +272,16 @@ private:
 #ifdef FEATURE_ASR
     std::unique_ptr<AsrManager> m_pAsrManager;
     bool m_asrActive = false;
+#endif
+#ifdef FEATURE_LAST_N
+    // ──── Last-N 视频解码策略 ────
+    static constexpr int LAST_N_MAX               = 4;     // 最多解码 N 路视频
+    static constexpr int LAST_N_THROTTLE_MS       = 500;   // 排序节流间隔
+    static constexpr int LAST_N_SILENCE_FREEZE_MS = 10000; // 静默超时冻结解码器
+    static constexpr int LAST_N_CLEANUP_MS        = 60000; // 超时清理语音记录
+    std::map<int, qint64> m_lastSpeechMs;                  // userId → 最后说话时间
+    std::set<int>  m_pinnedUsers;                          // 用户固定的 userId（不受淘汰）
+    QTimer*        m_pLastNTimer = nullptr;                // 500ms 定时触发 applyLastN
 #endif
 protected:
     void closeEvent(QCloseEvent* event) override;

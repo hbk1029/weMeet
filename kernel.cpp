@@ -146,6 +146,18 @@ Kernel::Kernel(QObject *parent) :
             connect(m_pMeetingDlg, &MeetingDialog::sig_muteMember, this, &Kernel::slot_muteMember);
             connect(m_pMeetingDlg, &MeetingDialog::sig_asrControl, this, &Kernel::slot_asrControl);
             connect(this, &Kernel::sig_asrNotify, m_pMeetingDlg, &MeetingDialog::onAsrNotify);
+            // AVSync 连续丢帧 / Last-N 解冻 → 请求远端发送 IDR 关键帧
+            connect(m_pMeetingDlg, &MeetingDialog::sig_requestRemoteIdr, this,
+                    [this](int targetUserId, int videoSource) {
+                if (!m_pTcpMediator || m_currentMeetingId == 0) return;
+                _STRU_MEETING_IDR_REQUEST req{};
+                req.type = _DEF_MEETING_IDR_REQUEST;
+                req.meetingId = m_currentMeetingId;
+                req.targetUserId = targetUserId;
+                req.videoSource = videoSource;
+                m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+                TRACE("IDR_REQ remote targetUserId=%d videoSource=%d", targetUserId, videoSource);
+            });
 
         }
         // 音视频同步：先启动会话时钟并注入，再初始化管线（确保采集启动时时钟已就绪）
@@ -1372,7 +1384,7 @@ void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
 
 // ---- ASR 语音识别控制 ----
 void Kernel::slot_asrControl(int meetingId, int action) {
-    qDebug() << __func__ << "meeting=" << meetingId << "action=" << action;
+    TRACE("ASR_KERNEL sending control meeting=%d action=%d", meetingId, action);
     _STRU_MEETING_ASR_CONTROL rq;
     rq.userId = m_myId;
     rq.meetingId = meetingId;
@@ -1384,7 +1396,7 @@ void Kernel::slot_asrControl(int meetingId, int action) {
 void Kernel::dealMeetingAsrNotify(const char* data, int len) {
     Q_UNUSED(len);
     _STRU_MEETING_ASR_NOTIFY* notify = (_STRU_MEETING_ASR_NOTIFY*)data;
-    TRACE("ASR_NOTIFY meetingId=%d userId=%d action=%d",
+    TRACE("ASR_KERNEL recv notify meeting=%d from=%d action=%d",
           notify->meetingId, notify->userId, notify->action);
     Q_EMIT sig_asrNotify(notify->action);
 }

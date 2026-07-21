@@ -96,9 +96,11 @@ MeetingDialog::MeetingDialog(QWidget *parent)
 MeetingDialog::~MeetingDialog()
 {
     if (m_pTimer)       m_pTimer->stop();
-    if (m_renderTimer)  m_renderTimer->stop();
     if (m_pRecordTimer) m_pRecordTimer->stop();
     if (m_pFrameTimer)   m_pFrameTimer->stop();
+#ifdef FEATURE_LAST_N
+    if (m_pLastNTimer)  m_pLastNTimer->stop();
+#endif
 
     if (m_pMediaRecorder) {
         if (m_pMediaRecorder->isRecording()) {
@@ -183,7 +185,6 @@ void MeetingDialog::stopCamera()
 {
     m_pCameraCapture.reset();
 
-    m_pendingFrames.clear();
     m_pMainRenderer->slot_clear();
     destroyLocalCard();
 
@@ -363,9 +364,9 @@ void MeetingDialog::on_pb_playRecording_clicked()
 #ifdef FEATURE_ASR
 void MeetingDialog::slot_asrToggle()
 {
+    TRACE("ASR_BTN clicked, active=%d meeting=%d", (int)m_asrActive, m_meetingId);
     int action = m_asrActive ? _DEF_ASR_ACTION_STOP : _DEF_ASR_ACTION_START;
     Q_EMIT sig_asrControl(m_meetingId, action);
-    // 按钮状态等 onAsrNotify 服务端确认后再更新
 }
 
 void MeetingDialog::onAsrNotify(int action)
@@ -379,18 +380,22 @@ void MeetingDialog::onAsrNotify(int action)
     if (m_asrActive) {
         if (!m_pAsrManager) {
             m_pAsrManager = std::make_unique<AsrManager>(this);
-            connect(m_pAsrManager.get(), &AsrManager::sig_asrResultText, this,
-                    [this](const QString& json) {
-                appendSystemMsg(QString::fromUtf8("[语音识别] ") + json);
+            connect(m_pAsrManager.get(), &AsrManager::sig_resultReady, this,
+                    [this](int userId, const QString& text) {
+                appendSystemMsg(QString::fromUtf8("[语音识别] 用户%1: %2")
+                                .arg(userId).arg(text));
             });
         }
-        m_pAsrManager->start();
+        QString modelPath = QCoreApplication::applicationDirPath()
+                            + "/models/ggml-tiny.bin";
+        m_pAsrManager->start(modelPath);
     } else {
         if (m_pAsrManager) {
             m_pAsrManager->stop();
         }
     }
 }
+#endif  // FEATURE_ASR
 
 int MeetingDialog::findUserIdBySsrc(unsigned int ssrc) const
 {
@@ -399,7 +404,6 @@ int MeetingDialog::findUserIdBySsrc(unsigned int ssrc) const
     }
     return 0;
 }
-#endif
 
 void MeetingDialog::slot_recordTimerTick()
 {
@@ -442,6 +446,12 @@ void MeetingDialog::slot_memberListContextMenu(const QPoint& pos)
     QAction* muteAction = menu.addAction(isMuted
         ? QString::fromUtf8("解除禁言") : QString::fromUtf8("禁言"));
     connect(muteAction, &QAction::triggered, this, &MeetingDialog::slot_muteAction);
+#ifdef FEATURE_LAST_N
+    bool isPinned = m_pinnedUsers.count(userId) > 0;
+    QAction* pinAction = menu.addAction(isPinned
+        ? QString::fromUtf8("取消固定画面") : QString::fromUtf8("固定画面"));
+    connect(pinAction, &QAction::triggered, this, &MeetingDialog::slot_pinMember);
+#endif
 
     menu.exec(ui->lw_memberList->viewport()->mapToGlobal(pos));
 }
@@ -519,6 +529,12 @@ void MeetingDialog::removeMember(int userId)
     m_mapUserIdToItem.erase(userId);
     m_mapMemberIsCreator.erase(userId);
     m_mutedUserIds.erase(userId);
+    m_userAudioSsrc.erase(userId);
+    m_userScreenSsrc.erase(userId);
+#ifdef FEATURE_LAST_N
+    m_lastSpeechMs.erase(userId);
+    m_pinnedUsers.erase(userId);
+#endif
 
     destroyDecoder(userId);
     adjustBitrateForMemberCount();
@@ -577,7 +593,6 @@ void MeetingDialog::setMutedByHost(bool muted)
 void MeetingDialog::clearRemoteCameraVideo()
 {
     destroyAllDecoders();
-    m_pendingFrames.clear();
     if (!m_hasRemoteScreen && m_pMainRenderer)
         m_pMainRenderer->slot_clear();
     TRACE("VIDEO clearRemoteCameraVideo DONE");
@@ -586,7 +601,6 @@ void MeetingDialog::clearRemoteCameraVideo()
 void MeetingDialog::clearRemoteCameraVideo(int userId)
 {
     destroyDecoder(userId);
-    m_pendingFrames.clear();
     if (!m_hasRemoteScreen && m_userDecoders.empty() && m_pMainRenderer)
         m_pMainRenderer->slot_clear();
     TRACE("VIDEO clearRemoteCameraVideo userId=%d DONE", userId);
@@ -678,39 +692,6 @@ void MeetingDialog::appendChatMsg(int userId, QString userName, QString content)
 // =========================================================================
 // [UI 交互]
 // =========================================================================
-
-void MeetingDialog::slot_renderTick()
-{
-    if (m_pendingFrames.empty()) return;
-
-    qint64 now = m_renderClock.elapsed();
-    unsigned int audioSsrc = m_userAudioSsrc.empty() ? 0 : m_userAudioSsrc.begin()->second;
-
-    auto it = m_pendingFrames.begin();
-    while (it != m_pendingFrames.end()) {
-        // 超时丢弃
-        if (now - it->queuedAt > PENDING_TIMEOUT_MS) {
-            it = m_pendingFrames.erase(it);
-            continue;
-        }
-
-        Syncer::Action action = m_syncer.decide(it->ssrc, audioSsrc, it->captureMs, it->isScreen);
-
-        if (action == Syncer::Render) {
-            if (it->isScreen) {
-                m_pMainRenderer->slot_setFrame(OpenGLRenderer::fromQImage(it->img),
-                                               it->img.width(), it->img.height(), it->captureMs);
-                m_screenFrame = it->img.copy();
-            }
-            m_syncer.resetDrops(it->ssrc);
-            it = m_pendingFrames.erase(it);
-        } else if (action == Syncer::Drop) {
-            it = m_pendingFrames.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
 
 // =========================================================================
 // 音频混合 & 视频录制
@@ -832,6 +813,10 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     m_elapsedSec = 0;
     ui->lb_timer->setText("00:00");
     m_remoteAudioBufs.clear();
+#ifdef FEATURE_LAST_N
+    m_lastSpeechMs.clear();
+    m_pinnedUsers.clear();
+#endif
 #ifdef FEATURE_ASR
     m_asrActive = false;
     ui->pb_asr->setText(QString::fromUtf8("语音识别"));
@@ -920,6 +905,10 @@ void MeetingDialog::initAudioPipe()
                 }
             }
 #endif
+#ifdef FEATURE_LAST_N
+            int userId = findUserIdBySsrc(ssrc);
+            if (userId > 0) recordSpeechActivity(userId);
+#endif
         });
     }
 
@@ -955,7 +944,7 @@ void MeetingDialog::initCameraPipe()
     m_remoteScreenSharerName.clear();
     m_remoteScreenStopped = false;
 
-    // 远端屏幕共享解码帧 → 渲染（含屏幕共享互斥：首帧到达时抢占）
+    // 远端屏幕共享解码帧 → 音画同步决策 → 渲染（含屏幕共享互斥）
     connect(m_pScreenDecoder.get(), &VideoDecoder::sig_decodedData, this,
             [this](QImage img, qint64 captureMs) {
         static int scrFrameCnt = 0;
@@ -982,6 +971,34 @@ void MeetingDialog::initCameraPipe()
                 "QPushButton { background: #E5E6EB; color: #999; border-radius: 8px; font-size: 14px;"
                 "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }");
         }
+
+        // 音画同步：查找屏幕共享者的 audioSsrc 做时钟域映射
+        int screenUserId = 0;
+        for (const auto& kv : m_userScreenSsrc) { screenUserId = kv.first; break; }
+        if (screenUserId > 0 && m_pRtcpManager) {
+            auto ssrcIt = m_userAudioSsrc.find(screenUserId);
+            if (ssrcIt != m_userAudioSsrc.end()) {
+                unsigned int audioSsrc = ssrcIt->second;
+                AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, true);
+                if (act == AVSyncer::Enqueue) {
+                    m_screenFrameHolder = img;         // 暂存一帧等音频追上
+                    m_screenHolderMs    = captureMs;
+                    return;
+                }
+                if (act == AVSyncer::Drop) {
+                    if (m_screenHolderMs > 0 && !m_screenFrameHolder.isNull()) {
+                        m_pMainRenderer->slot_setFrame(
+                            OpenGLRenderer::fromQImage(m_screenFrameHolder),
+                            m_screenFrameHolder.width(), m_screenFrameHolder.height(),
+                            m_screenHolderMs);
+                        m_screenHolderMs = 0;
+                    }
+                    return;
+                }
+                m_screenHolderMs = 0;
+            }
+        }
+
         m_pMainRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
                                        img.width(), img.height(), captureMs);
         m_screenFrame = img.copy();
@@ -1120,20 +1137,26 @@ void MeetingDialog::initMeetingLayout()
 
     m_pTimer->start(1000);
 
-    m_renderTimer = new QTimer(this);
-    connect(m_renderTimer, &QTimer::timeout, this, &MeetingDialog::slot_renderTick);
-    m_renderTimer->start(33);
-    m_renderClock.start();
-
-    m_syncer.setAudioClock([this]() { return audioPlaybackTimeMs(); });
-    m_syncer.setBufferTime([this]() {
+    m_avSyncer.setAudioClock([this]() { return audioPlaybackTimeMs(); });
+    m_avSyncer.setBufferTime([this]() {
         return m_pAudioPlayer ? m_pAudioPlayer->bufferTimeMs() : 0;
     });
-    m_syncer.setRtcpManager(m_pRtcpManager);
-    m_syncer.setIdrCallback([this](unsigned int /*ssrc*/, bool isScreen) {
-        if (isScreen) requestKeyFrame(1);
-        else          requestKeyFrame(0);
+    m_avSyncer.setRtcpManager(m_pRtcpManager);
+    m_avSyncer.setIdrCallback([this](unsigned int audioSsrc, bool isScreen) {
+        // 连续丢帧 → 反向查 userId → 请求远端发送 IDR（非本地编码器）
+        for (const auto& kv : m_userAudioSsrc) {
+            if (kv.second == audioSsrc) {
+                Q_EMIT sig_requestRemoteIdr(kv.first, isScreen ? 1 : 0);
+                break;
+            }
+        }
     });
+
+#ifdef FEATURE_LAST_N
+    m_pLastNTimer = new QTimer(this);
+    connect(m_pLastNTimer, &QTimer::timeout, this, &MeetingDialog::slot_lastNThrottle);
+    m_pLastNTimer->start(LAST_N_THROTTLE_MS);
+#endif
 }
 
 // ---- 多人摄像头：按 userId 创建/销毁解码器+卡片 ----
@@ -1141,8 +1164,15 @@ void MeetingDialog::initMeetingLayout()
 VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userName)
 {
     auto it = m_userDecoders.find(userId);
-    if (it != m_userDecoders.end())
+    if (it != m_userDecoders.end()) {
+#ifdef FEATURE_LAST_N
+        // 冻结态：解码器已销毁，卡片保留。重新说话时自动重建解码器
+        if (it->second.isFrozen && !it->second.pDecoder) {
+            unfreezeDecoderIfNeeded(userId);
+        }
+#endif
         return it->second.pDecoder;
+    }
 
     MemberDecoderInfo info;
 
@@ -1170,11 +1200,35 @@ VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userN
         "font-size:12px; color:#CCC; font-family:Microsoft YaHei; background:transparent;");
     cardLayout->addWidget(info.pNameLabel);
 
-    // 5. 连接解码帧 → 渲染
+    // 5. 连接解码帧 → 音画同步决策 → 渲染
     connect(info.pDecoder, &VideoDecoder::sig_decodedData, this,
             [this, userId](QImage img, qint64 captureMs) {
         auto dit = m_userDecoders.find(userId);
         if (dit == m_userDecoders.end() || !dit->second.pRenderer) return;
+
+        // 音画同步：以音频为主时钟，视频追赶
+        auto ssrcIt = m_userAudioSsrc.find(userId);
+        if (ssrcIt != m_userAudioSsrc.end() && m_pRtcpManager) {
+            unsigned int audioSsrc = ssrcIt->second;
+            AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, false);
+            if (act == AVSyncer::Enqueue) {
+                dit->second.heldImg = img;
+                dit->second.heldMs  = captureMs;
+                return;
+            }
+            if (act == AVSyncer::Drop) {
+                if (dit->second.heldMs > 0 && !dit->second.heldImg.isNull()) {
+                    dit->second.pRenderer->slot_setFrame(
+                        OpenGLRenderer::fromQImage(dit->second.heldImg),
+                        dit->second.heldImg.width(), dit->second.heldImg.height(),
+                        dit->second.heldMs);
+                    dit->second.heldMs = 0;
+                }
+                return;
+            }
+            dit->second.heldMs = 0;
+        }
+
         dit->second.pRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
                                               img.width(), img.height(), captureMs);
         m_remoteFrames[userId] = img.copy();
@@ -1199,15 +1253,19 @@ void MeetingDialog::destroyDecoder(int userId)
     auto it = m_userDecoders.find(userId);
     if (it == m_userDecoders.end()) return;
 
-    // 销毁解码器资源
-    it->second.pDecoder->destroy();
-    delete it->second.pDecoder;
-    it->second.pDecoder = nullptr;
+    // 销毁解码器资源（冻结态下 pDecoder 已为 nullptr，跳过）
+    if (it->second.pDecoder) {
+        it->second.pDecoder->destroy();
+        delete it->second.pDecoder;
+        it->second.pDecoder = nullptr;
+    }
     m_remoteFrames.erase(userId);
 
     // 移除卡片
-    removeCardFromLayout(it->second.pCard);
-    it->second.pCard = nullptr;
+    if (it->second.pCard) {
+        removeCardFromLayout(it->second.pCard);
+        it->second.pCard = nullptr;
+    }
 
     m_userDecoders.erase(it);
     TRACE("VIDEO destroyed decoder for userId=%d", userId);
@@ -1246,7 +1304,10 @@ void MeetingDialog::shutdownMedia()
     if (m_pAudioPlayer) m_pAudioPlayer.reset();
     m_isSelfOff = true;
 
-    // 2. 销毁所有远端解码器+卡片
+    // 2. 先停 Last-N 定时器，再销毁解码器（防止定时器回调访问已释放内存）
+#ifdef FEATURE_LAST_N
+    if (m_pLastNTimer) { m_pLastNTimer->stop(); delete m_pLastNTimer; m_pLastNTimer = nullptr; }
+#endif
     destroyAllDecoders();
     // 屏幕共享解码器
     if (m_pScreenDecoder) {
@@ -1268,10 +1329,10 @@ void MeetingDialog::shutdownMedia()
 
     // 4. 停止所有定时器
     if (m_pTimer) m_pTimer->stop();
-    if (m_renderTimer) m_renderTimer->stop();
 
     // 5. 断开 RTCP 引用
     m_pRtcpManager = nullptr;
+    m_avSyncer.setRtcpManager(nullptr);
 
     // 6. 释放 Qt 父子树持有的渲染器
     if (m_pMainRenderer) m_pMainRenderer.release();
@@ -1489,3 +1550,200 @@ void MeetingDialog::adjustBitrateForMemberCount()
     setScrBr(screenBr);
     TRACE("BITRATE adjusted members=%d camera=%d screen=%d", count, cameraBr, screenBr);
 }
+
+// =========================================================================
+// [Last-N 视频解码策略] — FEATURE_LAST_N
+// =========================================================================
+
+#ifdef FEATURE_LAST_N
+
+void MeetingDialog::recordSpeechActivity(int userId)
+{
+    if (!m_pSessionClock) return;
+    m_lastSpeechMs[userId] = m_pSessionClock->elapsed();
+}
+
+// 节流定时器槽函数：每 500ms 触发 applyLastN 决策
+void MeetingDialog::slot_lastNThrottle()
+{
+    applyLastN();
+}
+
+void MeetingDialog::applyLastN()
+{
+    if (!m_pSessionClock) return;
+    qint64 now = m_pSessionClock->elapsed();
+
+    // 1. 清理超时语音记录（>60s 无语音 → 移除）
+    for (auto it = m_lastSpeechMs.begin(); it != m_lastSpeechMs.end(); ) {
+        if (now - it->second > LAST_N_CLEANUP_MS)
+            it = m_lastSpeechMs.erase(it);
+        else
+            ++it;
+    }
+
+    // 2. 构建排序列表：(userId, lastSpeechMs)，排除固定用户
+    std::vector<std::pair<int, qint64>> ranked;
+    for (const auto& kv : m_lastSpeechMs) {
+        if (m_pinnedUsers.count(kv.first)) continue;
+        ranked.push_back(kv);
+    }
+    std::sort(ranked.begin(), ranked.end(),
+              [](const auto& a, const auto& b) { return a.second > b.second; });
+
+    // 3. 取前 N 个 → 应保持活跃的用户集合
+    std::set<int> activeSet;
+    for (size_t i = 0; i < ranked.size() && i < static_cast<size_t>(LAST_N_MAX); i++)
+        activeSet.insert(ranked[i].first);
+    // 固定用户始终在活跃集合
+    for (int uid : m_pinnedUsers) activeSet.insert(uid);
+
+    // 4. 遍历所有解码器：不在活跃集合则冻结
+    for (auto it = m_userDecoders.begin(); it != m_userDecoders.end(); ) {
+        int userId = it->first;
+        if (activeSet.count(userId)) {
+            // 在活跃集合中：若是冻结态则解冻
+            if (it->second.isFrozen && !it->second.pDecoder) {
+                unfreezeDecoderIfNeeded(userId);
+            }
+            ++it;
+        } else {
+            // 不在活跃集合中 → 检查静默时长
+            auto spIt = m_lastSpeechMs.find(userId);
+            qint64 lastMs;
+            if (spIt != m_lastSpeechMs.end()) {
+                lastMs = spIt->second;
+            } else {
+                // 无语音记录但有解码器：视为刚加入，记录当前时间给保护期
+                lastMs = now;
+                m_lastSpeechMs[userId] = now;
+            }
+            if (now - lastMs > LAST_N_SILENCE_FREEZE_MS) {
+                // 超过静默阈值 → 冻结解码器，保留卡片和快照
+                freezeDecoder(userId);
+            }
+            ++it;
+        }
+    }
+}
+
+void MeetingDialog::freezeDecoder(int userId)
+{
+    auto it = m_userDecoders.find(userId);
+    if (it == m_userDecoders.end()) return;
+    if (it->second.isFrozen) return;   // 已冻结，跳过
+
+    // 1. 保留最后一帧静态快照到渲染器
+    auto frameIt = m_remoteFrames.find(userId);
+    if (frameIt != m_remoteFrames.end() && !frameIt->second.isNull() && it->second.pRenderer) {
+        it->second.pRenderer->slot_setFrame(
+            OpenGLRenderer::fromQImage(frameIt->second),
+            frameIt->second.width(), frameIt->second.height());
+    }
+
+    // 2. 销毁解码器（释放 ~10-20MB DPB 内存）
+    if (it->second.pDecoder) {
+        it->second.pDecoder->destroy();
+        delete it->second.pDecoder;
+        it->second.pDecoder = nullptr;
+    }
+
+    // 3. 名字变灰，标记冻结
+    if (it->second.pNameLabel) {
+        it->second.pNameLabel->setStyleSheet(
+            "font-size:12px; color:#666; font-family:Microsoft YaHei; background:transparent;");
+    }
+    it->second.isFrozen = true;
+
+    TRACE("LAST_N freezeDecoder userId=%d", userId);
+}
+
+void MeetingDialog::unfreezeDecoderIfNeeded(int userId)
+{
+    auto it = m_userDecoders.find(userId);
+    if (it == m_userDecoders.end()) return;
+    if (!it->second.isFrozen) return;
+
+    // 防御：若已有残留解码器，先销毁
+    if (it->second.pDecoder) {
+        it->second.pDecoder->destroy();
+        delete it->second.pDecoder;
+        it->second.pDecoder = nullptr;
+    }
+
+    // 1. 重建解码器
+    it->second.pDecoder = new VideoDecoder(nullptr);
+    it->second.pDecoder->init(640, 480);
+
+    // 2. 重连信号：解码帧 → 音画同步决策 → 渲染 + 快照
+    connect(it->second.pDecoder, &VideoDecoder::sig_decodedData, this,
+            [this, userId](QImage img, qint64 captureMs) {
+        auto dit = m_userDecoders.find(userId);
+        if (dit == m_userDecoders.end() || !dit->second.pRenderer) return;
+
+        auto ssrcIt = m_userAudioSsrc.find(userId);
+        if (ssrcIt != m_userAudioSsrc.end() && m_pRtcpManager) {
+            unsigned int audioSsrc = ssrcIt->second;
+            AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, false);
+            if (act == AVSyncer::Enqueue) {
+                dit->second.heldImg = img;
+                dit->second.heldMs  = captureMs;
+                return;
+            }
+            if (act == AVSyncer::Drop) {
+                if (dit->second.heldMs > 0 && !dit->second.heldImg.isNull()) {
+                    dit->second.pRenderer->slot_setFrame(
+                        OpenGLRenderer::fromQImage(dit->second.heldImg),
+                        dit->second.heldImg.width(), dit->second.heldImg.height(),
+                        dit->second.heldMs);
+                    dit->second.heldMs = 0;
+                }
+                return;
+            }
+            dit->second.heldMs = 0;
+        }
+
+        dit->second.pRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
+                                              img.width(), img.height(), captureMs);
+        m_remoteFrames[userId] = img.copy();
+    });
+
+    // 3. StatsCollector 重连
+    if (StatsCollector::isEnabled()) {
+        connect(it->second.pDecoder, &VideoDecoder::sig_decodedData,
+                StatsCollector::instance(), &StatsCollector::countCameraFrame);
+    }
+
+    // 4. 重建解码器后请求远端发送 IDR 关键帧，确保首帧即可解码
+    Q_EMIT sig_requestRemoteIdr(userId, 0);
+
+    // 5. 名字恢复颜色，清除冻结标记
+    if (it->second.pNameLabel) {
+        it->second.pNameLabel->setStyleSheet(
+            "font-size:12px; color:#CCC; font-family:Microsoft YaHei; background:transparent;");
+    }
+    it->second.isFrozen = false;
+
+    TRACE("LAST_N unfreezeDecoder userId=%d", userId);
+}
+
+void MeetingDialog::slot_pinMember()
+{
+    int userId = m_selectedMemberId;
+    if (userId == 0) return;
+
+    if (m_pinnedUsers.count(userId)) {
+        m_pinnedUsers.erase(userId);
+        TRACE("LAST_N unpin userId=%d", userId);
+    } else {
+        m_pinnedUsers.insert(userId);
+        // 固定后立刻解冻（若是冻结态）
+        auto it = m_userDecoders.find(userId);
+        if (it != m_userDecoders.end() && it->second.isFrozen && !it->second.pDecoder) {
+            unfreezeDecoderIfNeeded(userId);
+        }
+        TRACE("LAST_N pin userId=%d", userId);
+    }
+}
+
+#endif  // FEATURE_LAST_N
