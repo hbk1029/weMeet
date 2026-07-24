@@ -3,6 +3,7 @@
 #include "tracelog.h"
 #include <QDebug>
 #include <QMetaObject>
+using namespace std;
 
 SimulcastEncoder::SimulcastEncoder(QObject* parent)
     : QObject(parent)

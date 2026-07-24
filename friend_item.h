@@ -21,13 +21,11 @@ public:
 
     int getFriendId() const { return m_friendId; }
     QString getFriendName() const { return m_name; }
-    int getFriendStatus() const { return m_status; }
 
 private:
     Ui::FriendItem *ui;
     int m_friendId;
     QString m_name;
-    int m_status;
 };
 
 #endif

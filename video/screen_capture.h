@@ -8,21 +8,15 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <atomic>
-#include <memory>
 
 class SimulcastEncoder;
-
-using namespace std;
 
 // 工作线程：接收主线程抓取的 QPixmap，完成缩放/转换/编码
 class ScreenCaptureWorker : public QObject
 {
     Q_OBJECT
 public:
-    ScreenCaptureWorker(SimulcastEncoder* encoder,
-                        atomic<qint64>* pCapMs,
-                        QElapsedTimer* pClock,
-                        QObject* parent = nullptr);
+    explicit ScreenCaptureWorker(QObject* parent = nullptr);
 
 public slots:
     void slot_processFrame(QPixmap pixmap);   // 工作线程：缩放→转换→编码
@@ -32,7 +26,7 @@ signals:
 
 public:
     SimulcastEncoder* m_pEncoder;
-    atomic<qint64>*   m_pCaptureMs;
+    std::atomic<qint64>*   m_pCaptureMs;
     QElapsedTimer*    m_pClock;
 };
 
@@ -51,7 +45,7 @@ public:
 
     void setEncoder(SimulcastEncoder* encoder) { m_pSimulcastEncoder = encoder; }
     SimulcastEncoder* encoder() const { return m_pSimulcastEncoder; }
-    void setCaptureClock(atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
+    void setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
         m_pCaptureMs = pCaptureMs; m_pClock = pClock;
     }
 
@@ -73,11 +67,10 @@ private:
     QThread*            m_pWorkerThread = nullptr;
     ScreenCaptureWorker* m_pWorker = nullptr;
 
-    atomic<bool> m_isRunning{false};
+    std::atomic<bool> m_isRunning{false};
     int m_frameCount = 0;
-    atomic<qint64>* m_pCaptureMs = nullptr;
+    std::atomic<qint64>* m_pCaptureMs = nullptr;
     QElapsedTimer* m_pClock = nullptr;
-    int m_skipCount = 0;
 };
 
 #endif // SCREEN_CAPTURE_H

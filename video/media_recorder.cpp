@@ -13,7 +13,7 @@ MediaRecorder::MediaRecorder(QObject *parent)
     m_pWorkerThread->start();
 
     qRegisterMetaType<YuvFrame>("YuvFrame");
-    qDebug() << "[MediaRecorder] 已创建, worker 线程已启动";
+    TRACE("MEDIA_REC 已创建, worker 线程已启动");
 
     m_pPacket = av_packet_alloc();
     if (!m_pPacket) {
@@ -94,9 +94,8 @@ void MediaRecorder::slot_start(const QString &filePath, int width, int height, i
 {
     m_recWidth = width; m_recHeight = height; m_recFps = fps;
     m_filePath = filePath;
-    m_audioBuffer.clear(); m_readPos = 0; m_audioPts = 0;
-    if (m_pClock) m_clockOffsetMs = m_pClock->elapsed();
-    else m_videoClock.start();
+    m_audioBuffer.clear(); m_readPos = 0;
+    m_clockOffsetMs = m_pClock->elapsed();
 
     if (!openMp4(filePath)) return;
     if (!openAudio()) return;
@@ -158,12 +157,7 @@ bool MediaRecorder::encodeAudio(const int16_t* s16Buf)
         return true;
     }
 
-    if (m_pClock) {
-        m_pAudioFrame->pts = (m_pClock->elapsed() - m_clockOffsetMs) * 48;
-    } else {
-        m_pAudioFrame->pts = m_audioPts;
-        m_audioPts += AAC_FRAME_SAMPLES;
-    }
+    m_pAudioFrame->pts = (m_pClock->elapsed() - m_clockOffsetMs) * 48;
 
     int ret = avcodec_send_frame(m_pAudioEncoder, m_pAudioFrame);
     if (ret < 0) {
@@ -202,7 +196,7 @@ void MediaRecorder::slot_encodeVideo(QImage image)
     sws_scale(m_pScaler, srcData, srcStride, 0, m_recHeight,
               m_pVideoFrame->data, m_pVideoFrame->linesize);
 
-    qint64 elapsedMs = m_pClock ? (m_pClock->elapsed() - m_clockOffsetMs) : m_videoClock.elapsed();
+    qint64 elapsedMs = m_pClock->elapsed() - m_clockOffsetMs;
     m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
 
     int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
@@ -232,8 +226,7 @@ void MediaRecorder::slot_encodeVideoYuv(YuvFrame frame, int width, int height)
 
     // 分辨率不匹配时跳过（YUV420P 缩放需单独 sws_ctx，暂不实现）
     if (width != m_recWidth || height != m_recHeight) {
-        static int mismatchCount = 0;
-        if (++mismatchCount <= 3)
+        if (++m_vidSendErrCount <= 3)
             qDebug() << "[MediaRecorder] YUV 分辨率不匹配:" << width << "x" << height
                      << "期望:" << m_recWidth << "x" << m_recHeight;
         return;
@@ -257,8 +250,7 @@ void MediaRecorder::slot_encodeVideoYuv(YuvFrame frame, int width, int height)
         memcpy(m_pVideoFrame->data[2] + row * m_pVideoFrame->linesize[2],
                frame.v.constData() + row * halfW, halfW);
 
-    // PTS：从会话时钟派生（time_base={1,m_recFps}），四舍五入
-    qint64 elapsedMs = m_pClock ? (m_pClock->elapsed() - m_clockOffsetMs) : m_videoClock.elapsed();
+    qint64 elapsedMs = m_pClock->elapsed() - m_clockOffsetMs;
     m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
 
     int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
@@ -319,8 +311,8 @@ bool MediaRecorder::openMp4(const QString &filePath)
         }
     }
 
-    qDebug() << "[MediaRecorder] MP4 混流器已创建, 音频=" << (m_pAudioStream ? 1 : 0)
-             << " 视频=" << (m_pVideoStream ? 1 : 0);
+    TRACE("MEDIA_REC MP4 混流器已创建, 音频=%d 视频=%d",
+          (m_pAudioStream ? 1 : 0), (m_pVideoStream ? 1 : 0));
     return true;
 }
 
@@ -394,19 +386,14 @@ bool MediaRecorder::openAudio()
         qDebug() << "[MediaRecorder] 音频帧 get_buffer 错误:" << ret;
         return false;
     }
-    qDebug() << "[MediaRecorder] AAC 编码器就绪: " << AUDIO_SAMPLE_RATE << "Hz "
-             << AUDIO_CHANNELS << "ch " << AUDIO_BITRATE/1000 << "kbps fmt="
-             << m_pAudioEncoder->sample_fmt;
+    TRACE("MEDIA_REC AAC 编码器就绪: %dHz %dch %dkbps fmt=%d",
+          AUDIO_SAMPLE_RATE, AUDIO_CHANNELS, AUDIO_BITRATE/1000,
+          m_pAudioEncoder->sample_fmt);
     return true;
 }
 
 bool MediaRecorder::openVideo()
 {
-    if (m_pVideoEncoder) {  // 已有编码器，直接复用
-        avcodec_flush_buffers(m_pVideoEncoder);
-        avcodec_parameters_from_context(m_pVideoStream->codecpar, m_pVideoEncoder);
-        return true;
-    }
     if (!m_pVideoStream) return false;
 
     AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_H264);
@@ -466,8 +453,8 @@ bool MediaRecorder::openVideo()
         return false;
     }
 
-    qDebug() << "[MediaRecorder] H.264 编码器就绪: " << m_recWidth << "x" << m_recHeight
-             << " " << VIDEO_BITRATE/1000 << "kbps fast";
+    TRACE("MEDIA_REC H.264 编码器就绪: %dx%d %dkbps fast",
+          m_recWidth, m_recHeight, VIDEO_BITRATE/1000);
     return true;
 }
 
@@ -535,26 +522,8 @@ void MediaRecorder::closeMp4()
 
 void MediaRecorder::closeAll()
 {
-    // 先确保 muxer 已关闭
-    if (m_pFormat) {
-        if (m_hasHeader) av_write_trailer(m_pFormat);
-        if (m_pFormat->pb) avio_closep(&m_pFormat->pb);
-        avformat_free_context(m_pFormat);
-        m_pFormat = nullptr;
-    }
-
-    if (m_pScaler)      { sws_freeContext(m_pScaler); m_pScaler = nullptr; }
-    if (m_pVideoBuffer) { av_free(m_pVideoBuffer); m_pVideoBuffer = nullptr; }
-    if (m_pVideoFrame)  { av_frame_free(&m_pVideoFrame); }
-    if (m_pVideoEncoder) { avcodec_free_context(&m_pVideoEncoder); }
-
+    closeMp4();
     if (m_pAudioFrame)  { av_frame_free(&m_pAudioFrame); }
-    if (m_pResampler)      { swr_free(&m_pResampler); m_pResampler = nullptr; }
+    if (m_pResampler)   { swr_free(&m_pResampler); m_pResampler = nullptr; }
     if (m_pAudioEncoder) { avcodec_free_context(&m_pAudioEncoder); }
-
-    m_audioBuffer.clear();
-    m_readPos = 0;
-    m_hasHeader = false;
-    m_pAudioStream = nullptr;
-    m_pVideoStream = nullptr;
 }

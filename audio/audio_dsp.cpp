@@ -3,7 +3,7 @@
 #include <cstring>
 
 AudioDsp::AudioDsp(QObject* parent)
-    : QObject{parent}, m_isInit(false), m_samples(0), m_cur(0), m_size(0),
+    : QObject{parent}, m_isInit(false), m_samples(0),
       m_pEcho(nullptr), m_pPreprocess(nullptr), m_silence(FRAME_BYTES, 0)
 {
 }

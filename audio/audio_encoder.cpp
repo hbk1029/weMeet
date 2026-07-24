@@ -43,9 +43,6 @@ void AudioEncoder::encode(QByteArray frame, qint64 captureMs)
         return;
     }
 
-    static int cnt = 0;
-    if (++cnt % 50 == 0)
-        TRACE("AUDIO_ENC ok #%d bytes=%d", cnt, bytes);
     Q_EMIT sig_encodedData(m_buffer.left(bytes), captureMs);
 }
 

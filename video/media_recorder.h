@@ -27,8 +27,6 @@ extern "C" {
 #pragma GCC diagnostic pop
 #endif
 
-using namespace std;
-
 // 音视频本地录制：PCM→AAC + QImage→H.264 → MP4 混流
 // 独立 QThread 执行所有 FFmpeg 操作，不阻塞 GUI
 class MediaRecorder : public QObject
@@ -77,8 +75,8 @@ private:
     bool encodeAudio(const int16_t* s16Buf);  // S16→FLTP→AAC编码→MP4混流，返回false需中断外层循环
     static constexpr int BYTES_PER_SAMPLE = 2;       // S16 = 2字节/采样
 
-    unique_ptr<QThread> m_pWorkerThread;
-    atomic<bool> m_isRecording{false};
+    std::unique_ptr<QThread> m_pWorkerThread;
+    std::atomic<bool> m_isRecording{false};
 
     // FFmpeg 资源
     AVFormatContext *m_pFormat = nullptr;
@@ -94,9 +92,6 @@ private:
     AVPacket*        m_pPacket = nullptr;           // av_packet_alloc() 分配, 避免栈 AVPacket 断言
 
     // PTS: 收归到会话时钟 m_pClock 派生（setClock 注入），消除音视频漂移
-    // 回退：m_pClock == nullptr 时走原逻辑（帧计数器 + 本地 clock）
-    int64_t m_audioPts = 0;
-    QElapsedTimer m_videoClock;
     QElapsedTimer* m_pClock = nullptr;
     qint64 m_clockOffsetMs = 0;
     bool m_hasHeader = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer

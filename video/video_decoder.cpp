@@ -1,8 +1,6 @@
 #include "video_decoder.h"
 #include "tracelog.h"
 #include <QDebug>
-#include <QElapsedTimer>
-#include <QDateTime>
 #include <vector>
 #include <cstring>
 
@@ -28,6 +26,7 @@ bool VideoDecoder::init(int width, int height)
     m_pScaler = sws_getContext(width, height, AV_PIX_FMT_YUV420P,
                                width, height, AV_PIX_FMT_RGB24,
                                SWS_BICUBIC, nullptr, nullptr, nullptr);
+    m_wallClock.start();
     return true;
 }
 
@@ -61,18 +60,6 @@ static bool hasIdrNal(const QByteArray& data)
     return false;
 }
 
-// 获取当前系统时间 ms（单调递增，不受 NTP 跳变影响）
-static qint64 wallMs()
-{
-    static QElapsedTimer t;
-    static qint64 base = 0;
-    if (base == 0) {
-        base = QDateTime::currentMSecsSinceEpoch();
-        t.start();
-    }
-    return base + t.elapsed();
-}
-
 void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
 {
     if (!m_pDecoder || !m_pFrame || !m_pScaler) return;
@@ -96,7 +83,7 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
     }
 
     // ── 第二步：追帧模式 — 检查是否在追赶历史帧 ──
-    qint64 nowMs = wallMs();
+    qint64 nowMs = m_wallClock.elapsed();
     bool isIdr = hasIdrNal(data);
 
     if (m_catchUp) {

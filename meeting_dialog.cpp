@@ -22,7 +22,6 @@
 #include <QTextCharFormat>
 #include <cmath>
 #include <QTextDocument>
-#include <QComboBox>
 #include <QDir>
 #include "video/media_recorder.h"
 
@@ -777,7 +776,6 @@ void MeetingDialog::recordFrame()
 
     const int cw = 1280, ch = 720;
     QSize area = ui->wdg_videoArea->size();
-    TRACE("RECFRAME area=%dx%d", area.width(), area.height());
     if (area.width() <= 0 || area.height() <= 0) return;
     QPixmap canvas(cw, ch);
     canvas.fill(QColor(30, 30, 50));
@@ -1476,43 +1474,6 @@ void MeetingDialog::switchToMainViewMode()
         }
     }
     m_pGalleryContainer->setVisible(false);
-}
-
-void MeetingDialog::updateGalleryLayout()
-{
-    if (!m_galleryMode) return;
-
-    // 清空 grid 布局（不 delete 卡片 widget）
-    while (m_pGalleryLayout->count() > 0) {
-        QLayoutItem* item = m_pGalleryLayout->takeAt(0);
-        delete item;  // 只删 spacer/item 包装，不删 widget
-    }
-
-    // 收集所有卡片
-    struct CardEntry { QWidget* card; };
-    QVector<CardEntry> cards;
-    if (m_pLocalCard) cards.append({m_pLocalCard});
-    for (auto& kv : m_userDecoders)
-        if (kv.second.pCard) cards.append({kv.second.pCard});
-
-    int count = cards.size();
-    if (count == 0) return;
-
-    // 根据人数计算行列
-    int cols = (count <= 2) ? count : 3;
-    int rows = (count + cols - 1) / cols;
-
-    int availW = ui->wdg_videoArea->width() - 16;
-    int availH = ui->wdg_videoArea->height() - 16;
-    int cardW = min((availW - (cols - 1) * 6) / cols, GALLERY_CARD_MAX_W);
-    int cardH = min((availH - (rows - 1) * 6) / rows, GALLERY_CARD_MAX_H);
-
-    for (int i = 0; i < cards.size(); i++) {
-        int r = i / cols;
-        int c = i % cols;
-        cards[i].card->setFixedSize(cardW, cardH);
-        m_pGalleryLayout->addWidget(cards[i].card, r, c, Qt::AlignCenter);
-    }
 }
 
 QString MeetingDialog::memberName(int userId) const

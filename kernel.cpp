@@ -1,10 +1,11 @@
 ﻿#include "kernel.h"
 #include "tracelog.h"
 #include"./network/def.h"
-#include"./Mediator/tcp_client_mediator.h"
-#include"./Mediator/udp_client_mediator.h"
+#include"./network/tcp_mediator.h"
+#include"./network/udp_mediator.h"
 #include"./network/rtp_packeter.h"
 #include"friend_request_list_dialog.h"
+#include"add_friend_dialog.h"
 #include "video/video_decoder.h"
 #include<QSettings>
 #include<QTimer>
@@ -100,8 +101,8 @@ Kernel::Kernel(QObject *parent) :
     m_myId(0), m_name(), m_pMeetingDlg(nullptr), m_currentMeetingId(0)
 {
     setProtocol();
-    m_pTcpMediator = std::make_unique<TCPClientMediator>();
-    m_pUdpMediator = std::make_unique<UDPClientMediator>();
+    m_pTcpMediator = std::make_unique<TcpMediator>();
+    m_pUdpMediator = std::make_unique<UdpMediator>();
     m_serverIP = loadServerIP();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
     m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), _DEF_TCP_PORT);
@@ -117,11 +118,8 @@ Kernel::Kernel(QObject *parent) :
     m_pLoginDlg->show();
 
     connect(m_pLoginDlg, &LoginDialog::sig_closeProcess, this, &Kernel::slot_closeProcess);
-    connect(m_pTcpMediator.get(), &TCPClientMediator::sig_dealData, this, &Kernel::slot_dealData, Qt::BlockingQueuedConnection);
-    {
-        auto* tcp = static_cast<TCPClientMediator*>(m_pTcpMediator.get());
-        connect(tcp, &TCPClientMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
-    }
+    connect(m_pTcpMediator.get(), &TcpMediator::sig_dealData, this, &Kernel::slot_dealData, Qt::AutoConnection);
+    connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
     connect(m_pLoginDlg, &LoginDialog::sig_registerData, this, &Kernel::slot_registerData);
     connect(m_pLoginDlg, &LoginDialog::sig_loginData, this, &Kernel::slot_loginData);
     connect(m_pFriendList, &FriendList::sig_addFriendItem, this, &Kernel::slot_addFriendItem);
@@ -220,7 +218,7 @@ void Kernel::initRtcp()
         m_pRtcpManager->addLocalStream(m_ssrcAudio, RtcpManager::STREAM_CAMERA, 0);  // 音频不调码率
 
     // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
     mediator->setRtcpManager(m_pRtcpManager.get());
 
     // 丢包恢复自闭环：RtpRetrans 内部决策 NACK→IDR，Kernel 只做传输
@@ -277,7 +275,7 @@ void Kernel::uninitRtcp()
     }
     //从UDPClientMediator移除RTCP管理器
     if (m_pUdpMediator) {
-        auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+        auto* mediator = m_pUdpMediator.get();
         mediator->setRtcpManager(nullptr);
         mediator->setRtpRetrans(nullptr);
     }
@@ -291,7 +289,7 @@ void Kernel::uninitRtcp()
 void Kernel::ensureUdpReady()
 {
     if (!m_pUdpMediator || m_udpLocalPort) return;
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
     mediator->setServerAddr(serverAddrUtf8.constData(), _DEF_UDP_PORT);
     if (mediator->openNet()) {
@@ -307,7 +305,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
                                  unsigned int userId, const QString& userName)
 {
     if (!m_pUdpMediator || !m_pMeetingDlg || !ssrcAudio) return;
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
 
     // 注册所有远端 SSRC → userId 映射
     m_ssrcToUserId[ssrcAudio]       = userId;
@@ -323,9 +321,9 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
 
     // 音频回调
     auto audioCallback = [this](unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
-                           unsigned short seq) {
+                           unsigned short) {
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback()) {
-            m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(payload, captureMs, ssrc, seq);
+            m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(payload, captureMs, ssrc);
         }
     };
     mediator->registerSsrc(ssrcAudio, audioCallback, nullptr);
@@ -416,7 +414,7 @@ void Kernel::dealMeetingNackRq(const char* data, int len)
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;
 
     if (!m_pRtpRetrans || !m_pUdpMediator) return;
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
 
     for (unsigned short i = 0; i < nack->count; i++) {
         unsigned short lostSeq = nack->firstLostSeq + i;
@@ -463,7 +461,7 @@ void Kernel::slot_rtcpTick()
         return;
     }
 
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
 
     // RTCP 发送回调：直接通过 UDP 发出
     RtcpManager::SendFunc sendFunc = [mediator](const unsigned char* data, int len) {
@@ -736,10 +734,12 @@ void Kernel::cleanLogout()
         m_udpLocalPort = 0;
         m_ssrcToUserId.clear();
     }
-    // 6. 关闭并重建网络（服务端通过 TCP 断线自动感知退出）
+    // 6. 关闭并重建网络（断开断线信号防重入，closeNet→openNet 后再恢复）
     if (m_pTcpMediator) {
+        disconnect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
         m_pTcpMediator->closeNet();
         m_pTcpMediator->openNet();
+        connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
     }
 }
 
@@ -778,6 +778,10 @@ void Kernel::slot_switchAccount(QString tel)
 
 void Kernel::slot_dealData(const char* data, int len)
 {
+    if (len < 4) {
+        qWarning() << "[Kernel] slot_dealData: 短包 len=" << len;
+        return;
+    }
     packType type = *(int*)data;
     // 仅对高频类型（音频/视频）抽样记录，避免日志爆炸
     m_dispCount++;
@@ -805,13 +809,11 @@ void Kernel::slot_registerData(QString name, QString tel, QString pass) {
 }
 
 void Kernel::slot_loginData(QString tel, QString pass) {
-    m_myTel = tel;  // 记住当前手机号（切换账号时保存用）
+    m_myTel = tel;
     _STRU_LOGIN_RQ rq;
     strcpy_s(rq.tel, sizeof(rq.tel), tel.toStdString().c_str());
     strcpy_s(rq.pass, sizeof(rq.pass), pass.toStdString().c_str());
-    //发送给服务端
-    bool ok = m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
-    qDebug() << "sendData returned:" << ok;
+    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 void Kernel::slot_addFriendItem()
@@ -1034,7 +1036,7 @@ void Kernel::cleanupLocalMeeting()
     uninitRtcp();
     m_sessionClockStarted = false;
     if (m_pUdpMediator) {
-        auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+        auto* mediator = m_pUdpMediator.get();
         if (mediator) mediator->clearSsrcs();
     }
     m_ssrcToUserId.clear();
@@ -1044,7 +1046,7 @@ void Kernel::cleanupLocalMeeting()
 void Kernel::cleanupRemoteMember(int userId)
 {
     if (!m_pUdpMediator || userId <= 0) return;
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
     for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
         if (it->second == userId) {
             if (m_pRtcpManager) m_pRtcpManager->removeRemoteStream(it->first);
@@ -1134,7 +1136,7 @@ bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,
                             unsigned short& seq, unsigned int ts, unsigned int ssrc)
 {
     if (!m_pUdpMediator || m_udpLocalPort == 0) return false;
-    auto* mediator = dynamic_cast<UDPClientMediator*>(m_pUdpMediator.get());
+    auto* mediator = m_pUdpMediator.get();
     unsigned short startSeq = seq;
     QList<QByteArray> pkts = RtpPacketer::pack(
         reinterpret_cast<const unsigned char*>(data.constData()), data.size(),

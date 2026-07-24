@@ -1,12 +1,11 @@
 #include "rtcp_manager.h"
 #include "rtp_packeter.h"
-#include "byte_order.h"
 #include <QDebug>
 #include <QMutexLocker>
 #include <vector>
+#include <QElapsedTimer>
+#include <QtEndian>
 #include <chrono>
-using namespace std;
-using namespace std::chrono;
 
 // =========================================================================
 // 内部时间工具
@@ -16,6 +15,7 @@ using namespace std::chrono;
 // 例如 1.5 秒 = high=1, low=0x80000000
 RtcpManager::NtpTime RtcpManager::getCurrentNtp()
 {
+    using namespace std::chrono;
     auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
     unsigned long long totalUs = static_cast<unsigned long long>(us);
 
@@ -27,11 +27,12 @@ RtcpManager::NtpTime RtcpManager::getCurrentNtp()
     return { static_cast<unsigned int>(ntpSec), static_cast<unsigned int>(ntpFrac) };
 }
 
-// 单调毫秒时钟，不受系统时间调整影响，仅用于计算本地时间差
+// 单调毫秒时钟（QElapsedTimer），仅用于计算本地时间差
 unsigned int RtcpManager::steadyNowMs()
 {
-    auto ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-    return static_cast<unsigned int>(ms);
+    static QElapsedTimer t;
+    if (!t.isValid()) t.start();
+    return static_cast<unsigned int>(t.elapsed());
 }
 
 // =========================================================================
@@ -47,16 +48,16 @@ QByteArray RtcpManager::buildSenderReport(unsigned int ssrc, unsigned int packet
     // 公共头：V=2 P=0 RC=0
     buf[0] = VERSION << 6;
     buf[1] = PT_SR;
-    writeBE16(buf + 2, (SR_BYTES / 4) - 1);    // length = 32-bit word 数 - 1
-    writeBE32(buf + 4, ssrc);
+    qToBigEndian((SR_BYTES / 4) - 1, buf + 2);    // length = 32-bit word 数 - 1
+    qToBigEndian(ssrc, buf + 4);
 
     // 发送者信息（offset 8-27）
     NtpTime ntp = getCurrentNtp();
-    writeBE32(buf + 8,  ntp.high);
-    writeBE32(buf + 12, ntp.low);
-    writeBE32(buf + 16, rtpTimestamp);
-    writeBE32(buf + 20, packetCount);
-    writeBE32(buf + 24, byteCount);
+    qToBigEndian( ntp.high, buf + 8);
+    qToBigEndian(ntp.low, buf + 12);
+    qToBigEndian(rtpTimestamp, buf + 16);
+    qToBigEndian(packetCount, buf + 20);
+    qToBigEndian(byteCount, buf + 24);
 
     return pkt;
 }
@@ -71,17 +72,17 @@ QByteArray RtcpManager::buildReceiverReport(unsigned int reporterSsrc, unsigned 
     // 公共头：V=2 P=0 RC=1（1 个 report block）
     buf[0] = (VERSION << 6) | 1;
     buf[1] = PT_RR;
-    writeBE16(buf + 2, (RR_BYTES / 4) - 1);
-    writeBE32(buf + 4, reporterSsrc);
+    qToBigEndian((RR_BYTES / 4) - 1, buf + 2);
+    qToBigEndian(reporterSsrc, buf + 4);
 
     // Report block（offset 8-31）
-    writeBE32(buf + 8,  reporteeSsrc);
+    qToBigEndian( reporteeSsrc, buf + 8);
     buf[12] = fracLost;
     buf[13] = buf[14] = buf[15] = 0;             // cumulative lost 填 0（RR 中不用）
-    writeBE32(buf + 16, extMaxSeq);
-    writeBE32(buf + 20, jitter);
-    writeBE32(buf + 24, lsr);
-    writeBE32(buf + 28, dlsr);
+    qToBigEndian(extMaxSeq, buf + 16);
+    qToBigEndian(jitter, buf + 20);
+    qToBigEndian(lsr, buf + 24);
+    qToBigEndian(dlsr, buf + 28);
 
     return pkt;
 }
@@ -197,7 +198,7 @@ void RtcpManager::sendAllSenderReports(SendFunc send)
     if (!send) return;
 
     // 锁内只做容器读取 + 包构建，锁外做 UDP 发送
-    vector<QByteArray> packets;
+    std::vector<QByteArray> packets;
     {
         QMutexLocker lock(&m_mutex);
         for (auto& kv : m_senders) {
@@ -217,7 +218,7 @@ void RtcpManager::sendAllReceiverReports(unsigned int reporterSsrc, SendFunc sen
     if (!send) return;
 
     struct Item { QByteArray packet; };
-    vector<Item> reports;
+    std::vector<Item> reports;
     {
         QMutexLocker lock(&m_mutex);
         for (auto& kv : m_receivers) {
@@ -262,16 +263,6 @@ unsigned int RtcpManager::calcExpected(const RecvStats& r)
     return r.cycles * SEQ_MODULUS + r.maxSeq - r.baseSeq + 1;
 }
 
-// 累计丢包率 = (预期 - 实收) / 预期
-// 注意：这是从会话开始累计的丢包率，基数大，对短期波动不敏感
-//       实际 AIMD 决策用的是 calcFractionLost（增量丢包率）
-float RtcpManager::calcLossRate(const RecvStats& r)
-{
-    unsigned int expected = calcExpected(r);
-    if (expected == 0 || expected <= r.packetCount) return 0.0f;
-    return static_cast<float>(expected - r.packetCount) / static_cast<float>(expected);
-}
-
 // 增量丢包率（8-bit 定点：0-255 → 0.0-1.0）
 // 只算自上次 RR 以来的丢包，反映瞬时网络质量，比累计丢包率灵敏
 // 公式：lost_delta / expected_delta × 256
@@ -302,14 +293,14 @@ bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned
     unsigned char pt = data[1] & 0x7F;
     if (pt != PT_SR && pt != PT_RR) return false;
 
-    unsigned int senderSsrc = readBE32(data + 4);
+    unsigned int senderSsrc = qFromBigEndian<quint32>(data + 4);
     QMutexLocker lock(&m_mutex);
 
     // ---- SR：对端发来的发送统计 ----
     if (pt == PT_SR && len >= SR_BYTES) {
-        unsigned int ntpHigh = readBE32(data + 8);
-        unsigned int ntpLow  = readBE32(data + 12);
-        unsigned int rtpTs   = readBE32(data + 16);
+        unsigned int ntpHigh = qFromBigEndian<quint32>(data + 8);
+        unsigned int ntpLow  = qFromBigEndian<quint32>(data + 12);
+        unsigned int rtpTs   = qFromBigEndian<quint32>(data + 16);
 
         // 更新远端流的 SR 接收记录（供下次 RR 的 LSR/DLSR 使用）
         auto& r = m_receivers[senderSsrc];   // 不存在则自动创建
@@ -334,7 +325,7 @@ bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned
 
     // ---- RR：对端反馈的丢包率 ----
     if (pt == PT_RR && len >= RR_BYTES) {
-        unsigned int  reporteeSsrc = readBE32(data + 8);
+        unsigned int  reporteeSsrc = qFromBigEndian<quint32>(data + 8);
         unsigned char fracLost     = data[12];
 
         auto it = m_senders.find(reporteeSsrc);

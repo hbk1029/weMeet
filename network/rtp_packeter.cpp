@@ -1,6 +1,6 @@
 #include "rtp_packeter.h"
-#include "byte_order.h"
 #include <cstring>
+#include <QtEndian>
 
 namespace {
     constexpr unsigned char FU_A_TYPE = 28;
@@ -10,9 +10,9 @@ namespace {
     {
         buf[0] = 0x80 | (marker ? 0x01 : 0x00);
         buf[1] = pt & 0x7F;
-        writeBE16(buf + 2, seq);
-        writeBE32(buf + 4, timestamp);
-        writeBE32(buf + 8, ssrc);
+        qToBigEndian(seq, buf + 2);
+        qToBigEndian(timestamp, buf + 4);
+        qToBigEndian(ssrc, buf + 8);
     }
 
 }
@@ -24,9 +24,9 @@ RtpHeader RtpPacketer::readHeader(const unsigned char* data, int len)
 
     hdr.marker    = (data[0] & 0x01) != 0;
     hdr.pt        = data[1] & 0x7F;
-    hdr.seq       = readBE16(data + 2);
-    hdr.timestamp = readBE32(data + 4);
-    hdr.ssrc      = readBE32(data + 8);
+    hdr.seq       = qFromBigEndian<quint16>(data + 2);
+    hdr.timestamp = qFromBigEndian<quint32>(data + 4);
+    hdr.ssrc      = qFromBigEndian<quint32>(data + 8);
     return hdr;
 }
 
@@ -85,7 +85,7 @@ QList<QByteArray> RtpPacketer::pack(
 }
 
 RtpPacket RtpPacketer::unpack(const unsigned char* data, int len,
-                                map<unsigned int, FuABuffer>& fuABuffers)
+                                std::map<unsigned int, FuABuffer>& fuABuffers)
 {
     RtpPacket result;
     result.payload.clear();
@@ -116,7 +116,6 @@ RtpPacket RtpPacketer::unpack(const unsigned char* data, int len,
     if (sBit) {
         // 起始分片：清空旧缓冲，重建 NALU 头
         buf.fragments.clear();
-        buf.startSeq = hdr.seq;
         char reconstructedNalu = static_cast<char>((pay[0] & 0x60) | naluType);
         buf.fragments.append(QByteArray(1, reconstructedNalu));
         buf.fragments.append(QByteArray(reinterpret_cast<const char*>(pay + 2), payLen - 2));

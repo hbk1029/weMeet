@@ -30,12 +30,6 @@ int EnergyVadState::processFrame(const float* frame, int n) {
     bool isSpeech = (energy > m_cfg.speechStartEnergyMultiplier * m_smoothedEnergy);
     int result = 0;
 
-    // 诊断：每 20 帧输出 VAD 状态
-    if (m_totalFrames % 20 == 0)
-        std::fprintf(stderr, "[VAD] frame=%d energy=%.6f smooth=%.6f speech=%d inSp=%d\n",
-                     m_totalFrames, energy, m_smoothedEnergy,
-                     isSpeech ? 1 : 0, m_inSpeech ? 1 : 0);
-
     if (!m_inSpeech) {
         if (isSpeech) {
             ++m_speechFrames;
@@ -45,7 +39,6 @@ int EnergyVadState::processFrame(const float* frame, int n) {
                 m_speechFrames  = 0;
                 m_silenceFrames = 0;
                 result = 1;
-                std::fprintf(stderr, "[VAD] speech_start frame=%d\n", m_totalFrames);
             }
         } else {
             m_speechFrames = 0;
@@ -58,16 +51,11 @@ int EnergyVadState::processFrame(const float* frame, int n) {
                 int speechLen = m_segmentEnd - m_segmentStart;
                 if (speechLen >= m_cfg.minSpeechFrames) {
                     result = 2;
-                    std::fprintf(stderr, "[VAD] speech_end frame=%d len=%d\n",
-                                 m_totalFrames, speechLen);
-                    // 重置状态，防止下一帧重复触发 speech_end
                     m_inSpeech      = false;
                     m_silenceFrames = 0;
                     m_speechFrames  = 0;
                 } else {
                     m_inSpeech = false;
-                    std::fprintf(stderr, "[VAD] speech_discard frame=%d len=%d\n",
-                                 m_totalFrames, speechLen);
                 }
             }
         } else {
@@ -206,17 +194,7 @@ void AsrManager::onAudioData(int userId, const float* pcm, int samples) {
     auto it = m_sessions.find(userId);
     if (it == m_sessions.end()) return;
 
-    bool wasInSpeech = it->second->isInSpeech();
     auto segment = it->second->processFrame(pcm, samples);
-
-    // speech_start → 实时反馈
-    if (!wasInSpeech && it->second->isInSpeech() && m_callback) {
-        AsrResult r;
-        r.userId = userId;
-        r.text   = "[speech]";
-        r.isFinal = false;
-        m_callback(r);
-    }
 
     if (segment.empty()) return;
 

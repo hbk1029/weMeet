@@ -6,17 +6,12 @@
 #include <QDebug>
 #include <QMetaObject>
 
-using namespace std;
-
 // =========================================================================
 // ScreenCaptureWorker — 工作线程：缩放/转换/编码
 // =========================================================================
 
-ScreenCaptureWorker::ScreenCaptureWorker(SimulcastEncoder* encoder,
-                                         atomic<qint64>* pCapMs,
-                                         QElapsedTimer* pClock,
-                                         QObject* parent)
-    : QObject(parent), m_pEncoder(encoder), m_pCaptureMs(pCapMs), m_pClock(pClock)
+ScreenCaptureWorker::ScreenCaptureWorker(QObject* parent)
+    : QObject(parent), m_pEncoder(nullptr), m_pCaptureMs(nullptr), m_pClock(nullptr)
 {
 }
 
@@ -26,7 +21,7 @@ void ScreenCaptureWorker::slot_processFrame(QPixmap pixmap)
     qint64 captureMs = 0;
     if (m_pCaptureMs && m_pClock) {
         captureMs = m_pClock->elapsed();
-        m_pCaptureMs->store(captureMs, memory_order_release);
+        m_pCaptureMs->store(captureMs, std::memory_order_release);
     }
 
     // 缩放→QImage→RGB888（纯 CPU，工作线程安全）
@@ -54,7 +49,7 @@ ScreenCapture::ScreenCapture(QObject *parent) : QObject(parent),
 {
     // 创建工作线程 + Worker（持续复用）
     m_pWorkerThread = new QThread(this);
-    m_pWorker = new ScreenCaptureWorker(nullptr, nullptr, nullptr);
+    m_pWorker = new ScreenCaptureWorker();
     m_pWorker->moveToThread(m_pWorkerThread);
 
     // 主→工作：抓屏帧
@@ -84,26 +79,24 @@ ScreenCapture::~ScreenCapture()
 
 void ScreenCapture::slot_stop()
 {
-    TRACE("SCREEN stop: frames=%d skipped=%d", m_frameCount, m_skipCount);
-    m_isRunning.store(false, memory_order_release);
+    TRACE("SCREEN stop: frames=%d", m_frameCount);
+    m_isRunning.store(false, std::memory_order_release);
     m_pTimer->stop();
 }
 
 void ScreenCapture::closeAll(int timeoutMs)
 {
-    m_isRunning.store(false, memory_order_release);
+    m_isRunning.store(false, std::memory_order_release);
     m_pTimer->stop();
     m_frameCount = 0;
-    m_skipCount = 0;
     Q_UNUSED(timeoutMs);
 }
 
 void ScreenCapture::slot_start()
 {
     TRACE("SCREEN start: timer=%dms worker-thread", 1000 / SCREEN_FRAME_RATE);
-    m_isRunning.store(true, memory_order_release);
+    m_isRunning.store(true, std::memory_order_release);
     m_frameCount = 0;
-    m_skipCount = 0;
 
     // 更新 worker 的编码器和时钟指针（复用同一 Worker 实例）
     m_pWorker->m_pEncoder    = m_pSimulcastEncoder;
@@ -115,7 +108,7 @@ void ScreenCapture::slot_start()
 
 void ScreenCapture::slot_capture()
 {
-    if (!m_isRunning.load(memory_order_acquire)) return;
+    if (!m_isRunning.load(std::memory_order_acquire)) return;
 
     // ═══ 主线程唯一操作：grabWindow ═══
     QScreen* screen = QGuiApplication::primaryScreen();
@@ -130,6 +123,6 @@ void ScreenCapture::slot_capture()
     Q_EMIT sig_frameForWorker(pixmap);
 
     if (m_frameCount % 50 == 0)
-        TRACE("SCREEN cap #%d skip=%d", m_frameCount, m_skipCount);
+        TRACE("SCREEN cap #%d", m_frameCount);
 }
 

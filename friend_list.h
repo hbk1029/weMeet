@@ -7,7 +7,6 @@
 #include <QLabel>
 #include "friend_item.h"
 #include <QList>
-#include <QStackedWidget>
 
 struct MeetingRecord {
     QString id;

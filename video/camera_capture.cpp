@@ -27,14 +27,14 @@ bool CameraCapture::init()
     // 定时器直接在主线程运行，消除 QueuedConnection 跨线程延迟
     m_pTimer = new QTimer(this);
     connect(m_pTimer, &QTimer::timeout, this, &CameraCapture::slot_capture);
-    m_pTimer->start(40);
+    start();
 
     return true;
 }
 
 void CameraCapture::destroy()
 {
-    if (m_pTimer) { m_pTimer->stop(); delete m_pTimer; m_pTimer = nullptr; }
+    if (m_pTimer) { stop(); delete m_pTimer; m_pTimer = nullptr; }
     if (m_camera.isOpened()) m_camera.release();
 }
 
@@ -85,4 +85,14 @@ void CameraCapture::setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTim
 {
     m_pCaptureMs = pCaptureMs;
     m_pClock = pClock;
+}
+
+void CameraCapture::start()
+{
+    if (m_pTimer) m_pTimer->start(40);
+}
+
+void CameraCapture::stop()
+{
+    if (m_pTimer) m_pTimer->stop();
 }

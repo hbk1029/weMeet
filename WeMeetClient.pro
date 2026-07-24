@@ -11,10 +11,9 @@ DEFINES += FEATURE_LAST_N
 # In order to do so, uncomment the following line.
 #DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000    # disables all the APIs deprecated before Qt 6.0.0
 
-QT += multimedia opengl
+QT += multimedia opengl network
 
-LIBS += -lWs2_32 \
-    -lopengl32 \
+LIBS += -lopengl32 \
     $$PWD/audio/opus/libopus.a -lssp \
     $$PWD/audio/speex/lib/libspeexdsp.dll.a
 
@@ -60,15 +59,12 @@ SOURCES += \
     video/simulcast_encoder.cpp \
     video/media_recorder.cpp \
     Mediator/net_mediator.cpp \
-    Mediator/tcp_client_mediator.cpp \
-    network/tcp_client.cpp \
-    network/udp_client.cpp \
+    network/tcp_mediator.cpp \
+    network/udp_mediator.cpp \
     network/rtp_packeter.cpp \
     network/rtcp_manager.cpp \
     network/rtp_retrans.cpp \
-    Mediator/udp_client_mediator.cpp \
     add_friend_dialog.cpp \
-    friend_request_dialog.cpp \
     friend_request_list_dialog.cpp \
     friend_item.cpp \
     friend_list.cpp \
@@ -85,17 +81,13 @@ SOURCES += \
 HEADERS += \
     tracelog.h \
     Mediator/net_mediator.h \
-    Mediator/tcp_client_mediator.h \
-    network/net.h \
-    network/tcp_client.h \
-    network/udp_client.h \
+    network/tcp_mediator.h \
+    network/udp_mediator.h \
     network/rtp_packeter.h \
     network/rtcp_manager.h \
     network/rtp_retrans.h \
-    Mediator/udp_client_mediator.h \
     network/def.h \
     add_friend_dialog.h \
-    friend_request_dialog.h \
     friend_request_list_dialog.h \
     friend_item.h \
     friend_list.h \
@@ -122,7 +114,6 @@ HEADERS += \
 
 FORMS += \
     add_friend_dialog.ui \
-    friend_request_dialog.ui \
     friend_request_list_dialog.ui \
     friend_item.ui \
     friend_list.ui \

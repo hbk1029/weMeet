@@ -4,8 +4,8 @@
 #include"friend_list.h"
 #include"friend_item.h"
 #include"./network/def.h"
-#include"./Mediator/net_mediator.h"
-#include"./Mediator/udp_client_mediator.h"
+#include"./network/tcp_mediator.h"
+#include"./network/udp_mediator.h"
 #include"./network/rtcp_manager.h"
 #include"./network/rtp_retrans.h"
 #include<memory>
@@ -13,7 +13,6 @@
 #include<QTimer>
 #include<QMap>
 #include"meeting_dialog.h"
-#include"add_friend_dialog.h"
 #include"chat_dialog.h"
 
 class Kernel;
@@ -76,8 +75,8 @@ signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
 private:
-    std::unique_ptr<NetMediator> m_pTcpMediator;
-    std::unique_ptr<NetMediator> m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
+    std::unique_ptr<TcpMediator> m_pTcpMediator;
+    std::unique_ptr<UdpMediator> m_pUdpMediator;  // RTP 媒体传输
 
     //RTCP自适应码率
     std::unique_ptr<RtcpManager> m_pRtcpManager;

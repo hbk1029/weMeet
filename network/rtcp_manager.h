@@ -3,7 +3,6 @@
 #include <functional>
 #include <QByteArray>
 #include <QMutex>
-using namespace std;
 
 class RtcpManager
 {
@@ -59,7 +58,7 @@ public:
 
     enum StreamType { STREAM_CAMERA = 0, STREAM_SCREEN = 1 };
 
-    typedef function<void(const unsigned char*, int)> SendFunc;
+    typedef std::function<void(const unsigned char*, int)> SendFunc;
 
     // 发送端统计（本地 SSRC → 对端反馈的丢包率 + AIMD 状态）
     struct SendStats {
@@ -163,7 +162,6 @@ private:
 
     // RFC 3550 丢包统计
     static unsigned int calcExpected(const RecvStats& r);
-    static float        calcLossRate(const RecvStats& r);
     static unsigned char calcFractionLost(const RecvStats& r);
 
     // AIMD 流类型 → 参数查表
@@ -171,9 +169,9 @@ private:
     static int stepFor(int streamType);
 
     // ---- 核心数据（QMutex 保护）----
-    map<unsigned int, SendStats> m_senders;      // 本地 SSRC → 发送统计
-    map<unsigned int, RecvStats> m_receivers;    // 远端 SSRC → 接收统计
-    map<unsigned int, ClockMap>  m_clockMaps;    // 远端 SSRC → 时钟映射
+    std::map<unsigned int, SendStats> m_senders;      // 本地 SSRC → 发送统计
+    std::map<unsigned int, RecvStats> m_receivers;    // 远端 SSRC → 接收统计
+    std::map<unsigned int, ClockMap>  m_clockMaps;    // 远端 SSRC → 时钟映射
 
     mutable QMutex m_mutex;
 };

@@ -1,4 +1,3 @@
-﻿#include "net_mediator.h"
-#include "../network/net.h"
+#include "net_mediator.h"
 
 NetMediator::~NetMediator() = default;

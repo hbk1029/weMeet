@@ -2,7 +2,6 @@
 #include <QByteArray>
 #include <QList>
 #include <map>
-using namespace std;
 
 // Payload Type 定义
 enum RtpPT : unsigned char {
@@ -29,7 +28,6 @@ struct RtpPacket {
 // FU-A 分片重组缓冲（一个 SSRC 对应一个）
 struct FuABuffer {
     QList<QByteArray> fragments;
-    unsigned short startSeq = 0;
 };
 
 // RTP 封包/解包 — 纯静态工具类
@@ -49,7 +47,7 @@ public:
 
     //解包(FU-A分片重组)
     static RtpPacket unpack(const unsigned char* data, int len,
-                            map<unsigned int, FuABuffer>& fuABuffers);
+                            std::map<unsigned int, FuABuffer>& fuABuffers);
 
     //RTP/RTCP判别：PT 200-204为RTCP
     static bool isRtcp(const unsigned char* data, int len) {

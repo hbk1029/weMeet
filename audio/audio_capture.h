@@ -29,7 +29,6 @@ public:
 
 private:
     SDL_AudioDeviceID m_device;
-    QByteArray m_buffer;
     bool m_running;
     std::atomic<QElapsedTimer*> m_pClock{nullptr};
 

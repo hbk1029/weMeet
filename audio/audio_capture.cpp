@@ -1,13 +1,12 @@
 #include "audio_capture.h"
 #include "tracelog.h"
-#include <cstring>
 
 extern "C" {
 #include <SDL.h>
 }
 
 AudioCapture::AudioCapture(QObject *parent) : QObject{parent},
-    m_device(0), m_buffer(FRAME_BYTES, Qt::Uninitialized), m_running(false) {
+    m_device(0), m_running(false) {
 
 }
 
@@ -71,8 +70,7 @@ void AudioCapture::audioCallback(void* userdata, Uint8* stream, int len)
     qint64 captureMs = 0;
     auto* clock = self->m_pClock.load(std::memory_order_acquire);
     if (clock) captureMs = clock->elapsed();
-    memcpy(self->m_buffer.data(), stream, FRAME_BYTES);
-    Q_EMIT self->sig_audioFrame(QByteArray(self->m_buffer.data(), FRAME_BYTES), captureMs);
+    Q_EMIT self->sig_audioFrame(QByteArray(reinterpret_cast<const char*>(stream), FRAME_BYTES), captureMs);
 }
 
 void AudioCapture::start()

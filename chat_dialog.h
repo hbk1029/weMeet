@@ -3,7 +3,6 @@
 
 #include <QDialog>
 #include <QString>
-#include <QListView>
 #include <QStandardItemModel>
 
 namespace Ui {

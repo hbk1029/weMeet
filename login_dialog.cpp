@@ -114,11 +114,6 @@ void LoginDialog::setLoginInfo(const QString& tel, const QString& pass)
     ui->le_password->setText(pass);
 }
 
-QString LoginDialog::getTel() const
-{
-    return ui->le_tel->text().trimmed();
-}
-
 QString LoginDialog::getPass() const
 {
     return ui->le_password->text().trimmed();

@@ -2,10 +2,9 @@
 //
 // 架构：音频回调线程 → per-user VAD 切片 → 任务队列 → 单线程 DecodeWorker
 //
-// 内存预算（10 人）:
-//   CircularBuffer: 10 × 30s × 16000Hz × 4B ≈ 19MB
-//   SenseVoice 模型:                   ≈ 937MB
-//   总:                                 ≈ 1GB（64 位进程轻松承载）
+// 内存预算:
+//   SenseVoice 模型:  ≈ 937MB
+//   进程:              64 位轻松承载
 
 #pragma once
 #include <cstdint>
@@ -40,8 +39,6 @@ struct AsrConfig {
     int   minSpeechFrames             = 15;       // 最小语音段（300ms），短于此丢弃
     int   frameSamples                = 960;      // 每帧样本数 @ 16kHz = 60ms（3×48kHz 抽取后）
 
-    // 缓冲
-    float circularBufferSeconds = 30.0f;          // 每用户环形缓冲大小
     int   maxQueueSize           = 20;            // 任务队列最大长度（背压）
 };
 
@@ -68,9 +65,6 @@ public:
     // 强制截断当前语音段（用于停止/退出）
     int  forceFlush();
 
-    // 获取当前语音段帧号（用于计算采样偏移）
-    int  segmentStartFrame() const { return m_segmentStart; }
-    int  segmentEndFrame()   const { return m_segmentEnd; }
     bool inSpeech()          const { return m_inSpeech; }
 
 private:
@@ -104,8 +98,6 @@ public:
 
     // 强制截断当前语音段
     std::vector<float> forceFlush();
-
-    bool isInSpeech() const { return m_vad->inSpeech(); }
 
     void reset();
 

@@ -48,8 +48,8 @@ private:
 
     // 播放环形缓冲：600ms（AEC 500ms + 抖动余量）
     QVector<spx_int16_t> m_queue;
-    int m_cur;
-    int m_size;
+    int m_cur = 0;
+    int m_size = 0;
     QMutex m_mutex;
 };
 

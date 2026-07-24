@@ -14,40 +14,25 @@
 
 static std::string jsonEscape(const std::string& s) {
     std::string out;
-    size_t n = s.size();
-    out.reserve(n + 16);
-    for (size_t i = 0; i < n; ++i) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c == '"')      { out += "\\\""; }
-        else if (c == '\\') { out += "\\\\"; }
-        else if (c == '\n') { out += "\\n";  }
-        else if (c == '\r') { out += "\\r";  }
-        else if (c == '\t') { out += "\\t";  }
-        else if (c < 0x20)  {
-            char buf[8];
-            std::snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
-            out += buf;
-        } else {
-            out += static_cast<char>(c);
-        }
+    out.reserve(s.size() + 16);
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '"')      out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else                out += c;
     }
     return out;
 }
 
 static void writeJson(const char* type, const std::string& text, int userId) {
-    std::string escaped = jsonEscape(text);
     std::string line = "{\"type\":\"";
     line += type;
     line += "\",\"text\":\"";
-    line += escaped;
+    line += jsonEscape(text);
     line += "\",\"user\":";
     line += std::to_string(userId);
     line += "}\n";
-
-    std::fprintf(stderr, "WRITEJSON type=%s textIn=[%s] escaped=[%s] outLen=%zu\n",
-                 type, text.c_str(), escaped.c_str(), line.size());
-    std::fflush(stderr);
-
 #ifdef _WIN32
     _write(_fileno(stdout), line.data(), (unsigned int)line.size());
 #else
@@ -57,14 +42,7 @@ static void writeJson(const char* type, const std::string& text, int userId) {
 }
 
 static void writeError(const std::string& msg) {
-    std::string line = "{\"type\":\"error\",\"message\":\""
-                     + jsonEscape(msg) + "\"}\n";
-#ifdef _WIN32
-    _write(_fileno(stdout), line.data(), (unsigned int)line.size());
-#else
-    std::fwrite(line.data(), 1, line.size(), stdout);
-    std::fflush(stdout);
-#endif
+    writeJson("error", msg, 0);
 }
 
 static std::vector<float> s16ToFloat(const int16_t* src, int n) {
@@ -93,10 +71,6 @@ int main(int argc, char* argv[]) {
     cfg.modelPath = modelPath;
 
     AsrCallback callback = [](const AsrResult& result) {
-        std::fprintf(stderr, "CALLBACK type=%s textlen=%zu text=[%s]\n",
-                     result.isFinal ? "final" : "partial",
-                     result.text.size(), result.text.c_str());
-        std::fflush(stderr);
         writeJson(result.isFinal ? "final" : "partial", result.text, result.userId);
     };
 

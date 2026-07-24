@@ -3,8 +3,6 @@
 
 #include <QWidget>
 #include <QListWidget>
-#include <QLineEdit>
-#include <QPushButton>
 #include <QLabel>
 #include <QScrollArea>
 #include <QVBoxLayout>
@@ -13,7 +11,6 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <atomic>
-#include <deque>
 #include <map>
 #include <set>
 #include <memory>
@@ -216,7 +213,6 @@ private:
     QWidget* m_pGalleryContainer = nullptr;
     QGridLayout* m_pGalleryLayout = nullptr;
     bool m_galleryMode = false;
-    void updateGalleryLayout();
     void switchToGalleryMode();
     void switchToMainViewMode();
     static constexpr int GALLERY_CARD_MAX_W = 260;

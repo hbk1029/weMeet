@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QImage>
+#include <QElapsedTimer>
 extern "C" {
 #include "libavcodec/avcodec.h"
 #include "libavutil/imgutils.h"
@@ -35,6 +36,7 @@ private:
     qint64 m_lastCapMs = 0;         // 上一帧的 captureMs（发送端会话时钟，用于检测积压突发）
     qint64 m_lastWallMs = 0;        // 上一帧到达时的接收端系统时间 ms
     int    m_catchUpDropCount = 0;  // 追帧模式中丢弃的帧数
+    QElapsedTimer m_wallClock;      // 单调时钟，替代 wallMs()
 
 signals:
     void sig_decodedData(QImage frame, qint64 captureMs);

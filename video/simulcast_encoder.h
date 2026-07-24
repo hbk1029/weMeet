@@ -8,7 +8,6 @@
 #include <vector>
 #include <memory>
 #include <atomic>
-using namespace std;
 
 struct SimulcastConfig {
     int layerCount = 2;          // 层数，预留3层扩展
@@ -51,9 +50,9 @@ public slots:
     void slot_requestKeyFrame();
 private:
     SimulcastConfig m_config;
-    vector<unique_ptr<VideoEncoder>> m_encoders;    // [0]=低层, [1]=高层
+    std::vector<std::unique_ptr<VideoEncoder>> m_encoders;    // [0]=低层, [1]=高层
     QThread*       m_pThread = nullptr;
-    atomic<bool>   m_started{false};
+    std::atomic<bool>   m_started{false};
 };
 
 #endif // SIMULCAST_ENCODER_H

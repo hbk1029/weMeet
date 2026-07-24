@@ -178,16 +178,14 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
                        AUDIO_S16LSB, len, SDL_MIX_MAXVOLUME);
 }
 
-void AudioPlayback::recvRemoteAudio(QByteArray opusData, qint64 captureMs, unsigned int ssrc, unsigned short /*seq*/)
+void AudioPlayback::recvRemoteAudio(QByteArray opusData, qint64 captureMs, unsigned int ssrc)
 {
     if (opusData.isEmpty() || ssrc == 0) return;
 
     AudioDecoder* dec = getOrCreateDecoder(ssrc);
     if (!dec) return;
 
-    // 保存当前帧的元数据，解码完成后 onRemotePcmDecoded 取出使用
-    auto& stream = m_remoteStreams[ssrc];
-    stream.pendingCaptureMs = captureMs;
+    m_remoteStreams[ssrc].pendingCaptureMs = captureMs;
     dec->slot_decode(opusData);
 }
 
@@ -208,10 +206,7 @@ AudioDecoder* AudioPlayback::getOrCreateDecoder(unsigned int ssrc)
     // 解码完成 → PCM 入队 + 发信号供录制混音
     connect(dec, &AudioDecoder::sig_decodedData, this, &AudioPlayback::onRemotePcmDecoded);
 
-    RemoteAudioStream stream;
-    stream.decoder = dec;
-    stream.ssrc = ssrc;
-    m_remoteStreams.insert(ssrc, stream);
+    m_remoteStreams.insert(ssrc, {dec, 0});
 
     TRACE("AUDIO_PLAY Opus解码器已创建 ssrc=%u", ssrc);
     return dec;
@@ -228,7 +223,7 @@ void AudioPlayback::onRemotePcmDecoded(QByteArray pcm)
     for (auto it = m_remoteStreams.begin(); it != m_remoteStreams.end(); ++it) {
         if (it->decoder == dec) {
             captureMs = it->pendingCaptureMs;
-            ssrc = it->ssrc;
+            ssrc = it.key();
             break;
         }
     }
