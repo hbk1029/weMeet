@@ -91,7 +91,7 @@ private:
     AVFrame         *m_pAudioFrame = nullptr;
     AVFrame         *m_pVideoFrame = nullptr;
     uint8_t         *m_pVideoBuffer = nullptr;
-    AVPacket         m_pPacket;                    // 复用，每帧 pack/unref
+    AVPacket*        m_pPacket = nullptr;           // av_packet_alloc() 分配, 避免栈 AVPacket 断言
 
     // PTS: 收归到会话时钟 m_pClock 派生（setClock 注入），消除音视频漂移
     // 回退：m_pClock == nullptr 时走原逻辑（帧计数器 + 本地 clock）
@@ -107,8 +107,6 @@ private:
 
     // 日志计数器（成员变量替代 static，多次录制可重置）
     int m_vidSendErrCount = 0, m_vidRecvErrCount = 0;
-    int m_audioSkipCount = 0;
-    int m_audioSzErrCount = 0, m_swrErrCount = 0, m_audioSendErrCount = 0, m_audioRecvErrCount = 0;
     int m_writeErrCount = 0;
 
     static constexpr int AUDIO_SAMPLE_RATE = 48000;

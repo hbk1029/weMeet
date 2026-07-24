@@ -27,9 +27,7 @@
 #include "video/screen_capture.h"
 #include "video/simulcast_encoder.h"
 #include "video/syncer.h"
-#ifdef FEATURE_ASR
-#include "asr/asr_manager.h"
-#endif
+#include "asr/asr_client.h"
 
 namespace Ui {
 class MeetingDialog;
@@ -60,6 +58,7 @@ public:
     void setMeetingInfo(int meetingId, bool isCreator);
     //设置窗口标题显示用户名
     void setUserName(const QString& name);
+    void setMyUserId(int userId) { m_myUserId = userId; }
     //添加成员（isCreator: 是否为会议主持人）
     void addMember(int userId, QString userName, bool isCreator = false);
     //获取音频播放对象
@@ -88,8 +87,6 @@ public:
     std::atomic<qint64>* screenCapturePtr() { return &m_screenCaptureMs; }
     // 音视频同步：获取音频播放位置（供视频帧调度）
     qint64 audioPlaybackTimeMs() const;
-    // ASR 状态通知回调（由 Kernel 调用）
-    void onAsrNotify(int action);
 #ifdef FEATURE_LAST_N
     // Last-N 视频解码策略：只对最近讲话的前 N 人解码视频，其余定格最后一帧
     void recordSpeechActivity(int userId);
@@ -131,8 +128,6 @@ signals:
     void sig_kickMember(int meetingId, int targetUserId);
     //禁言请求信号（主持人 → Kernel）
     void sig_muteMember(int meetingId, int targetUserId, int isMuted);
-    //ASR 语音识别控制信号（主持人 → Kernel）
-    void sig_asrControl(int meetingId, int action);
     // 请求远端发送 IDR 关键帧（AVSync 连续丢帧 / Last-N 解冻 → Kernel → TCP）
     void sig_requestRemoteIdr(int targetUserId, int videoSource);
 
@@ -150,14 +145,12 @@ private slots:
     void on_pb_copy_clicked();
     void slot_timerTick();
     void on_pb_record_clicked();
+    void on_pb_asr_clicked();
     void on_pb_playRecording_clicked();
     void slot_recordTimerTick();
     void slot_memberListContextMenu(const QPoint& pos);
     void slot_kickAction();
     void slot_muteAction();
-#ifdef FEATURE_ASR
-    void slot_asrToggle();
-#endif
 #ifdef FEATURE_LAST_N
     void slot_lastNThrottle();   // 节流定时器触发 applyLastN
     void slot_pinMember();       // 右键菜单：固定/取消固定画面
@@ -195,6 +188,7 @@ private:
     QTimer* m_pTimer;
     int m_elapsedSec;
     int m_meetingId;
+    int m_myUserId = 0;
     bool m_isCreator;
     std::map<int, QListWidgetItem*> m_mapUserIdToItem;
     std::map<int, bool> m_mapMemberIsCreator;
@@ -250,6 +244,11 @@ private:
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
     AVSyncer m_avSyncer;                          // 音视频同步决策器（per-stream 音频主时钟追帧）
+    // ASR 语音识别
+    AsrClient* m_asrClient = nullptr;
+    QLabel* m_pCaptionLabel = nullptr;
+    QString m_minutesText;
+    void saveMinutes();
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）
@@ -269,10 +268,6 @@ private:
     static constexpr int REMOTE_AUDIO_TIMEOUT_MS = 500;
     // 音频 DSP
     std::unique_ptr<AudioDsp> m_pAudioDsp;
-#ifdef FEATURE_ASR
-    std::unique_ptr<AsrManager> m_pAsrManager;
-    bool m_asrActive = false;
-#endif
 #ifdef FEATURE_LAST_N
     // ──── Last-N 视频解码策略 ────
     static constexpr int LAST_N_MAX               = 4;     // 最多解码 N 路视频

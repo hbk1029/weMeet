@@ -4,8 +4,6 @@ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++14 console
 
-# ---- ASR 语音识别 Feature Flag ----
-DEFINES += FEATURE_ASR
 # ---- Last-N 视频解码策略 Feature Flag ----
 DEFINES += FEATURE_LAST_N
 
@@ -22,10 +20,9 @@ LIBS += -lWs2_32 \
 
 INCLUDEPATH += $$PWD/audio \
     $$PWD/audio/opus \
-    $$PWD/audio/speex/include \
-    $$PWD/asr \
-    $$PWD/asr/whisper
+    $$PWD/audio/speex/include
 INCLUDEPATH += $$PWD/video \
+    $$PWD/asr \
     $$PWD/opencv/include \
     $$PWD/ffmpeg-4.2.2/include \
     $$PWD/SDL2-2.0.10/include
@@ -46,11 +43,7 @@ LIBS += $$PWD/SDL2-2.0.10/lib/x86/SDL2.lib \
     $$PWD/ffmpeg-4.2.2/lib/libavutil.dll.a \
     $$PWD/ffmpeg-4.2.2/lib/libpostproc.dll.a \
     $$PWD/ffmpeg-4.2.2/lib/libswresample.dll.a \
-    $$PWD/ffmpeg-4.2.2/lib/libswscale.dll.a \
-    $$PWD/asr/whisper/libwhisper.dll.a \
-    $$PWD/asr/whisper/libggml.dll.a \
-    $$PWD/asr/whisper/libggml-base.dll.a \
-    $$PWD/asr/whisper/libggml-cpu.dll.a
+    $$PWD/ffmpeg-4.2.2/lib/libswscale.dll.a
 
 SOURCES += \
     tracelog.cpp \
@@ -87,9 +80,7 @@ SOURCES += \
     stats_collector.cpp \
     chat_dialog.cpp \
     chat_bubble_delegate.cpp \
-    asr/vad_processor.cpp \
-    asr/whisper_engine.cpp \
-    asr/asr_manager.cpp
+    asr/asr_client.cpp
 
 HEADERS += \
     tracelog.h \
@@ -114,6 +105,7 @@ HEADERS += \
     recording_files_dialog.h \
     chat_dialog.h \
     chat_bubble_delegate.h \
+    asr/asr_client.h \
     audio/audio_capture.h \
     audio/audio_playback.h \
     audio/audio_encoder.h \
@@ -126,11 +118,7 @@ HEADERS += \
     video/screen_capture.h \
     video/simulcast_encoder.h \
     video/media_recorder.h \
-    stats_collector.h \
-    asr/ring_buffer.h \
-    asr/vad_processor.h \
-    asr/whisper_engine.h \
-    asr/asr_manager.h
+    stats_collector.h
 
 FORMS += \
     add_friend_dialog.ui \

@@ -75,7 +75,6 @@ public:
 signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
-    void sig_asrNotify(int action);  // ASR 状态通知：1=START, 0=STOP
 private:
     std::unique_ptr<NetMediator> m_pTcpMediator;
     std::unique_ptr<NetMediator> m_pUdpMediator;  // UDPClientMediator — RTP 媒体传输
@@ -148,7 +147,6 @@ private:
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理
     void dealMeetingNackRq(const char* data, int len);     // NACK 丢包重传处理
     void dealHeartbeatPong(const char* data, int len);      // 心跳 PONG 处理
-    void dealMeetingAsrNotify(const char* data, int len);    // ASR 语音识别通知
 
 
 public slots:
@@ -179,7 +177,6 @@ public slots:
     void slot_rtcpTick();  // RTCP 定时发送 SR/RR + 自适应码率检查
     void slot_tcpDisconnected();  // TCP 意外断线 → 自动重连
     void slot_sendHeartbeat();    // 定时发送心跳 PING
-    void slot_asrControl(int meetingId, int action);  // ASR 控制请求
     void tryReconnect(int retryCount);  // 异步重连（QTimer 驱动，不阻塞 UI）
 };
 

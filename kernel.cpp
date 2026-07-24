@@ -144,8 +144,6 @@ Kernel::Kernel(QObject *parent) :
             connect(m_pMeetingDlg, &MeetingDialog::sig_meetingEnd, this, &Kernel::slot_meetingEnd);
             connect(m_pMeetingDlg, &MeetingDialog::sig_kickMember, this, &Kernel::slot_kickMember);
             connect(m_pMeetingDlg, &MeetingDialog::sig_muteMember, this, &Kernel::slot_muteMember);
-            connect(m_pMeetingDlg, &MeetingDialog::sig_asrControl, this, &Kernel::slot_asrControl);
-            connect(this, &Kernel::sig_asrNotify, m_pMeetingDlg, &MeetingDialog::onAsrNotify);
             // AVSync 连续丢帧 / Last-N 解冻 → 请求远端发送 IDR 关键帧
             connect(m_pMeetingDlg, &MeetingDialog::sig_requestRemoteIdr, this,
                     [this](int targetUserId, int videoSource) {
@@ -165,6 +163,7 @@ Kernel::Kernel(QObject *parent) :
         m_pMeetingDlg->setSessionClock(&m_sessionClock);
         m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
         m_pMeetingDlg->setUserName(m_name);
+        m_pMeetingDlg->setMyUserId(m_myId);
         // 注入 RTCP 管理器（用于时钟同步）
         if (m_pRtcpManager) m_pMeetingDlg->setRtcpManager(m_pRtcpManager.get());
         m_pMeetingDlg->show();
@@ -529,7 +528,6 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_GET_FRIEND_REQUESTS_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealGetFriendRequestsRs;
     m_protocol[_DEF_FRIEND_REQUEST_ACTION_RS - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealFriendRequestActionRs;
     m_protocol[_DEF_HEARTBEAT_PONG - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealHeartbeatPong;
-    m_protocol[_DEF_MEETING_ASR_NOTIFY - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAsrNotify;
 }
 
 void Kernel::startSessionClock()
@@ -693,6 +691,7 @@ void Kernel::slot_closeProcess() {
     }
     if(m_pMeetingDlg) {
         m_pMeetingDlg->hide();
+        m_pMeetingDlg->shutdownMedia();  // 先停 ASR/录制/采集，再析构
         delete m_pMeetingDlg;
         m_pMeetingDlg = nullptr;
     }
@@ -1380,25 +1379,6 @@ void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
     rq.targetUserId = targetUserId;
     rq.isMuted = isMuted;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
-}
-
-// ---- ASR 语音识别控制 ----
-void Kernel::slot_asrControl(int meetingId, int action) {
-    TRACE("ASR_KERNEL sending control meeting=%d action=%d", meetingId, action);
-    _STRU_MEETING_ASR_CONTROL rq;
-    rq.userId = m_myId;
-    rq.meetingId = meetingId;
-    rq.action = action;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
-}
-
-// ---- 处理 ASR 状态通知 ----
-void Kernel::dealMeetingAsrNotify(const char* data, int len) {
-    Q_UNUSED(len);
-    _STRU_MEETING_ASR_NOTIFY* notify = (_STRU_MEETING_ASR_NOTIFY*)data;
-    TRACE("ASR_KERNEL recv notify meeting=%d from=%d action=%d",
-          notify->meetingId, notify->userId, notify->action);
-    Q_EMIT sig_asrNotify(notify->action);
 }
 
 // ---- 处理被踢通知 ----

@@ -131,12 +131,8 @@ typedef int packType;
 //心跳协议
 #define _DEF_HEARTBEAT_PING          (_DEF_PROTOCOL_BASE + 40)
 #define _DEF_HEARTBEAT_PONG          (_DEF_PROTOCOL_BASE + 41)
-//ASR 语音识别控制请求（主持人 → 服务端）
-#define _DEF_MEETING_ASR_CONTROL    (_DEF_PROTOCOL_BASE + 42)
-//ASR 语音识别状态通知（服务端 → 全员广播）
-#define _DEF_MEETING_ASR_NOTIFY     (_DEF_PROTOCOL_BASE + 43)
 //结构体宏的个数
-#define _DEF_PROTOCOL_COUNT         (46)
+#define _DEF_PROTOCOL_COUNT         (44)
 
 //结构体声明
 //注册请求
@@ -590,28 +586,3 @@ typedef struct _STRU_HEARTBEAT_PONG {
     _STRU_HEARTBEAT_PONG() : type(_DEF_HEARTBEAT_PONG), userId(0), meetingId(0) {}
 } _STRU_HEARTBEAT_PONG;
 
-// ASR 控制操作
-#define _DEF_ASR_ACTION_START       (1)
-#define _DEF_ASR_ACTION_STOP        (0)
-
-// ASR 控制请求（主持人 → 服务端）
-typedef struct _STRU_MEETING_ASR_CONTROL {
-    packType type;
-    int userId;
-    int meetingId;
-    int action;         // 1=START, 0=STOP
-    _STRU_MEETING_ASR_CONTROL() : type(_DEF_MEETING_ASR_CONTROL),
-        userId(0), meetingId(0), action(0) {
-    }
-}_STRU_MEETING_ASR_CONTROL;
-
-// ASR 状态通知（服务端 → 全员广播）
-typedef struct _STRU_MEETING_ASR_NOTIFY {
-    packType type;
-    int meetingId;
-    int userId;         // 发起者（主持人）
-    int action;         // 1=START, 0=STOP
-    _STRU_MEETING_ASR_NOTIFY() : type(_DEF_MEETING_ASR_NOTIFY),
-        meetingId(0), userId(0), action(0) {
-    }
-}_STRU_MEETING_ASR_NOTIFY;
