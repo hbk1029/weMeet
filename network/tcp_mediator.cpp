@@ -68,6 +68,11 @@ void TcpMediator::transmitData(const char* data, int len) {
     Q_EMIT sig_dealData(data, len);
 }
 
+// 连接状态查询
+bool TcpMediator::isConnected() const {
+    return m_socket && m_socket->state() == QAbstractSocket::ConnectedState;
+}
+
 // 意外断开回调
 void TcpMediator::onDisconnected() {
     Q_EMIT sig_disconnected();

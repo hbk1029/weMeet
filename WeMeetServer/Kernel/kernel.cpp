@@ -867,9 +867,12 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     sprintf(sql, "delete from t_meeting_member where meeting_id = %d and user_id = %d;",
             rq->meetingId, rq->userId);
     m_sql.UpdateMysql(sql);
+    bool meetingEmpty = false;
     {
         lock_guard<mutex> lock(m_mutex);
         removeMember(rq->meetingId, rq->userId);
+        meetingEmpty = (m_mapMeetingMembers.count(rq->meetingId) == 0 ||
+                        m_mapMeetingMembers[rq->meetingId].empty());
     }
 
     // 清理退会用户的 SSRC 路由
@@ -877,10 +880,16 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
         m_pUdpServer->removeUserFromMeeting(rq->userId, rq->meetingId);
     }
 
+    // 最后一人离开 → 自动结束会议
+    if (meetingEmpty) {
+        sprintf(sql, "update t_meeting set status = 0 where meeting_code = %d;", rq->meetingId);
+        m_sql.UpdateMysql(sql);
+    }
+
     _STRU_MEETING_EXIT_NOTIFY notify;
     notify.meetingId = rq->meetingId;
     notify.userId = rq->userId;
-    notify.isMeetingEnd = 0;
+    notify.isMeetingEnd = meetingEmpty ? 1 : 0;
     memset(sql, 0, sizeof(sql));
     sprintf(sql, "select name from t_user where id = %d;", rq->userId);
     list<string> lstStr;
@@ -889,7 +898,13 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     } else {
         memset(notify.userName, 0, _DEF_MAX_LENGTH);
     }
-    broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
+
+    if (meetingEmpty) {
+        // 会议室已空，直接发给退会者（broadcastToMeeting 找不到收件人）
+        m_pTcpServer->sendData((char*)&notify, sizeof(notify), sockfd);
+    } else {
+        broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
+    }
 }
 
 // 处理结束会议请求（仅主持人）
@@ -1294,8 +1309,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
             }
         }
         rs.result = 0;
-        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
-        //通知双方添加成功，推送好友信息
+        // 先发 1010 再发 1033：确保客户端 onReadyRead 循环中先创建好友条目再弹对话框
         _STRU_FRIEND_INFO infoFrom, infoTo;
         getInfoById(fromId, &infoFrom);
         getInfoById(toId, &infoTo);
@@ -1303,6 +1317,7 @@ void Kernel::dealFriendRequestActionRq(const char* data, int len, int sockfd) {
             m_pTcpServer->sendData((char*)&infoTo, sizeof(infoTo), m_mapIdToSockfd[fromId]);
         if (m_mapIdToSockfd.count(toId))
             m_pTcpServer->sendData((char*)&infoFrom, sizeof(infoFrom), m_mapIdToSockfd[toId]);
+        m_pTcpServer->sendData((char*)&rs, sizeof(rs), sockfd);
     }
 }
 

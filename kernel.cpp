@@ -597,8 +597,7 @@ void Kernel::dealLoginRs(const char* data, int len) {
 }
 //处理用户信息
 void Kernel::dealFriendInfo(const char* data, int len) {
-    qDebug()<<__func__;
-    //拆包
+    Q_UNUSED(len);
     _STRU_FRIEND_INFO* info = (_STRU_FRIEND_INFO*)data;
 
     //判断是自己的id还是朋友的id
@@ -676,6 +675,8 @@ void Kernel::dealFriendRequestNotify(const char* data, int len) {
 }
 void Kernel::slot_closeProcess() {
     qDebug()<<__func__;
+    // 先正常退出会议（发送 EXIT_RQ 通知服务端，避免残留导致 "已在会议中"）
+    slot_meetingExit();
     //回收资源
     if(m_pLoginDlg){
         m_pLoginDlg->hide();
@@ -689,7 +690,7 @@ void Kernel::slot_closeProcess() {
     }
     if(m_pMeetingDlg) {
         m_pMeetingDlg->hide();
-        m_pMeetingDlg->shutdownMedia();  // 先停 ASR/录制/采集，再析构
+        m_pMeetingDlg->shutdownMedia();
         delete m_pMeetingDlg;
         m_pMeetingDlg = nullptr;
     }
@@ -734,12 +735,10 @@ void Kernel::cleanLogout()
         m_udpLocalPort = 0;
         m_ssrcToUserId.clear();
     }
-    // 6. 关闭并重建网络（断开断线信号防重入，closeNet→openNet 后再恢复）
+    // 6. 关闭网络连接（先断信号防重入，close 后不 reopen——延迟到下次 login 按需连接）
     if (m_pTcpMediator) {
         disconnect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
         m_pTcpMediator->closeNet();
-        m_pTcpMediator->openNet();
-        connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
     }
 }
 
@@ -810,6 +809,18 @@ void Kernel::slot_registerData(QString name, QString tel, QString pass) {
 
 void Kernel::slot_loginData(QString tel, QString pass) {
     m_myTel = tel;
+    // 若 TCP 未连接（cleanLogout 后不再预连），按需建立连接
+    if (m_pTcpMediator && !m_pTcpMediator->isConnected()) {
+        bool ok = m_pTcpMediator->openNet();
+        if (!ok) {
+            QMessageBox::about(m_pLoginDlg, QString::fromUtf8("提示"),
+                QString::fromUtf8("无法连接服务器，请检查网络"));
+            return;
+        }
+        // 重连成功 → 重新挂载断开信号
+        connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected,
+                this, &Kernel::slot_tcpDisconnected);
+    }
     _STRU_LOGIN_RQ rq;
     strcpy_s(rq.tel, sizeof(rq.tel), tel.toStdString().c_str());
     strcpy_s(rq.pass, sizeof(rq.pass), pass.toStdString().c_str());
@@ -907,17 +918,26 @@ void Kernel::dealMeetingJoinNotify(const char* data, int len) {
 void Kernel::dealMeetingExitNotify(const char* data, int len) {
     qDebug()<<__func__;
     _STRU_MEETING_EXIT_NOTIFY* notify = (_STRU_MEETING_EXIT_NOTIFY*)data;
-    if (!m_pMeetingDlg) return;
     if (notify->isMeetingEnd) {
-        m_pMeetingDlg->appendSystemMsg(QString::fromUtf8("主持人已结束会议"));
-        m_pFriendList->updateMeetingStatus(QString::number(notify->meetingId), false);
-        cleanupLocalMeeting();
+        // 会议结束：无论本地 dialog 是否还在，都更新历史状态
+        if (m_pFriendList)
+            m_pFriendList->updateMeetingStatus(QString::number(notify->meetingId), false);
+        if (m_pMeetingDlg) {
+            m_pMeetingDlg->appendSystemMsg(QString::fromUtf8("主持人已结束会议"));
+            cleanupLocalMeeting();
+        }
+        // 确保好友列表可见
+        if (m_pFriendList && !m_pFriendList->isVisible()) {
+            m_pFriendList->show();
+            m_pFriendList->raise();
+        }
     } else {
+        if (!m_pMeetingDlg) return;
+        // 先清理屏幕共享（需在 removeMember 之前，removeMember 会 erase m_userScreenSsrc）
+        m_pMeetingDlg->onRemoteMemberLeft(notify->userId);
         m_pMeetingDlg->removeMember(notify->userId);
         m_pMeetingDlg->appendSystemMsg(QString("%1 离开了会议").arg(notify->userName));
         cleanupRemoteMember(notify->userId);
-        // 如果离开的是远端屏幕共享者，清理屏幕显示
-        m_pMeetingDlg->onRemoteMemberLeft(notify->userId);
     }
 }
 
@@ -1022,13 +1042,19 @@ void Kernel::sendJoinMeetingRequest(int meetingCode) {
 // 统一清理本地会议状态（自己退出/结束/被踢时调用）
 void Kernel::cleanupLocalMeeting()
 {
-    if (m_pMeetingDlg) {
-        m_pMeetingDlg->shutdownMedia();    // 立即释放硬件和解码器
-        m_pMeetingDlg->disconnect();        // 断开所有信号，防止残余事件触发
-        m_pMeetingDlg->hide();
-        m_pMeetingDlg->deleteLater();
-        m_pMeetingDlg = nullptr;
+    if (!m_pMeetingDlg || m_clearingMeeting) return;
+    m_clearingMeeting = true;
+
+    m_pMeetingDlg->disconnect();        // 先断开所有信号（shutdownMedia 前）
+    m_pMeetingDlg->shutdownMedia();    // 释放硬件和解码器（disconnect 已阻止排队帧投递）
+    if (m_pFriendList) {
+        m_pFriendList->show();
+        m_pFriendList->raise();
     }
+    m_pMeetingDlg->hide();
+    m_pMeetingDlg->deleteLater();
+    m_pMeetingDlg = nullptr;
+
     m_currentMeetingId = 0;
     if (m_pHeartbeatTimer) {
         m_pHeartbeatTimer->stop();
@@ -1040,6 +1066,7 @@ void Kernel::cleanupLocalMeeting()
         if (mediator) mediator->clearSsrcs();
     }
     m_ssrcToUserId.clear();
+    m_clearingMeeting = false;
 }
 
 // 清理远端成员的 SSRC 流（别人离开时调用）
@@ -1067,6 +1094,10 @@ void Kernel::slot_meetingExit() {
     rq.meetingId = m_currentMeetingId;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
     cleanupLocalMeeting();
+    if (m_pFriendList) {
+        m_pFriendList->show();
+        m_pFriendList->raise();
+    }
 }
 
 //结束会议（仅主持人）
@@ -1079,6 +1110,10 @@ void Kernel::slot_meetingEnd() {
     rq.meetingId = m_currentMeetingId;
     m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
     cleanupLocalMeeting();
+    if (m_pFriendList) {
+        m_pFriendList->show();
+        m_pFriendList->raise();
+    }
 }
 
 //发送会议聊天
@@ -1095,14 +1130,23 @@ void Kernel::slot_meetingChat(QString content) {
 //打开私聊窗口（双击通讯录好友）
 void Kernel::slot_openChat(int friendId, const QString& friendName)
 {
-    if (m_userChatDlgs.contains(friendId)) {
-        m_userChatDlgs[friendId]->show();
-        m_userChatDlgs[friendId]->raise();
-        m_userChatDlgs[friendId]->activateWindow();
+    // 清理已销毁的 dialog（防止意外 double-emit 或 Qt 内部销毁导致残留）
+    for (auto it = m_userChatDlgs.begin(); it != m_userChatDlgs.end(); ) {
+        if (!it.value()) { it = m_userChatDlgs.erase(it); }
+        else { ++it; }
+    }
+    ChatDialog* dlg = m_userChatDlgs.value(friendId, nullptr);
+    if (dlg) {
+        dlg->show();
+        dlg->raise();
+        dlg->activateWindow();
         return;
     }
-    ChatDialog* dlg = new ChatDialog(friendId, friendName);
+    dlg = new ChatDialog(friendId, friendName);
     dlg->setAttribute(Qt::WA_DeleteOnClose, false);
+    connect(dlg, &QObject::destroyed, this, [this, friendId]() {
+        m_userChatDlgs.remove(friendId);
+    });
     connect(dlg, &ChatDialog::sig_sendMessage, this, &Kernel::slot_sendUserChat);
     m_userChatDlgs[friendId] = dlg;
     dlg->show();
@@ -1243,7 +1287,6 @@ void Kernel::dealMeetingVideoNotify(const char* data, int len)
 void Kernel::dealDeleteFriendRs(const char* data, int len) {
     Q_UNUSED(len);
 
-    qDebug()<<__func__;
     _STRU_DELETE_FRIEND_RS* rs = (_STRU_DELETE_FRIEND_RS*)data;
     if (rs->result == 0) {
         //删除成功, 从列表移除

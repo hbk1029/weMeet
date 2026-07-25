@@ -23,6 +23,8 @@ int main(int argc, char *argv[])
     //启用高DPI位图
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QApplication a(argc, argv);
+    // 禁用"最后窗口关闭自动退出"：会议窗口、聊天窗口等会频繁开关，只有主动退出才应结束进程
+    a.setQuitOnLastWindowClosed(false);
 
     // 解析命令行参数
     for (int i = 1; i < argc; ++i) {

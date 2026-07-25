@@ -15,6 +15,7 @@ public:
 	void transmitData(const char* data, int len) override;
 	void setServerAddr(const char* ip, unsigned short port) override;
 	void onDisconnected() override;
+	bool isConnected() const override;
 
 signals:
 	void sig_disconnected();

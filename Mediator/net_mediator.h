@@ -18,6 +18,8 @@ public:
     virtual void transmitData(const char* data, int len) = 0;
     // TCP 连接意外断开回调
     virtual void onDisconnected() {}
+    // 连接状态查询
+    virtual bool isConnected() const { return false; }
 
 signals:
     // 收包信号（TCP/UDP 统一入口）

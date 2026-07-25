@@ -129,6 +129,7 @@ private:
     QTimer* m_pHeartbeatTimer = nullptr;
     int m_heartbeatMissCount = 0;
     bool m_tcpDisconnected = false;
+    bool m_clearingMeeting = false;  // cleanupLocalMeeting 重入守卫
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void cleanLogout();  // 登出公共清理：关窗口/清数据/重建网络

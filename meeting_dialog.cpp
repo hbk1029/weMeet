@@ -1310,18 +1310,27 @@ void MeetingDialog::destroyAllDecoders()
 
 void MeetingDialog::shutdownMedia()
 {
-    // 1. 停止所有硬件采集
-    if (m_isCameraOn) stopCamera();
-    if (m_isScreenOn) stopScreen();
+    // 1. 停止所有硬件采集（QueuedConnection 发射的空帧需立即清空）
+    if (m_isCameraOn) { stopCamera(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents); }
+    if (m_isScreenOn) { stopScreen(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents); }
 
     // 停止音频采集并销毁音频管线
     if (m_pAudioCapture) {
+        disconnect(m_pAudioCapture.get(), nullptr, this, nullptr);
         m_pAudioCapture->stop();
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         m_pAudioCapture.reset();
     }
     m_pAudioEncoder.reset();
     if (m_pAudioDsp) m_pAudioDsp.reset();
-    if (m_pAudioPlayer) m_pAudioPlayer.reset();
+    if (m_pAudioPlayer) {
+        disconnect(m_pAudioPlayer.get(), nullptr, this, nullptr);
+        m_pAudioPlayer->stop();
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        m_pAudioPlayer.reset();
+    }
     m_isSelfOff = true;
 
     // 2. 先停 Last-N 定时器，再销毁解码器（防止定时器回调访问已释放内存）
@@ -1347,7 +1356,7 @@ void MeetingDialog::shutdownMedia()
     if (m_pRecordTimer) m_pRecordTimer->stop();
     if (m_pFrameTimer) m_pFrameTimer->stop();
 
-    // 3.5 停止 ASR（异步，断开 sig_stopped 防止析构后回调）
+    // 3.5 停止 ASR
     if (m_asrClient && m_asrClient->isRunning()) {
         disconnect(m_asrClient, &AsrClient::sig_stopped, this, nullptr);
         m_asrClient->stop();
