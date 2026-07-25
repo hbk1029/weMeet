@@ -869,6 +869,46 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
     }
 }
 
+// rejoin 轻量刷新：只清成员列表/聊天/计时器，不动采集管线
+void MeetingDialog::refreshForRejoin(int meetingId, bool isCreator)
+{
+    m_meetingId = meetingId;
+    m_isCreator = isCreator;
+    ui->lb_meetingId->setText(QString::number(meetingId));
+
+    // 清远端解码器（rejoin 后由远端帧触发 getOrCreateDecoder 重建）
+    destroyAllDecoders();
+    // 清成员列表（MEMBER_INFO 会重建）
+    ui->lw_memberList->clear();
+    m_mapUserIdToItem.clear();
+    m_mapMemberIsCreator.clear();
+    m_mutedUserIds.clear();
+    m_isHostOff = false;
+    // 清远端 SSRC 映射（MEMBER_INFO 中 registerRemoteSsrc 重新注册）
+    m_userAudioSsrc.clear();
+    m_userScreenSsrc.clear();
+    // 清屏幕共享互斥状态（MEMBER_INFO 中 onRemoteScreenData 重新设置）
+    m_hasRemoteScreen = false;
+    m_remoteScreenSharerName.clear();
+    m_remoteScreenStopped = false;
+
+    // 清聊天记录 + 重置计时器 + 远端音频缓冲
+    ui->tb_messages->clear();
+    m_elapsedSec = 0;
+    ui->lb_timer->setText("00:00");
+    m_remoteAudioBufs.clear();
+
+    ui->pb_asr->setVisible(isCreator);
+
+#ifdef FEATURE_LAST_N
+    m_lastSpeechMs.clear();
+    m_pinnedUsers.clear();
+#endif
+    // 不调 initAudioPipe / initCameraPipe / initMeetingLayout
+    // 采集/编码/渲染管线保持运行，发送已由 m_tcpDisconnected=false 恢复
+    TRACE("REJOIN refresh meetingId=%d isCreator=%d (pipelines preserved)", meetingId, isCreator);
+}
+
 // ---- 音频管线 ----
 
 void MeetingDialog::initAudioPipe()

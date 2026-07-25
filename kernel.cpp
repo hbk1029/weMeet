@@ -120,6 +120,9 @@ Kernel::Kernel(QObject *parent) :
     connect(m_pLoginDlg, &LoginDialog::sig_closeProcess, this, &Kernel::slot_closeProcess);
     connect(m_pTcpMediator.get(), &TcpMediator::sig_dealData, this, &Kernel::slot_dealData, Qt::AutoConnection);
     connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
+    m_pReconnectTimer = new QTimer(this);
+    m_pReconnectTimer->setSingleShot(true);
+    connect(m_pReconnectTimer, &QTimer::timeout, this, &Kernel::tryReconnect);
     connect(m_pLoginDlg, &LoginDialog::sig_registerData, this, &Kernel::slot_registerData);
     connect(m_pLoginDlg, &LoginDialog::sig_loginData, this, &Kernel::slot_loginData);
     connect(m_pFriendList, &FriendList::sig_addFriendItem, this, &Kernel::slot_addFriendItem);
@@ -155,11 +158,14 @@ Kernel::Kernel(QObject *parent) :
                 TRACE("IDR_REQ remote targetUserId=%d videoSource=%d", targetUserId, videoSource);
             });
 
+            // 首次加入：完整初始化管线和时钟
+            startSessionClock();
+            m_pMeetingDlg->setSessionClock(&m_sessionClock);
+            m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
+        } else {
+            // rejoin：轻量刷新，不动采集/编码/渲染管线
+            m_pMeetingDlg->refreshForRejoin(meetingId, isCreator);
         }
-        // 音视频同步：先启动会话时钟并注入，再初始化管线（确保采集启动时时钟已就绪）
-        startSessionClock();
-        m_pMeetingDlg->setSessionClock(&m_sessionClock);
-        m_pMeetingDlg->setMeetingInfo(meetingId, isCreator);
         m_pMeetingDlg->setUserName(m_name);
         m_pMeetingDlg->setMyUserId(m_myId);
         // 注入 RTCP 管理器（用于时钟同步）
@@ -728,6 +734,8 @@ void Kernel::cleanLogout()
     m_name.clear();
     m_currentMeetingId = 0;
     m_tcpDisconnected = false;
+    m_reconnectAttempt = 0;
+    if (m_pReconnectTimer) m_pReconnectTimer->stop();
     resetLogCounters();
     // 5. 关闭 UDP 媒体传输
     if (m_pUdpMediator) {
@@ -1469,6 +1477,10 @@ void Kernel::dealForceLogoutNotify(const char* data, int len) {
 // ---- TCP 意外断线自动重连 ----
 void Kernel::slot_tcpDisconnected()
 {
+    // 重入守卫：防止 openNet() 同步触发 sig_disconnected 导致递归
+    if (m_reconnecting) return;
+    m_reconnecting = true;
+
     qDebug() << "[Kernel] TCP 意外断线，尝试重连...";
     TRACE("TCP_DISCONNECTED: unexpected disconnect detected");
 
@@ -1488,11 +1500,14 @@ void Kernel::slot_tcpDisconnected()
         m_pTcpMediator->closeNet();
     }
 
-    // 启动异步重连
-    tryReconnect(0);
+    // 启动异步重连（重置计数，立即首次尝试）
+    m_reconnectAttempt = 0;
+    if (m_pReconnectTimer) m_pReconnectTimer->stop();
+    m_reconnecting = false;
+    tryReconnect();
 }
 
-void Kernel::tryReconnect(int retryCount)
+void Kernel::tryReconnect()
 {
     if (!m_pTcpMediator) {
         if (m_pLoginDlg) m_pLoginDlg->show();
@@ -1500,36 +1515,35 @@ void Kernel::tryReconnect(int retryCount)
         return;
     }
 
+    // 幂等检查：已连接则跳过（防止排队超时事件在 stop() 后仍投递）
+    if (m_pTcpMediator->isConnected()) {
+        TRACE("TCP_RECONNECT: already connected, skipping retry");
+        m_reconnectAttempt = 0;
+        return;
+    }
+
     bool ok = m_pTcpMediator->openNet();
-    qDebug() << "[Kernel] TCP 重连尝试" << (retryCount + 1) << "/3:" << (ok ? "成功" : "失败");
 
     if (ok) {
-        TRACE("TCP_DISCONNECTED: reconnected successfully");
+        TRACE("TCP_RECONNECT: attempt %d succeeded, re-joining meeting", m_reconnectAttempt + 1);
+        m_reconnectAttempt = 0;
         if (m_tcpDisconnected && m_currentMeetingId != 0) {
             m_tcpDisconnected = false;
             TRACE("TCP_RECONNECT: re-joining meeting %d", m_currentMeetingId);
             ensureUdpReady();
             sendJoinMeetingRequest(m_currentMeetingId);
         } else if (m_tcpDisconnected) {
-            // 用户在断线期间已退出会议，仅重置标志位
             m_tcpDisconnected = false;
             TRACE("TCP_RECONNECT: meeting already left, resetting flag");
         }
         return;
     }
 
-    if (retryCount < 2) {
-        QTimer::singleShot(1000, this, [this, retryCount]() {
-            tryReconnect(retryCount + 1);
-        });
-    } else {
-        TRACE("TCP_DISCONNECTED: reconnection failed after 3 attempts");
-        if (m_tcpDisconnected && m_currentMeetingId != 0) {
-            cleanupLocalMeeting();
-            m_tcpDisconnected = false;
-        }
-        QMessageBox::about(m_pFriendList, "提示", "与服务器连接已断开，请重新登录");
-        if (m_pLoginDlg) m_pLoginDlg->show();
-        cleanLogout();
-    }
+    // 指数退避：1s → 2s → 4s → 8s → 16s → 30s（封顶）
+    // 钳制 attempt 上限为 30，防止 1<<31 有符号整数溢出 UB
+    int attempt = qMin(m_reconnectAttempt, 30);
+    int delayMs = qMin(1000 * (1 << attempt), 30000);
+    TRACE("TCP_RECONNECT: attempt %d failed, next in %dms", m_reconnectAttempt + 1, delayMs);
+    m_reconnectAttempt++;
+    if (m_pReconnectTimer) m_pReconnectTimer->start(delayMs);
 }

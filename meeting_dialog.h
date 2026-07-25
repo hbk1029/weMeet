@@ -53,6 +53,7 @@ public:
     ~MeetingDialog();
     //设置会议信息
     void setMeetingInfo(int meetingId, bool isCreator);
+    void refreshForRejoin(int meetingId, bool isCreator);  // rejoin 轻量刷新（不动管线）
     //设置窗口标题显示用户名
     void setUserName(const QString& name);
     void setMyUserId(int userId) { m_myUserId = userId; }
@@ -72,7 +73,7 @@ public:
     void setEncoderBitrate(int videoSource, int bitrate);
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
-    void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; }
+    void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; m_avSyncer.setRtcpManager(pRtcp); }
     void setRemoteAudioSsrc(int userId, unsigned int ssrc)  { m_userAudioSsrc[userId] = ssrc; }
     void setRemoteScreenSsrc(int userId, unsigned int ssrc) { m_userScreenSsrc[userId] = ssrc; }
     void onRemoteScreenData(int userId);  // 远端屏幕数据到达时记录共享者（屏幕共享互斥）

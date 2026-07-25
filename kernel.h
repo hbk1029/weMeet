@@ -130,6 +130,9 @@ private:
     int m_heartbeatMissCount = 0;
     bool m_tcpDisconnected = false;
     bool m_clearingMeeting = false;  // cleanupLocalMeeting 重入守卫
+    int m_reconnectAttempt = 0;      // 重连尝试次数（指数退避用）
+    QTimer* m_pReconnectTimer = nullptr;  // 重连定时器
+    bool m_reconnecting = false;     // slot_tcpDisconnected 重入守卫
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void cleanLogout();  // 登出公共清理：关窗口/清数据/重建网络
@@ -177,7 +180,7 @@ public slots:
     void slot_rtcpTick();  // RTCP 定时发送 SR/RR + 自适应码率检查
     void slot_tcpDisconnected();  // TCP 意外断线 → 自动重连
     void slot_sendHeartbeat();    // 定时发送心跳 PING
-    void tryReconnect(int retryCount);  // 异步重连（QTimer 驱动，不阻塞 UI）
+    void tryReconnect();  // 异步重连（指数退避，无限重试）
 };
 
 #endif // KERNEL_H
