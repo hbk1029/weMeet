@@ -447,7 +447,7 @@ bool MediaRecorder::openVideo()
 
     m_pScaler = sws_getContext(m_recWidth, m_recHeight, AV_PIX_FMT_BGRA,
                                m_recWidth, m_recHeight, AV_PIX_FMT_YUV420P,
-                               SWS_BICUBIC, nullptr, nullptr, nullptr);
+                               SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
     if (!m_pScaler) {
         qDebug() << "[MediaRecorder] sws_getContext 失败";
         return false;

@@ -25,6 +25,8 @@ public slots:
 
     // 帮本地预览把 QImage(RGB) 转成 YuvFrame，统一走 YUV 渲染管线
     static YuvFrame fromQImage(const QImage& img);
+    // YUV420P → RGB24 QImage，用于录制画布合成等需 QImage 的路径
+    static QImage yuvToQImage(const YuvFrame& yuv, int w, int h);
 
 protected:
     void initializeGL() override;   // 显卡初始化：建纹理 + 编译 shader

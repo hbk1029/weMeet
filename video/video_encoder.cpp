@@ -80,7 +80,7 @@ bool VideoEncoder::init(int width, int height, int fps, int bitrate)
     // --------------- RGB→YUV 转换器 ---------------
     m_pScaler = sws_getContext(width, height, AV_PIX_FMT_RGB24,   // 输入: 原始图像
                                width, height, AV_PIX_FMT_YUV420P, // 输出: 转换后图像
-                               SWS_BICUBIC,                       // 算法: 双三次插值
+                               SWS_FAST_BILINEAR,                // 快速双线性，实时编码无需最高质量
                                nullptr, nullptr, nullptr);        // 高级参数
 
     // --------------- 完成 ---------------

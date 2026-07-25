@@ -65,12 +65,12 @@ void StatsCollector::countSentVideo(const QByteArray& data, int videoSource)
     }
 }
 
-void StatsCollector::countCameraFrame(QImage /*frame*/)
+void StatsCollector::countCameraFrame(YuvFrame /*frame*/, int /*w*/, int /*h*/, qint64 /*captureMs*/)
 {
     m_cameraRecv.packets++;
 }
 
-void StatsCollector::countScreenFrame(QImage /*frame*/)
+void StatsCollector::countScreenFrame(YuvFrame /*frame*/, int /*w*/, int /*h*/, qint64 /*captureMs*/)
 {
     m_screenRecv.packets++;
 }

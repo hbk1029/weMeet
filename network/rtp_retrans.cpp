@@ -47,51 +47,69 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
     auto& state = m_receivers[ssrc];
 
     if (!state.isStarted) {
-        state.lastSeq   = seq;
-        state.isStarted = true;
+        state.maxSeq      = seq;
+        state.receivedMap = 1;           // bit 0 = 当前包
+        state.isStarted   = true;
         return {0, 0};
     }
 
-    unsigned short prevSeq = state.lastSeq;
-    int diff = static_cast<int>(seq) - static_cast<int>(prevSeq);
+    int diff = static_cast<int>(seq) - static_cast<int>(state.maxSeq);
 
-    // 重复包
+    // ---- 重复包 ----
     if (diff == 0) return {0, 0};
 
-    // 乱序/晚到/重传（不更新 lastSeq）
-    if (diff < 0 && diff >= -SEQ_HALF_RANGE) return {0, 0};
-
-    // 16-bit 序号回绕
-    if (diff < -SEQ_HALF_RANGE) {
-        int gap = ((SEQ_MODULO - 1) - prevSeq) + seq;
-        state.lastSeq = seq;
-        // 回绕时 gap 上限：prevSeq~65535 之间的包，最多 SEQ_MODULO 个
-        if (gap > 0 && gap <= MAX_NACK_COUNT) {
-            return { static_cast<unsigned short>(prevSeq + 1), static_cast<unsigned short>(gap) };
-        }
-        // 间隙太大 → 状态异常，直接请求 IDR
-        if (gap > MAX_NACK_COUNT && gap <= MAX_IDR_GAP) {
-            return {0, gap};
-        }
-        // 极其巨大的间隙（如 FU-A 导致的误报）→ 重置状态
-        state.lastSeq = seq;
+    // ---- 乱序/晚到：在窗口内则补标记，阻止后续误报 ----
+    if (diff < 0 && diff >= -SEQ_HALF_RANGE) {
+        int offset = state.maxSeq - seq;
+        if (offset < REORDER_WINDOW)
+            state.receivedMap |= (1u << offset);
         return {0, 0};
     }
 
-    // 正常递增
-    state.lastSeq = seq;
-
-    if (diff == 1) return {0, 0};
-
-    // diff > 1：有丢包
-    unsigned short gapCount = static_cast<unsigned short>(diff - 1);
-    if (gapCount <= MAX_NACK_COUNT) {
-        return { static_cast<unsigned short>(prevSeq + 1), gapCount };
+    // ---- 16-bit 序号回绕 ----
+    if (diff < -SEQ_HALF_RANGE) {
+        unsigned short firstLost = 0, lostCount = 0;
+        for (int p = REORDER_WINDOW - 1; p >= 0; p--) {
+            if ((state.receivedMap >> p) & 1) {
+                if (firstLost != 0) break;
+            } else {
+                if (firstLost == 0) firstLost = state.maxSeq - p;
+                lostCount++;
+            }
+        }
+        state.maxSeq      = seq;
+        state.receivedMap = 1;
+        if (lostCount > 0 && lostCount <= MAX_NACK_COUNT)
+            return {firstLost, lostCount};
+        if (lostCount > MAX_NACK_COUNT && lostCount <= MAX_IDR_GAP)
+            return {0, lostCount};
+        return {0, 0};
     }
-    if (gapCount <= MAX_IDR_GAP) {
-        return {0, gapCount};
+
+    // ---- 新包（seq > maxSeq）：推进位图窗口 ----
+    int shift = diff;
+    unsigned short firstLost = 0, lostCount = 0;
+
+    // 扫描被挤出窗口的位（高位→低位 = 最老→最新），0 位 = 确认丢包
+    int scanEnd = (shift >= REORDER_WINDOW) ? 0 : REORDER_WINDOW - shift;
+
+    for (int p = REORDER_WINDOW - 1; p >= scanEnd; p--) {
+        if ((state.receivedMap >> p) & 1) {
+            if (firstLost != 0) break;         // 连续丢包段结束
+        } else {
+            if (firstLost == 0) firstLost = state.maxSeq - p;
+            lostCount++;
+        }
     }
-    // 极大间隙 → 状态异常，不报告（可能是编码器重启、SSRC 复用等）
+
+    // 推进位图：左移 shift 位，bit 0 置 1
+    state.receivedMap = ((state.receivedMap << shift) | 1) & 0xFFFF;
+    state.maxSeq = seq;
+
+    if (lostCount > 0 && lostCount <= MAX_NACK_COUNT)
+        return {firstLost, lostCount};
+    if (lostCount > MAX_NACK_COUNT && lostCount <= MAX_IDR_GAP)
+        return {0, lostCount};
     return {0, 0};
 }
 

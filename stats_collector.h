@@ -30,8 +30,8 @@ public slots:
     void countSentAudio(const QByteArray& data, qint64 captureMs);
     void countReceivedAudio(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/);
     void countSentVideo(const QByteArray& data, int videoSource);
-    void countCameraFrame(QImage /*frame*/);
-    void countScreenFrame(QImage /*frame*/);
+    void countCameraFrame(YuvFrame /*frame*/, int /*w*/, int /*h*/, qint64 /*captureMs*/);
+    void countScreenFrame(YuvFrame /*frame*/, int /*w*/, int /*h*/, qint64 /*captureMs*/);
 
 private slots:
     void tick();  // 每秒触发：输出 JSONL → 重置计数器

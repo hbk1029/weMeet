@@ -38,7 +38,9 @@ struct MemberDecoderInfo {
     OpenGLRenderer* pRenderer = nullptr;
     QWidget*        pCard     = nullptr;
     QLabel*         pNameLabel = nullptr;
-    QImage          heldImg;          // AV 同步暂存帧
+    YuvFrame        heldImg;          // AV 同步暂存帧（YUV 直出，零转换给渲染器）
+    int             heldW    = 0;     // 暂存帧宽度
+    int             heldH    = 0;     // 暂存帧高度
     qint64          heldMs   = 0;     // 暂存帧 captureMs
 #ifdef FEATURE_LAST_N
     bool            isFrozen  = false; // Last-N 冻结态：解码器已销毁，卡片保留静态快照
@@ -251,9 +253,11 @@ private:
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）
     QTimer* m_pFrameTimer = nullptr;  // 录帧定时器（25fps）
     int m_recordSec;
-    QImage m_screenFrame;         // 屏幕快照
-    QImage m_screenFrameHolder;   // 音画同步：屏幕共享暂存帧
-    qint64 m_screenHolderMs = 0;  // 暂存帧 captureMs
+    QImage m_screenFrame;         // 屏幕快照（录制合成用 QImage）
+    YuvFrame m_screenFrameHolder; // 音画同步：屏幕共享暂存帧（YUV 直出）
+    int m_screenHolderW = 0;     // 暂存帧宽度
+    int m_screenHolderH = 0;     // 暂存帧高度
+    qint64 m_screenHolderMs = 0; // 暂存帧 captureMs
     QImage m_localFrame;          // 本地摄像头快照
     std::map<int, QImage> m_remoteFrames;  // 远端摄像头快照
     // 远端音频缓冲

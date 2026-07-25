@@ -2,12 +2,11 @@
 #define VIDEO_DECODER_H
 
 #include <QObject>
-#include <QImage>
 #include <QElapsedTimer>
+#include "opengl_render.h"   // YuvFrame
 extern "C" {
 #include "libavcodec/avcodec.h"
 #include "libavutil/imgutils.h"
-#include "libswscale/swscale.h"
 }
 
 class VideoDecoder : public QObject
@@ -23,27 +22,23 @@ public:
 
 private:
     AVCodecContext* m_pDecoder = nullptr;
-    AVFrame* m_pFrame = nullptr;
-    uint8_t* m_pBuffer = nullptr;
-    SwsContext* m_pScaler = nullptr;
-    int m_width  = 0;
-    int m_height = 0;
-    bool m_hasIdr = false;        // 收到首个IDR后才开始解码
-    qint64 m_pendingCaptureMs = 0;
+    AVFrame*        m_pFrame   = nullptr;
 
     // ── 追帧（catch-up）状态 ──
-    bool   m_catchUp = false;       // 是否在追帧模式（丢弃非 IDR 帧）
-    qint64 m_lastCapMs = 0;         // 上一帧的 captureMs（发送端会话时钟，用于检测积压突发）
-    qint64 m_lastWallMs = 0;        // 上一帧到达时的接收端系统时间 ms
-    int    m_catchUpDropCount = 0;  // 追帧模式中丢弃的帧数
-    QElapsedTimer m_wallClock;      // 单调时钟，替代 wallMs()
+    bool       m_hasIdr     = false;
+    bool       m_catchUp    = false;
+    qint64     m_lastCapMs  = 0;
+    qint64     m_lastWallMs = 0;
+    int        m_catchUpDropCount = 0;
+    QElapsedTimer m_wallClock;
+    qint64     m_pendingCaptureMs = 0;
 
 signals:
-    void sig_decodedData(QImage frame, qint64 captureMs);
+    void sig_decodedData(YuvFrame frame, int width, int height, qint64 captureMs);
 
 public slots:
     void slot_decode(const QByteArray& data, qint64 captureMs = 0);
-    void slot_reset();  // 重置解码器+追帧状态
+    void slot_reset();
 };
 
 #endif

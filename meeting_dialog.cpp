@@ -1006,22 +1006,19 @@ void MeetingDialog::initCameraPipe()
 
     // 远端屏幕共享解码帧 → 音画同步决策 → 渲染（含屏幕共享互斥）
     connect(m_pScreenDecoder.get(), &VideoDecoder::sig_decodedData, this,
-            [this](QImage img, qint64 captureMs) {
+            [this](YuvFrame yuv, int w, int h, qint64 captureMs) {
         static int scrFrameCnt = 0;
         if (++scrFrameCnt % 30 == 0 || scrFrameCnt <= 5)
             TRACE("SCRN_DECODE #%d size=%dx%d capMs=%lld stopped=%d",
-                  scrFrameCnt, img.width(), img.height(), captureMs, (int)m_remoteScreenStopped);
+                  scrFrameCnt, w, h, captureMs, (int)m_remoteScreenStopped);
         if (m_remoteScreenStopped) m_remoteScreenStopped = false;
-        // 首帧：远端屏幕共享开始，禁用本地共享按钮（屏幕共享互斥）
         if (!m_hasRemoteScreen) {
             m_hasRemoteScreen = true;
-            // 本地正在共享时收到远端流 → 停止本地共享，让位给远端
             if (m_isScreenOn) {
                 TRACE("SCREEN_MUTEX: local screen stopped, yielding to remote sharer [%s]",
                       m_remoteScreenSharerName.toStdString().c_str());
                 stopScreen();
             }
-            // 禁用屏幕共享按钮，显示当前共享者
             QString sharer = m_remoteScreenSharerName.isEmpty()
                 ? QString::fromUtf8("远端")
                 : m_remoteScreenSharerName;
@@ -1032,7 +1029,6 @@ void MeetingDialog::initCameraPipe()
                 "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }");
         }
 
-        // 音画同步：查找屏幕共享者的 audioSsrc 做时钟域映射
         int screenUserId = 0;
         for (const auto& kv : m_userScreenSsrc) { screenUserId = kv.first; break; }
         if (screenUserId > 0 && m_pRtcpManager) {
@@ -1041,15 +1037,16 @@ void MeetingDialog::initCameraPipe()
                 unsigned int audioSsrc = ssrcIt->second;
                 AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, true);
                 if (act == AVSyncer::Enqueue) {
-                    m_screenFrameHolder = img;         // 暂存一帧等音频追上
+                    m_screenFrameHolder = yuv;
+                    m_screenHolderW     = w;
+                    m_screenHolderH     = h;
                     m_screenHolderMs    = captureMs;
                     return;
                 }
                 if (act == AVSyncer::Drop) {
-                    if (m_screenHolderMs > 0 && !m_screenFrameHolder.isNull()) {
+                    if (m_screenHolderMs > 0 && !m_screenFrameHolder.y.isEmpty()) {
                         m_pMainRenderer->slot_setFrame(
-                            OpenGLRenderer::fromQImage(m_screenFrameHolder),
-                            m_screenFrameHolder.width(), m_screenFrameHolder.height(),
+                            m_screenFrameHolder, m_screenHolderW, m_screenHolderH,
                             m_screenHolderMs);
                         m_screenHolderMs = 0;
                     }
@@ -1059,9 +1056,8 @@ void MeetingDialog::initCameraPipe()
             }
         }
 
-        m_pMainRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
-                                       img.width(), img.height(), captureMs);
-        m_screenFrame = img.copy();
+        m_pMainRenderer->slot_setFrame(yuv, w, h, captureMs);
+        m_screenFrame = OpenGLRenderer::yuvToQImage(yuv, w, h);
     });
 
     m_isCameraOn = false;
@@ -1262,25 +1258,25 @@ VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userN
 
     // 5. 连接解码帧 → 音画同步决策 → 渲染
     connect(info.pDecoder, &VideoDecoder::sig_decodedData, this,
-            [this, userId](QImage img, qint64 captureMs) {
+            [this, userId](YuvFrame yuv, int w, int h, qint64 captureMs) {
         auto dit = m_userDecoders.find(userId);
         if (dit == m_userDecoders.end() || !dit->second.pRenderer) return;
 
-        // 音画同步：以音频为主时钟，视频追赶
         auto ssrcIt = m_userAudioSsrc.find(userId);
         if (ssrcIt != m_userAudioSsrc.end() && m_pRtcpManager) {
             unsigned int audioSsrc = ssrcIt->second;
             AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, false);
             if (act == AVSyncer::Enqueue) {
-                dit->second.heldImg = img;
+                dit->second.heldImg = yuv;
+                dit->second.heldW   = w;
+                dit->second.heldH   = h;
                 dit->second.heldMs  = captureMs;
                 return;
             }
             if (act == AVSyncer::Drop) {
-                if (dit->second.heldMs > 0 && !dit->second.heldImg.isNull()) {
+                if (dit->second.heldMs > 0 && !dit->second.heldImg.y.isEmpty()) {
                     dit->second.pRenderer->slot_setFrame(
-                        OpenGLRenderer::fromQImage(dit->second.heldImg),
-                        dit->second.heldImg.width(), dit->second.heldImg.height(),
+                        dit->second.heldImg, dit->second.heldW, dit->second.heldH,
                         dit->second.heldMs);
                     dit->second.heldMs = 0;
                 }
@@ -1289,9 +1285,8 @@ VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userN
             dit->second.heldMs = 0;
         }
 
-        dit->second.pRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
-                                              img.width(), img.height(), captureMs);
-        m_remoteFrames[userId] = img.copy();
+        dit->second.pRenderer->slot_setFrame(yuv, w, h, captureMs);
+        m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
     });
 
     // 6. StatsCollector
@@ -1709,7 +1704,7 @@ void MeetingDialog::unfreezeDecoderIfNeeded(int userId)
 
     // 2. 重连信号：解码帧 → 音画同步决策 → 渲染 + 快照
     connect(it->second.pDecoder, &VideoDecoder::sig_decodedData, this,
-            [this, userId](QImage img, qint64 captureMs) {
+            [this, userId](YuvFrame yuv, int w, int h, qint64 captureMs) {
         auto dit = m_userDecoders.find(userId);
         if (dit == m_userDecoders.end() || !dit->second.pRenderer) return;
 
@@ -1718,15 +1713,16 @@ void MeetingDialog::unfreezeDecoderIfNeeded(int userId)
             unsigned int audioSsrc = ssrcIt->second;
             AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, false);
             if (act == AVSyncer::Enqueue) {
-                dit->second.heldImg = img;
+                dit->second.heldImg = yuv;
+                dit->second.heldW   = w;
+                dit->second.heldH   = h;
                 dit->second.heldMs  = captureMs;
                 return;
             }
             if (act == AVSyncer::Drop) {
-                if (dit->second.heldMs > 0 && !dit->second.heldImg.isNull()) {
+                if (dit->second.heldMs > 0 && !dit->second.heldImg.y.isEmpty()) {
                     dit->second.pRenderer->slot_setFrame(
-                        OpenGLRenderer::fromQImage(dit->second.heldImg),
-                        dit->second.heldImg.width(), dit->second.heldImg.height(),
+                        dit->second.heldImg, dit->second.heldW, dit->second.heldH,
                         dit->second.heldMs);
                     dit->second.heldMs = 0;
                 }
@@ -1735,9 +1731,8 @@ void MeetingDialog::unfreezeDecoderIfNeeded(int userId)
             dit->second.heldMs = 0;
         }
 
-        dit->second.pRenderer->slot_setFrame(OpenGLRenderer::fromQImage(img),
-                                              img.width(), img.height(), captureMs);
-        m_remoteFrames[userId] = img.copy();
+        dit->second.pRenderer->slot_setFrame(yuv, w, h, captureMs);
+        m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
     });
 
     // 3. StatsCollector 重连

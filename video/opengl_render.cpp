@@ -209,3 +209,30 @@ YuvFrame OpenGLRenderer::fromQImage(const QImage& img)
     }
     return yuv;
 }
+
+QImage OpenGLRenderer::yuvToQImage(const YuvFrame& yuv, int w, int h)
+{
+    QImage rgb(w, h, QImage::Format_RGB888);
+    const uchar* Y = (const uchar*)yuv.y.constData();
+    const uchar* U = (const uchar*)yuv.u.constData();
+    const uchar* V = (const uchar*)yuv.v.constData();
+
+    for (int row = 0; row < h; row++) {
+        uchar* dst = rgb.scanLine(row);
+        int uvRow = row / 2;
+        for (int col = 0; col < w; col++) {
+            int y = Y[row * w + col];
+            int u = U[uvRow * (w / 2) + col / 2] - 128;
+            int v = V[uvRow * (w / 2) + col / 2] - 128;
+
+            int r = y + ((1402 * v) / 1000);
+            int g = y - ((344 * u + 714 * v) / 1000);
+            int b = y + ((1772 * u) / 1000);
+
+            dst[col * 3 + 0] = (r < 0) ? 0 : (r > 255) ? 255 : (uchar)r;
+            dst[col * 3 + 1] = (g < 0) ? 0 : (g > 255) ? 255 : (uchar)g;
+            dst[col * 3 + 2] = (b < 0) ? 0 : (b > 255) ? 255 : (uchar)b;
+        }
+    }
+    return rgb;
+}
