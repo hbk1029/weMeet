@@ -245,9 +245,15 @@ private:
     AVSyncer m_avSyncer;                          // 音视频同步决策器（per-stream 音频主时钟追帧）
     // ASR 语音识别
     AsrClient* m_asrClient = nullptr;
-    QLabel* m_pCaptionLabel = nullptr;
     QString m_minutesText;
     void saveMinutes();
+    // ─── 字幕浮层（主视频区底部，居中大字幕）───
+    QLabel* m_pCaptionLabel = nullptr;               // 主视频区底部浮层，14px 半透明黑底
+    QTimer* m_pCaptionTimer = nullptr;               // final 结果淡出定时器
+    static constexpr int CAPTION_DISPLAY_MS = 5000;
+    static constexpr int CAPTION_FADE_MS    = 500;
+    void cancelCaptionFade();                         // 取消定时器+停止动画+恢复不透明度
+    void startCaptionFade(QLabel* label);              // 淡出动画
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）

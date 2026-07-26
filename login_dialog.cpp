@@ -122,8 +122,6 @@ QString LoginDialog::getPass() const
 void LoginDialog::closeEvent(QCloseEvent *event)
 {
     qDebug()<<__func__;
-    event->ignore();
-    if (QMessageBox::question(this, "提示", "是否退出?") == QMessageBox::Yes) {
-         Q_EMIT sig_closeProcess();
-    }
+    event->accept();
+    Q_EMIT sig_closeProcess();
 }

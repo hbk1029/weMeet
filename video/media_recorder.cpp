@@ -12,7 +12,6 @@ MediaRecorder::MediaRecorder(QObject *parent)
     moveToThread(m_pWorkerThread.get());
     m_pWorkerThread->start();
 
-    qRegisterMetaType<YuvFrame>("YuvFrame");
     TRACE("MEDIA_REC 已创建, worker 线程已启动");
 
     m_pPacket = av_packet_alloc();
@@ -74,15 +73,6 @@ void MediaRecorder::pushVideo(const QImage &image)
                               Q_ARG(QImage, image));
 }
 
-void MediaRecorder::pushVideoYuv(YuvFrame frame, int width, int height)
-{
-    QMetaObject::invokeMethod(this, "slot_encodeVideoYuv",
-                              Qt::QueuedConnection,
-                              Q_ARG(YuvFrame, frame),
-                              Q_ARG(int, width),
-                              Q_ARG(int, height));
-}
-
 void MediaRecorder::setClock(QElapsedTimer* pClock)
 {
     m_pClock = pClock;
@@ -123,7 +113,7 @@ void MediaRecorder::slot_encodeAudio(QByteArray pcmData)
 {
     if (!m_isRecording.load() || !m_pAudioEncoder || !m_pAudioFrame) return;
 
-    const int expectedSize = PCM_FRAME_SAMPLES * BYTES_PER_SAMPLE;
+    const int expectedSize = PCM_FRAME_SAMPLES * 2;
     if (pcmData.size() < expectedSize) return;
 
     if (m_readPos > 0 && m_audioBuffer.size() == m_readPos) {
@@ -133,7 +123,7 @@ void MediaRecorder::slot_encodeAudio(QByteArray pcmData)
 
     m_audioBuffer.append(pcmData.constData(), expectedSize);
 
-    const int aacFrameBytes = AAC_FRAME_SAMPLES * BYTES_PER_SAMPLE;
+    const int aacFrameBytes = AAC_FRAME_SAMPLES * 2;
 
     while (m_audioBuffer.size() - m_readPos >= aacFrameBytes) {
         const int16_t *s16Buf = reinterpret_cast<const int16_t*>(
@@ -184,9 +174,8 @@ void MediaRecorder::slot_encodeVideo(QImage image)
         return;
     if (image.isNull()) return;
 
-    QImage src = image;
-    if (src.format() != QImage::Format_RGB32)
-        src = src.convertToFormat(QImage::Format_RGB32);
+    QImage src = (image.format() != QImage::Format_RGB32)
+        ? image.convertToFormat(QImage::Format_RGB32) : image;
     if (src.width() != m_recWidth || src.height() != m_recHeight)
         src = src.scaled(m_recWidth, m_recHeight, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
@@ -211,62 +200,6 @@ void MediaRecorder::slot_encodeVideo(QImage image)
         if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
         if (ret < 0) {
             qDebug() << "[MediaRecorder] 视频 receive_packet 错误:" << ret;
-            break;
-        }
-        writeFile(m_pPacket, m_pVideoStream);
-    }
-}
-
-void MediaRecorder::slot_encodeVideoYuv(YuvFrame frame, int width, int height)
-{
-    if (!m_isRecording.load() || !m_pVideoEncoder || !m_pVideoFrame)
-        return;
-
-    if (frame.y.isEmpty()) return;
-
-    // 分辨率不匹配时跳过（YUV420P 缩放需单独 sws_ctx，暂不实现）
-    if (width != m_recWidth || height != m_recHeight) {
-        if (++m_vidSendErrCount <= 3)
-            qDebug() << "[MediaRecorder] YUV 分辨率不匹配:" << width << "x" << height
-                     << "期望:" << m_recWidth << "x" << m_recHeight;
-        return;
-    }
-
-    av_frame_make_writable(m_pVideoFrame);
-
-    // 逐行拷贝 Y 平面（亮度，完整分辨率）
-    int halfW = width / 2, halfH = height / 2;
-    for (int row = 0; row < height; row++)
-        memcpy(m_pVideoFrame->data[0] + row * m_pVideoFrame->linesize[0],
-               frame.y.constData() + row * width, width);
-
-    // 逐行拷贝 U 平面（蓝色分量，半分辨率）
-    for (int row = 0; row < halfH; row++)
-        memcpy(m_pVideoFrame->data[1] + row * m_pVideoFrame->linesize[1],
-               frame.u.constData() + row * halfW, halfW);
-
-    // 逐行拷贝 V 平面（红色分量，半分辨率）
-    for (int row = 0; row < halfH; row++)
-        memcpy(m_pVideoFrame->data[2] + row * m_pVideoFrame->linesize[2],
-               frame.v.constData() + row * halfW, halfW);
-
-    qint64 elapsedMs = m_pClock->elapsed() - m_clockOffsetMs;
-    m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
-
-    int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
-    if (ret < 0 && ret != AVERROR(EAGAIN)) {
-        if (++m_vidSendErrCount <= 3)
-            qDebug() << "[MediaRecorder] 视频 send_frame 错误:" << ret;
-        return;
-    }
-
-    while (true) {
-        av_packet_unref(m_pPacket);
-        ret = avcodec_receive_packet(m_pVideoEncoder, m_pPacket);
-        if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) break;
-        if (ret < 0) {
-            if (++m_vidRecvErrCount <= 3)
-                qDebug() << "[MediaRecorder] 视频 receive_packet 错误:" << ret;
             break;
         }
         writeFile(m_pPacket, m_pVideoStream);
@@ -437,13 +370,11 @@ bool MediaRecorder::openVideo()
     m_pVideoFrame->width = m_recWidth;
     m_pVideoFrame->height = m_recHeight;
 
-    int frameSize = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, m_recWidth, m_recHeight, 1);
-    m_pVideoBuffer = (uint8_t*)av_malloc(frameSize);
-    if (!m_pVideoBuffer) return false;
-
-    av_image_fill_arrays(m_pVideoFrame->data, m_pVideoFrame->linesize,
-                         m_pVideoBuffer, AV_PIX_FMT_YUV420P,
-                         m_recWidth, m_recHeight, 1);
+    ret = av_frame_get_buffer(m_pVideoFrame, 0);
+    if (ret < 0) {
+        qDebug() << "[MediaRecorder] 视频帧 get_buffer 错误:" << ret;
+        return false;
+    }
 
     m_pScaler = sws_getContext(m_recWidth, m_recHeight, AV_PIX_FMT_BGRA,
                                m_recWidth, m_recHeight, AV_PIX_FMT_YUV420P,
@@ -509,7 +440,6 @@ void MediaRecorder::closeMp4()
 
     // 释放视频编码资源，下次录制全新创建（复用 flush 后状态脏导致静默丢帧）
     if (m_pScaler)      { sws_freeContext(m_pScaler); m_pScaler = nullptr; }
-    if (m_pVideoBuffer) { av_free(m_pVideoBuffer); m_pVideoBuffer = nullptr; }
     if (m_pVideoFrame)  { av_frame_free(&m_pVideoFrame); }
     if (m_pVideoEncoder) { avcodec_free_context(&m_pVideoEncoder); }
 

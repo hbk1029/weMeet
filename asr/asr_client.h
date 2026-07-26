@@ -10,16 +10,18 @@ public:
     explicit AsrClient(QObject* parent = nullptr);
     ~AsrClient();
 
-    void start(const QString& modelPath);                      // 启动 WeMeetAsr.exe 子进程
-    void stop();                                                // 关闭 stdin，等待进程退出
-    void sendPcm(const int16_t* pcm48k, int samples48k);       // 48kHz 降采样到 16kHz 后写入 stdin
-    bool isRunning() const;
+    void start(const QString& modelPath);  // 启动进程（首次）/ 恢复发 PCM（已运行）; 模型加载中按钮应禁用
+    void stop();                            // 暂停发 PCM，进程常驻不退出
+    void shutdown();                        // 永久关闭进程（会议退出时调用）
+    void sendPcm(const int16_t* pcm48k, int samples48k);
+    bool isRunning() const;                 // 进程是否运行中
+    bool isReady() const { return m_ready; } // 模型是否就绪
 
 signals:
-    void sig_partialResult(const QString& text);   // 增量字幕更新
-    void sig_finalResult(const QString& text);     // 最终识别句子，用于纪要
+    void sig_finalResult(const QString& text, int userId);     // 识别句子，用于纪要+字幕（userId: 说话人标识）
+    void sig_ready();                              // 模型加载完成（可开始识别）
     void sig_error(const QString& msg);            // 错误信息
-    void sig_stopped();                            // 异步停止完成（进程退出后）
+    void sig_stopped();                            // 进程退出（崩溃或 shutdown 后）
 
 private slots:
     void onStdoutReady();
@@ -28,7 +30,9 @@ private slots:
 
 private:
     QProcess*   m_process       = nullptr;
-    QByteArray  m_stdoutBuf;       // stdout 行缓冲区，用于逐行解析 JSON
-    QByteArray  m_pcmAccumulator;  // PCM 累积缓冲区：48kHz→16kHz 3:1 降采样
+    QByteArray  m_stdoutBuf;
+    QByteArray  m_pcmAccumulator;
+    bool        m_ready  = false;  // 模型加载完成（stderr 检测到 "ASR ready"）
+    bool        m_paused = false;  // 用户暂停识别，进程仍在运行
 };
 

@@ -9,6 +9,7 @@
 struct YuvFrame {
     QByteArray y, u, v;
 };
+Q_DECLARE_METATYPE(YuvFrame)
 
 // GPU 纹理渲染器：YUV 数据上传到显卡 → shader 转成 RGB → 显示
 class OpenGLRenderer : public QOpenGLWidget, protected QOpenGLFunctions
