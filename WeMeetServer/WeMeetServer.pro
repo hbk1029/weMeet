@@ -8,7 +8,6 @@ SOURCES += \
     Net/udp_server.cpp \
     MySQL/mysql.cpp \
     Kernel/kernel.cpp \
-    Task/task.cpp \
     ThreadPool/thread_pool.cpp \
     main.cpp
 

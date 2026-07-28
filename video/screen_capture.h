@@ -44,7 +44,6 @@ public:
     static constexpr int SCREEN_BITRATE = 5000000;
 
     void setEncoder(SimulcastEncoder* encoder) { m_pSimulcastEncoder = encoder; }
-    SimulcastEncoder* encoder() const { return m_pSimulcastEncoder; }
     void setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock) {
         m_pCaptureMs = pCaptureMs; m_pClock = pClock;
     }
@@ -56,7 +55,7 @@ signals:
 public slots:
     void slot_start();
     void slot_stop();
-    void closeAll(int timeoutMs = 3000);
+    void closeAll();
 
 private slots:
     void slot_capture();   // 主线程：grabWindow + emit

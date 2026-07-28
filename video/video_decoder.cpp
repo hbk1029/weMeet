@@ -45,6 +45,7 @@ static bool hasIdrNal(const QByteArray& data)
             if (start > 0 && start < data.size()) {
                 int nalType = (unsigned char)data[start] & 0x1F;
                 if (nalType == 5) return true;
+                i = start;  // 跳过当前 NAL 负载，避免逐字节扫描码流数据
             }
         }
     }

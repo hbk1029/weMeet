@@ -26,7 +26,6 @@ public:
     static constexpr int FRAME_RATE = 25;
 
     void setEncoder(SimulcastEncoder* encoder) { m_pSimulcastEncoder = encoder; }
-    SimulcastEncoder* encoder() const { return m_pSimulcastEncoder; }
     void setCaptureClock(std::atomic<qint64>* pCaptureMs, QElapsedTimer* pClock);
 
 

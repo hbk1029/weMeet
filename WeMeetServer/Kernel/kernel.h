@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include<memory>
 class TCPServer;
 #include"../MySQL/mysql.h"
@@ -9,7 +9,6 @@ class TCPServer;
 #include<algorithm>
 #include <cstdlib>
 #include <mutex>
-using namespace std;
 
 // NACK 去重 Key：同一 {会议, SSRC, 起始序号} 短时间内只转发一次
 struct NackDedupKey {
@@ -43,17 +42,17 @@ typedef void (Kernel::*ProtocolHandler)(const char* data, int len, int sockfd);
 
 class Kernel {
 public:
-    unique_ptr<TCPServer> m_pTcpServer;
-    unique_ptr<UDPServer> m_pUdpServer;
+    std::unique_ptr<TCPServer> m_pTcpServer;
+    std::unique_ptr<UDPServer> m_pUdpServer;
     MySQL m_sql;
     ProtocolHandler m_protocol[_DEF_PROTOCOL_COUNT];
-    map<int, int> m_mapIdToSockfd;
-    mutex m_mutex;
-    map<int, vector<int>> m_mapMeetingMembers;
-    map<int, set<int>> m_mapMutedUsers;  // meetingId → 被禁言 userId 集合
+    std::map<int, int> m_mapIdToSockfd;
+    std::mutex m_mutex;
+    std::map<int, std::vector<int>> m_mapMeetingMembers;
+    std::map<int, std::set<int>> m_mapMutedUsers;  // meetingId → 被禁言 userId 集合
     // meetingId → (userId → UDP/SSRC 信息)
-    map<int, map<int, MemberUdpInfo>> m_mapMemberUdp;
-    map<NackDedupKey, NackDedupEntry> m_nackDedup;       // NACK 去重表
+    std::map<int, std::map<int, MemberUdpInfo>> m_mapMemberUdp;
+    std::map<NackDedupKey, NackDedupEntry> m_nackDedup;       // NACK 去重表
 
 private:
     Kernel();

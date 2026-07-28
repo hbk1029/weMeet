@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -69,6 +70,21 @@ int main(int argc, char* argv[]) {
 
     AsrConfig cfg;
     cfg.modelPath = modelPath;
+
+    // 从 SenseVoice 模型同目录派生 Silero VAD 模型路径
+    {
+        auto pos = modelPath.find_last_of("/\\");
+        std::string modelDir = (pos == std::string::npos)
+                               ? "." : modelPath.substr(0, pos);
+        cfg.sileroVadModel = modelDir + "/silero_vad.onnx";
+        std::ifstream test(cfg.sileroVadModel);
+        if (!test.good()) {
+            std::fprintf(stderr, "[FATAL] silero_vad.onnx not found: %s\n",
+                         cfg.sileroVadModel.c_str());
+            writeError("silero_vad.onnx not found: " + cfg.sileroVadModel);
+            return 1;
+        }
+    }
 
     AsrCallback callback = [](const AsrResult& result) {
         writeJson(result.isFinal ? "final" : "partial", result.text, result.userId);

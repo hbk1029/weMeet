@@ -33,6 +33,6 @@ private:
     QByteArray  m_stdoutBuf;
     QByteArray  m_pcmAccumulator;
     bool        m_ready  = false;  // 模型加载完成（stderr 检测到 "ASR ready"）
-    bool        m_paused = false;  // 用户暂停识别，进程仍在运行
+    bool        m_paused = true;  // 初始暂停，等用户点击"语音识别"才开始
 };
 

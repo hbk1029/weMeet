@@ -10,7 +10,6 @@
 #include <QAction>
 #include <QFile>
 #include <QDir>
-using namespace std;
 
 RecordingFilesDialog::RecordingFilesDialog(const QString& recordsDir, QWidget* parent)
     : QDialog(parent)

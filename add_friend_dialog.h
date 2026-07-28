@@ -19,7 +19,6 @@ public:
 private slots:
     void on_pb_send_clicked();
     void on_pb_cancel_clicked();
-    void on_pb_close_clicked();
 
 private:
     Ui::AddFriendDialog *ui;

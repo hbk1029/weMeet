@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <netinet/in.h>
 #include <pthread.h>
-using namespace std;
 
 // SSRC 路由表条目：记录每个媒体流的 SSRC、所属用户/会议、流类型和客户端地址
 struct SsrcEntry {
@@ -49,7 +48,7 @@ public:
     void addMemberAddr(int userId, int meetingId, const sockaddr_in& addr);
 
     // 订阅管理：客户端声明要收哪些发布者的流
-    void updateSubscription(int meetingId, int subscriberId, const set<int>& publisherIds);
+    void updateSubscription(int meetingId, int subscriberId, const std::set<int>& publisherIds);
     void removeSubscriber(int meetingId, int subscriberId);
     bool isSubscribed(int meetingId, int subscriberId, int publisherId) const;
 
@@ -57,18 +56,18 @@ public:
 
 private:
     int m_sock;
-    atomic<bool> m_running;
+    std::atomic<bool> m_running;
     pthread_t m_thread;
 
-    mutex m_mutex;
-    map<unsigned int, SsrcEntry> m_ssrcTable;
-    map<int, vector<pair<int, sockaddr_in>>> m_meetingAddrs;
+    std::mutex m_mutex;
+    std::map<unsigned int, SsrcEntry> m_ssrcTable;
+    std::map<int, std::vector<std::pair<int, sockaddr_in>>> m_meetingAddrs;
 
     // Simulcast 选层: meetingId → (userId → ReceiverState)
-    map<int, map<int, ReceiverState>> m_receiverStates;
+    std::map<int, std::map<int, ReceiverState>> m_receiverStates;
 
     // 订阅表: meetingId → (subscriberId → 已订阅的 publisherId 集合)
-    map<int, map<int, set<int>>> m_subscriptions;
+    std::map<int, std::map<int, std::set<int>>> m_subscriptions;
 
     unsigned short m_port;
 

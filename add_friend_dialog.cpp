@@ -32,8 +32,3 @@ void AddFriendDialog::on_pb_cancel_clicked()
 {
     reject();
 }
-
-void AddFriendDialog::on_pb_close_clicked()
-{
-    reject();
-}

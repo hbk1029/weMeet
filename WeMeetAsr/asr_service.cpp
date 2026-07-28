@@ -1,4 +1,4 @@
-// asr_service.cpp — 实现
+// asr_service.cpp — 实现：Silero VAD + SenseVoice 离线识别
 
 #include "asr_service.h"
 #include <algorithm>
@@ -6,125 +6,51 @@
 #include <cstdio>
 
 // ===================================================================
-// EnergyVadState
+// UserAsrSession — Silero VAD 驱动
 // ===================================================================
 
-EnergyVadState::EnergyVadState(const AsrConfig& cfg)
-    : m_cfg(cfg), m_frameSamples(cfg.frameSamples) {}
-
-float EnergyVadState::computeEnergy(const float* frame, int n) const {
-    double sum = 0.0;
-    for (int i = 0; i < n; ++i)
-        sum += static_cast<double>(frame[i]) * frame[i];
-    return static_cast<float>(std::sqrt(sum / n));
+static cxx::VoiceActivityDetector makeVad(const AsrConfig& cfg) {
+    cxx::VadModelConfig vadCfg;
+    vadCfg.silero_vad.model              = cfg.sileroVadModel;
+    vadCfg.silero_vad.threshold          = cfg.sileroVadThreshold;
+    vadCfg.silero_vad.min_silence_duration = cfg.sileroVadMinSilenceDuration;
+    vadCfg.silero_vad.min_speech_duration  = cfg.sileroVadMinSpeechDuration;
+    vadCfg.silero_vad.max_speech_duration  = cfg.sileroVadMaxSpeechDuration;
+    vadCfg.sample_rate                   = cfg.sampleRate;
+    vadCfg.num_threads                   = 1;
+    vadCfg.provider                      = "cpu";
+    return cxx::VoiceActivityDetector::Create(vadCfg, cfg.vadBufferSeconds);
 }
-
-int EnergyVadState::processFrame(const float* frame, int n) {
-    if (n == 0) return 0;
-
-    float energy = computeEnergy(frame, n);
-    m_smoothedEnergy = m_cfg.energySmoothingAlpha * m_smoothedEnergy
-                     + (1.0f - m_cfg.energySmoothingAlpha) * energy;
-
-    ++m_totalFrames;
-    bool isSpeech = (energy > m_cfg.speechStartEnergyMultiplier * m_smoothedEnergy);
-    int result = 0;
-
-    if (!m_inSpeech) {
-        if (isSpeech) {
-            ++m_speechFrames;
-            if (m_speechFrames >= m_cfg.speechStartFrames) {
-                m_inSpeech      = true;
-                m_segmentStart  = m_totalFrames - m_speechFrames;
-                m_speechFrames  = 0;
-                m_silenceFrames = 0;
-                result = 1;
-            }
-        } else {
-            m_speechFrames = 0;
-        }
-    } else {
-        m_segmentEnd = m_totalFrames;
-        if (!isSpeech) {
-            ++m_silenceFrames;
-            if (m_silenceFrames >= m_cfg.speechEndFrames) {
-                int speechLen = m_segmentEnd - m_segmentStart;
-                if (speechLen >= m_cfg.minSpeechFrames) {
-                    result = 2;
-                    m_inSpeech      = false;
-                    m_silenceFrames = 0;
-                    m_speechFrames  = 0;
-                } else {
-                    m_inSpeech = false;
-                }
-            }
-        } else {
-            m_silenceFrames = 0;
-        }
-
-        float frameDur = (float)m_frameSamples / (float)m_cfg.sampleRate;
-        int maxFrames = (int)(15.0f / frameDur);
-        if (m_segmentEnd - m_segmentStart >= maxFrames) {
-            result = 2;
-            m_inSpeech      = false;
-            m_silenceFrames = 0;
-            m_speechFrames  = 0;
-        }
-    }
-    return result;
-}
-
-int EnergyVadState::forceFlush() {
-    if (!m_inSpeech) return 0;
-    m_segmentEnd = m_totalFrames;
-    int speechLen = m_segmentEnd - m_segmentStart;
-    m_inSpeech = false;
-    return (speechLen >= m_cfg.minSpeechFrames) ? 2 : 0;
-}
-
-// ===================================================================
-// UserAsrSession
-// ===================================================================
 
 UserAsrSession::UserAsrSession(int userId, const AsrConfig& cfg)
     : m_userId(userId), m_cfg(cfg)
-    , m_vad(std::make_unique<EnergyVadState>(cfg)) {}
+    , m_vad(makeVad(cfg)) {}
 
 std::vector<float> UserAsrSession::processFrame(const float* frame, int n) {
-    int event = m_vad->processFrame(frame, n);
+    // 喂入 Silero VAD（内部维护缓冲 + 神经网络状态）
+    m_vad.AcceptWaveform(frame, n);
 
-    if (event == 1) {
-        m_speechBuffer.clear();
-        m_speechBuffer.insert(m_speechBuffer.end(), frame, frame + n);
-        return {};
-    }
+    // 消费 VAD 检测到的完整语音段（SpeechSegment.samples 已含完整 PCM）
+    if (m_vad.IsEmpty()) return {};
 
-    if (event == 2) {
-        m_speechBuffer.insert(m_speechBuffer.end(), frame, frame + n);
-        auto segment = std::move(m_speechBuffer);
-        m_speechBuffer.clear();
-        return segment;
-    }
-
-    if (m_vad->inSpeech())
-        m_speechBuffer.insert(m_speechBuffer.end(), frame, frame + n);
-
-    return {};
+    cxx::SpeechSegment seg = m_vad.Front();
+    m_vad.Pop();
+    return std::move(seg.samples);
 }
 
-std::vector<float> UserAsrSession::forceFlush() {
-    int event = m_vad->forceFlush();
-    if (event == 2 && !m_speechBuffer.empty()) {
-        auto segment = std::move(m_speechBuffer);
-        m_speechBuffer.clear();
-        return segment;
+std::vector<std::vector<float>> UserAsrSession::forceFlush() {
+    m_vad.Flush();
+    std::vector<std::vector<float>> segments;
+    while (!m_vad.IsEmpty()) {
+        cxx::SpeechSegment seg = m_vad.Front();
+        m_vad.Pop();
+        segments.push_back(std::move(seg.samples));
     }
-    return {};
+    return segments;
 }
 
 void UserAsrSession::reset() {
-    m_vad = std::make_unique<EnergyVadState>(m_cfg);
-    m_speechBuffer.clear();
+    m_vad.Reset();
 }
 
 // ===================================================================
@@ -142,7 +68,7 @@ AsrManager::AsrManager(const AsrConfig& cfg, AsrCallback callback)
     recCfg.model_config.sense_voice.model   = cfg.modelPath;
     recCfg.model_config.sense_voice.use_itn = true;
     recCfg.model_config.tokens              = tokensPath;
-    recCfg.model_config.num_threads         = 2;
+    recCfg.model_config.num_threads         = 4;
     recCfg.model_config.provider            = "cpu";
 
     std::fprintf(stderr, "[AsrManager] loading model: %s\n", cfg.modelPath.c_str());
@@ -165,10 +91,13 @@ void AsrManager::removeUser(int userId) {
     std::lock_guard<std::mutex> lock(m_sessionsMutex);
     auto it = m_sessions.find(userId);
     if (it != m_sessions.end()) {
-        auto seg = it->second->forceFlush();
-        if (!seg.empty()) {
+        auto segments = it->second->forceFlush();  // 返回全部待识别段
+        if (!segments.empty()) {
             std::lock_guard<std::mutex> qLock(m_queueMutex);
-            m_taskQueue.push({userId, std::move(seg), m_cfg.sampleRate});
+            for (auto& seg : segments) {
+                if (!seg.empty())
+                    m_taskQueue.push({userId, std::move(seg), m_cfg.sampleRate});
+            }
             m_queueCv.notify_one();
         }
         m_sessions.erase(it);
@@ -200,8 +129,11 @@ void AsrManager::onAudioData(int userId, const float* pcm, int samples) {
 
     {
         std::lock_guard<std::mutex> qLock(m_queueMutex);
-        if (m_taskQueue.size() >= (size_t)m_cfg.maxQueueSize)
+        if (m_taskQueue.size() >= (size_t)m_cfg.maxQueueSize) {
+            std::fprintf(stderr, "[AsrManager] 任务队列满(%d)，丢弃最旧段\n",
+                         m_cfg.maxQueueSize);
             m_taskQueue.pop();
+        }
         m_taskQueue.push({userId, std::move(segment), m_cfg.sampleRate});
     }
     m_queueCv.notify_one();

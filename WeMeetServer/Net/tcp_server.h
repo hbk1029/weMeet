@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include<memory>
 #include<mutex>
 #include<functional>
@@ -6,12 +6,11 @@
 #include <set>
 #include <unordered_map>
 #include <vector>
-using namespace std;
 
 class TCPServer {
 public:
-    TCPServer(function<void(const char*, int, int)> recvCallback,
-              function<void(int)> disCallback);
+    TCPServer(std::function<void(const char*, int, int)> recvCallback,
+              std::function<void(int)> disCallback);
     ~TCPServer();
     bool initNet();
     bool sendData(const char* data, int len, int sockfd);
@@ -33,13 +32,13 @@ public:
 private:
     int m_listenfd = -1;
     int m_epfd = -1;
-    unique_ptr<ThreadPool> m_pThreadPool;
-    function<void(const char*, int, int)> m_recvCallback;
-    function<void(int)> m_disCallback;
-    mutex m_lock;
-    unordered_map<int, vector<char>> m_sendBuf;
-    unordered_map<int, vector<char>> m_recvBuf;
-    unordered_map<int, size_t> m_recvLen;
-    set<int> m_sendingFds;
-    set<int> m_readingFds;  // 防止同一 socket 的 deal_recv 被提交两次
+    std::unique_ptr<ThreadPool> m_pThreadPool;
+    std::function<void(const char*, int, int)> m_recvCallback;
+    std::function<void(int)> m_disCallback;
+    std::mutex m_lock;
+    std::unordered_map<int, std::vector<char>> m_sendBuf;
+    std::unordered_map<int, std::vector<char>> m_recvBuf;
+    std::unordered_map<int, size_t> m_recvLen;
+    std::set<int> m_sendingFds;
+    std::set<int> m_readingFds;
 };

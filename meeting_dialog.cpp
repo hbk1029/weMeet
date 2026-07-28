@@ -86,7 +86,25 @@ MeetingDialog::MeetingDialog(QWidget *parent)
         cancelCaptionFade();
         if (!text.isEmpty()) {
             m_pCaptionLabel->setText(text);
+            // 挂载到 this（脱离 OpenGL 直写层），位置相对于屏幕共享画面底部居中
+            QPoint vaTL = ui->wdg_videoArea->mapTo(this, QPoint(0, 0));
+            int vw = ui->wdg_videoArea->width();
+            int vh = ui->wdg_videoArea->height();
+            // 以屏幕共享渲染器位置为居中基准（若不存在则用 videoArea 整体）
+            int centerX = vaTL.x() + vw / 2;
+            int lw = vw * 4 / 5;
+            if (m_pMainRenderer && m_pMainRenderer->isVisible()) {
+                QPoint rTL = m_pMainRenderer->mapTo(this, QPoint(0, 0));
+                int rw = m_pMainRenderer->width();
+                centerX = rTL.x() + rw / 2;
+                lw = rw * 4 / 5;
+            }
+            // 动态高度：wordWrap 开启，heightForWidth 根据内容宽度算出行高
+            int lh = qMax(28, m_pCaptionLabel->heightForWidth(lw));
+            m_pCaptionLabel->setGeometry(centerX - lw / 2,
+                                         vaTL.y() + vh - lh - 16, lw, lh);
             m_pCaptionLabel->setVisible(true);
+            m_pCaptionLabel->raise();
             m_pCaptionTimer = new QTimer(this);
             m_pCaptionTimer->setSingleShot(true);
             connect(m_pCaptionTimer, &QTimer::timeout, this, [this]() {
@@ -113,20 +131,17 @@ MeetingDialog::MeetingDialog(QWidget *parent)
         saveMinutes();
     });
 
-    // 字幕浮层（主视频区底部，居中大字幕）
-    m_pCaptionLabel = new QLabel(ui->wdg_videoArea);
+    // 字幕浮层（挂载到 this 而非 wdg_videoArea，避免被 OpenGL 直写 GPU 层覆盖）
+    m_pCaptionLabel = new QLabel(this);
     m_pCaptionLabel->setAlignment(Qt::AlignCenter);
     m_pCaptionLabel->setWordWrap(true);
-    m_pCaptionLabel->setMaximumHeight(48);
+    m_pCaptionLabel->setMinimumHeight(28);
+    m_pCaptionLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     m_pCaptionLabel->setStyleSheet(
-        "QLabel { background: rgba(0,0,0,180); color: white; font-size: 14px;"
-        "  font-family: Microsoft YaHei; padding: 10px 20px; border-radius: 8px; }");
+        "QLabel { background: rgba(20,20,30,170); color: #F0F0F0; font-size: 15px;"
+        "  font-family: Microsoft YaHei; padding: 4px 20px; border-radius: 6px;"
+        "  border: 1px solid rgba(255,255,255,30); }");
     m_pCaptionLabel->setVisible(false);
-    m_pCaptionLabel->setGeometry(
-        ui->wdg_videoArea->width() / 10,
-        ui->wdg_videoArea->height() - 80,
-        ui->wdg_videoArea->width() * 4 / 5,
-        48);
 
     ui->pb_asr->setVisible(false);  // 创建会议后才显示
 
@@ -890,6 +905,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
         QString modelPath = QCoreApplication::applicationDirPath()
                             + "/models/sense-voice-small.onnx";
         m_asrClient->start(modelPath);
+        m_asrClient->stop();  // 预加载后暂停，等用户点击
     }
 
     initAudioPipe();
@@ -944,6 +960,7 @@ void MeetingDialog::refreshForRejoin(int meetingId, bool isCreator)
         QString modelPath = QCoreApplication::applicationDirPath()
                             + "/models/sense-voice-small.onnx";
         m_asrClient->start(modelPath);
+        m_asrClient->stop();  // 预加载后暂停
     } else if (isCreator && !m_asrClient->isReady()) {
         ui->pb_asr->setText(QString::fromUtf8("加载中…"));
         ui->pb_asr->setEnabled(false);
@@ -1037,7 +1054,7 @@ void MeetingDialog::initCameraPipe()
         m_pCameraCapture.reset();
     }
     if (m_pScreenCapture) {
-        m_pScreenCapture->closeAll(3000);
+        m_pScreenCapture->closeAll();
         m_pScreenCapture.reset();
     }
     destroyAllDecoders();

@@ -6,21 +6,18 @@
 #include<list>
 #include<string>
 
-using namespace std;
-
-
 class MySQL {
 public:
     bool ConnectMysql(const char *server, const char *user, const char *password, const char *database);
-    bool SelectMysql(char* szSql,int nColumn,list<string>& lst);
+    bool SelectMysql(char* szSql,int nColumn,std::list<std::string>& lst);
     bool UpdateMysql(char *szsql);
     void DisConnect();
     // SQL 注入防护：转义用户输入中的特殊字符（' " \ 等）
-    string Escape(const string& input);
+    std::string Escape(const std::string& input);
 
 private:
     MYSQL *conn;
-    mutex m_lock;
+    std::mutex m_lock;
 };
 
 

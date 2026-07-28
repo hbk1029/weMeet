@@ -70,7 +70,7 @@ ScreenCapture::ScreenCapture(QObject *parent) : QObject(parent),
 
 ScreenCapture::~ScreenCapture()
 {
-    closeAll(3000);
+    closeAll();
     if (m_pWorkerThread) {
         m_pWorkerThread->quit();
         m_pWorkerThread->wait(3000);
@@ -84,12 +84,11 @@ void ScreenCapture::slot_stop()
     m_pTimer->stop();
 }
 
-void ScreenCapture::closeAll(int timeoutMs)
+void ScreenCapture::closeAll()
 {
     m_isRunning.store(false, std::memory_order_release);
     m_pTimer->stop();
     m_frameCount = 0;
-    Q_UNUSED(timeoutMs);
 }
 
 void ScreenCapture::slot_start()
