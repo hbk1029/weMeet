@@ -54,7 +54,6 @@ MeetingDialog::MeetingDialog(QWidget *parent)
     // ---- 音频/摄像头/屏幕共享 → 手动连接（取代 auto-connect）----
     connect(ui->pb_microphone, &QPushButton::clicked, this, &MeetingDialog::slot_handleAudio);
     connect(ui->pb_camera, &QPushButton::clicked, this, &MeetingDialog::slot_handleCamera);
-    connect(ui->pb_beauty, &QPushButton::clicked, this, &MeetingDialog::slot_handleBeauty);
     connect(ui->pb_screenShare, &QPushButton::clicked, this, &MeetingDialog::slot_handleScreen);
 
     // ---- 聊天输入 ----
@@ -219,21 +218,6 @@ void MeetingDialog::slot_handleCamera()
         startCamera();
 }
 
-void MeetingDialog::slot_handleBeauty()
-{
-    m_isBeautyOn = !m_isBeautyOn;
-    if (m_pCameraCapture)
-        m_pCameraCapture->setBeautyOn(m_isBeautyOn);
-
-    ui->pb_beauty->setText(m_isBeautyOn ? QString::fromUtf8("美颜开")
-                                        : QString::fromUtf8("美颜"));
-    ui->pb_beauty->setProperty("beautyActive", m_isBeautyOn ? true : QVariant());
-
-    // 强制刷新样式：unpolish + polish 让 Qt 重读 beautyActive 属性
-    ui->pb_beauty->style()->unpolish(ui->pb_beauty);
-    ui->pb_beauty->style()->polish(ui->pb_beauty);
-}
-
 void MeetingDialog::connectCameraSignals()
 {
     if (!m_pCameraCapture) return;
@@ -255,9 +239,6 @@ void MeetingDialog::startCamera()
     m_pCameraCapture->setCaptureClock(cameraCapturePtr(), m_pSessionClock);
     m_pCameraCapture->init();
     connectCameraSignals();
-
-    if (m_isBeautyOn)
-        m_pCameraCapture->setBeautyOn(true);
 
     m_isCameraOn = true;
     createLocalCard();
