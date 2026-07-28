@@ -1,27 +1,29 @@
 #pragma once
 #include <QObject>
+#include <QString>
 
 class NetMediator : public QObject {
     Q_OBJECT
 public:
     NetMediator() = default;
     ~NetMediator() override;
-    //打开网络
+
+    // ── 共享实现 ──
+    void setServerAddr(const char* ip, unsigned short port) {
+        m_serverIP = QString::fromUtf8(ip);
+        m_serverPort = port;
+    }
+
+    // ── 必须覆写（TCP/UDP 实现完全不同）──
     virtual bool openNet() = 0;
-    //关闭网络
     virtual void closeNet() = 0;
-    //发送数据
     virtual bool sendData(const char* data, int len) = 0;
-    //设置服务端地址
-    virtual void setServerAddr(const char* ip, unsigned short port) = 0;
-    //转发数据
     virtual void transmitData(const char* data, int len) = 0;
-    // TCP 连接意外断开回调
-    virtual void onDisconnected() {}
-    // 连接状态查询
-    virtual bool isConnected() const { return false; }
 
 signals:
-    // 收包信号（TCP/UDP 统一入口）
     void sig_dealData(const char* data, int len);
+
+protected:
+    QString m_serverIP;
+    unsigned short m_serverPort = 0;
 };

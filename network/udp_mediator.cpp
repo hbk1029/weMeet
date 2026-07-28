@@ -32,10 +32,6 @@ UdpMediator::UdpMediator(QObject* parent)
 	m_socket = new QUdpSocket(this);
 	m_socket->setProxy(QNetworkProxy::NoProxy);  // 绕过系统代理
 	connect(m_socket, &QUdpSocket::readyRead, this, &UdpMediator::onReadyRead);
-	connect(m_socket, &QUdpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError e) {
-		Q_UNUSED(e);
-		qWarning() << "[UdpMediator] socket error:" << m_socket->errorString();
-	});
 }
 
 UdpMediator::~UdpMediator() { closeNet(); }
@@ -44,11 +40,6 @@ UdpMediator::~UdpMediator() { closeNet(); }
 
 unsigned short UdpMediator::localPort() const {
 	return m_localPort;
-}
-
-void UdpMediator::setServerAddr(const char* ip, unsigned short port) {
-	m_serverIP = QString::fromUtf8(ip);
-	m_serverPort = port;
 }
 
 // ── 生命周期 ─────────────────────────────────────────────────

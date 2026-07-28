@@ -15,10 +15,7 @@ TcpMediator::TcpMediator(QObject* parent)
     connect(m_socket, &QTcpSocket::readyRead,
             this, &TcpMediator::onReadyRead);
     connect(m_socket, &QTcpSocket::disconnected,
-            this, [this]() { onDisconnected(); });
-    connect(m_socket,
-            QOverload<QAbstractSocket::SocketError>::of(&QAbstractSocket::error),
-            this, &TcpMediator::onSocketError);
+            this, &TcpMediator::slot_disconnected);
 }
 
 TcpMediator::~TcpMediator() {
@@ -57,12 +54,6 @@ bool TcpMediator::sendData(const char* data, int len) {
     return true;
 }
 
-// 设置服务端地址
-void TcpMediator::setServerAddr(const char* ip, unsigned short port) {
-    m_serverIP = QString::fromUtf8(ip);
-    m_serverPort = port;
-}
-
 // 转发数据：发射基类 sig_dealData 信号
 void TcpMediator::transmitData(const char* data, int len) {
     Q_EMIT sig_dealData(data, len);
@@ -73,8 +64,7 @@ bool TcpMediator::isConnected() const {
     return m_socket && m_socket->state() == QAbstractSocket::ConnectedState;
 }
 
-// 意外断开回调
-void TcpMediator::onDisconnected() {
+void TcpMediator::slot_disconnected() {
     Q_EMIT sig_disconnected();
 }
 
@@ -122,8 +112,3 @@ void TcpMediator::onReadyRead() {
     }
 }
 
-// Socket 错误处理
-void TcpMediator::onSocketError(QAbstractSocket::SocketError err) {
-    qDebug() << "[TcpMediator] Socket 错误:" << err
-             << m_socket->errorString();
-}
