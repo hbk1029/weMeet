@@ -52,6 +52,7 @@ SOURCES += \
     audio/audio_decoder.cpp \
     audio/audio_dsp.cpp \
     video/camera_capture.cpp \
+    video/beauty_filter.cpp \
     video/video_decoder.cpp \
     video/opengl_render.cpp \
     video/video_encoder.cpp \
@@ -104,6 +105,7 @@ HEADERS += \
     audio/audio_decoder.h \
     audio/audio_dsp.h \
     video/camera_capture.h \
+    video/beauty_filter.h \
     video/video_decoder.h \
     video/opengl_render.h \
     video/video_encoder.h \

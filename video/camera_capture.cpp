@@ -54,8 +54,10 @@ void CameraCapture::slot_capture()
     cv::Mat scaled;
     cv::resize(frame, scaled, cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
 
+    cv::Mat src = m_beauty.isEnabled() ? m_beauty.apply(scaled) : scaled;
+
     cv::Mat rgbFrame;
-    cv::cvtColor(scaled, rgbFrame, cv::COLOR_BGR2RGB);
+    cv::cvtColor(src, rgbFrame, cv::COLOR_BGR2RGB);
 
     QImage img(rgbFrame.data, rgbFrame.cols, rgbFrame.rows, rgbFrame.step, QImage::Format_RGB888);
     img = img.copy();

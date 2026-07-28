@@ -243,6 +243,28 @@ QPushButton:hover { background: #E5E6EB; }</string>
        </widget>
       </item>
       <item>
+       <widget class="QPushButton" name="pb_beauty">
+        <property name="minimumSize">
+         <size>
+          <width>80</width>
+          <height>36</height>
+         </size>
+        </property>
+        <property name="cursor">
+         <cursorShape>PointingHandCursor</cursorShape>
+        </property>
+        <property name="text">
+         <string>美颜</string>
+        </property>
+        <property name="styleSheet">
+         <string notr="true">QPushButton { background: #F5F6FA; color: #666; border-radius: 8px; font-size: 13px; font-family: Microsoft YaHei; border: none; padding: 8px 24px; }
+QPushButton:hover { background: #E5E6EB; }
+QPushButton[beautyActive="true"] { background: #1677FF; color: white; }
+QPushButton[beautyActive="true"]:hover { background: #4096FF; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QPushButton" name="pb_screenShare">
         <property name="text"><string>屏幕共享</string></property>
         <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>

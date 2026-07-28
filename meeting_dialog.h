@@ -137,6 +137,7 @@ private slots:
 
     // ====== [视频管理] ======
     void slot_handleCamera();
+    void slot_handleBeauty();
     void slot_handleScreen();
 
     // ====== [会议管理] ======
@@ -229,6 +230,7 @@ private:
     static constexpr int LOCAL_CARD_WIDTH  = 112;
     static constexpr int LOCAL_CARD_HEIGHT = 104;
     bool m_isCameraOn;
+    bool m_isBeautyOn = false;
     bool m_isScreenOn;
     bool m_hasRemoteScreen;
     QString m_remoteScreenSharerName;    // 当前共享屏幕的远端用户名（屏幕共享互斥）
