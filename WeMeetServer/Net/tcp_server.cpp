@@ -6,30 +6,8 @@
 #include<unistd.h>
 #include<sys/epoll.h>
 #include<arpa/inet.h>
-#include<fstream>
 #include"../ThreadPool/thread_pool.h"
 using namespace std;
-
-// 从 server.conf 读取绑定 IP，失败时返回 _DEF_SERVER_IP
-static string loadServerIP()
-{
-    ifstream file("server.conf");
-    if (file.is_open()) {
-        string ip;
-        getline(file, ip);
-        file.close();
-        if (!ip.empty()) {
-            while (!ip.empty() && (ip.back() == '\r' || ip.back() == '\n' || ip.back() == ' '))
-                ip.pop_back();
-            if (!ip.empty()) {
-                cout << "[TCPServer] loaded server IP from server.conf: " << ip << endl;
-                return ip;
-            }
-        }
-    }
-    cout << "[TCPServer] server.conf not found, using default: " << _DEF_SERVER_IP << endl;
-    return string(_DEF_SERVER_IP);
-}
 
 TCPServer::TCPServer(function<void(const char*, int, int)> recvCallback,
                      function<void(int)> disCallback)
@@ -45,9 +23,9 @@ TCPServer::~TCPServer()
     uninitNet();
 }
 
-bool TCPServer::initNet()
+bool TCPServer::initNet(const std::string& ip, unsigned short port)
 {
-    int listen_fd = net_listen_create();
+    int listen_fd = net_listen_create(ip, port);
     if(-1 == listen_fd) {
         cout << "net_listen_create failed" << endl;
         return false;
@@ -95,19 +73,18 @@ void TCPServer::uninitNet()
     close(m_epfd);
 }
 
-int TCPServer::net_listen_create()
+int TCPServer::net_listen_create(const std::string& ip, unsigned short port)
 {
     int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if(-1 == listen_fd) {
         perror("socket call error");
         return -1;
     }
-    string serverIP = loadServerIP();
     sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(_DEF_TCP_PORT);
-    inet_pton(AF_INET, serverIP.c_str(), &server_addr.sin_addr);
+    server_addr.sin_port = htons(port);
+    inet_pton(AF_INET, ip.c_str(), &server_addr.sin_addr);
     int err = bind(listen_fd, (sockaddr*)&server_addr, sizeof(server_addr));
     if(-1 == err) {
         perror("bind call error");

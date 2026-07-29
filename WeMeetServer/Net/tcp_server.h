@@ -12,12 +12,12 @@ public:
     TCPServer(std::function<void(const char*, int, int)> recvCallback,
               std::function<void(int)> disCallback);
     ~TCPServer();
-    bool initNet();
+    bool initNet(const std::string& ip, unsigned short port);
     bool sendData(const char* data, int len, int sockfd);
     void run();
     void uninitNet();
 
-    int net_listen_create();
+    int net_listen_create(const std::string& ip, unsigned short port);
     int ep_init(int sockfd);
     void ev_loop();
 

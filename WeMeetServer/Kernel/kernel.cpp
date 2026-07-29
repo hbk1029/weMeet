@@ -12,6 +12,7 @@
 #include<arpa/inet.h>
 #include "bcrypt/BCrypt.hpp"
 #include <chrono>
+#include <fstream>
 using namespace std;
 
 Kernel* Kernel::m_pKernel = nullptr;
@@ -60,12 +61,49 @@ void Kernel::setProtocol() {
 }
 
 bool Kernel::startServer() {
+    // 读取 server.conf（IP + TCP端口 + UDP端口）
+    string serverIP;
+    unsigned short tcpPort = 0, udpPort = 0;
+    {
+        ifstream conf("server.conf");
+        if (!conf.is_open()) {
+            cerr << "[Kernel] FATAL: server.conf not found" << endl;
+            return false;
+        }
+        string tcpStr, udpStr;
+        getline(conf, serverIP);
+        getline(conf, tcpStr);
+        getline(conf, udpStr);
+        conf.close();
+        for (auto* s : {&serverIP, &tcpStr, &udpStr}) {
+            while (!s->empty() && (s->back() == '\r' || s->back() == '\n')) s->pop_back();
+        }
+        if (serverIP.empty() || tcpStr.empty() || udpStr.empty()) {
+            cerr << "[Kernel] FATAL: server.conf 格式错误，需要三行: IP TCP端口 UDP端口" << endl;
+            return false;
+        }
+        try {
+            unsigned long tcpVal = stoul(tcpStr);
+            unsigned long udpVal = stoul(udpStr);
+            if (tcpVal == 0 || tcpVal > 65535 || udpVal == 0 || udpVal > 65535) {
+                cerr << "[Kernel] FATAL: server.conf 端口必须是 1-65535" << endl;
+                return false;
+            }
+            tcpPort = static_cast<unsigned short>(tcpVal);
+            udpPort = static_cast<unsigned short>(udpVal);
+        } catch (const std::exception& e) {
+            cerr << "[Kernel] FATAL: server.conf 端口格式错误: " << e.what() << endl;
+            return false;
+        }
+        cout << "[Kernel] loaded config: " << serverIP << " TCP=" << tcpPort << " UDP=" << udpPort << endl;
+    }
+
     //创建 TCPServer，注入收包和断线回调
     m_pTcpServer.reset(new TCPServer(
         [this](const char* data, int len, int sockfd) { dealData(data, len, sockfd); },
         [this](int sockfd) { handleDisconnect(sockfd); }
     ));
-    if (!m_pTcpServer->initNet()) {
+    if (!m_pTcpServer->initNet(serverIP, tcpPort)) {
         cout << "打开TCP服务端失败" << endl;
         return false;
     }
@@ -82,8 +120,8 @@ bool Kernel::startServer() {
 
     // 启动 UDP 转发器
     m_pUdpServer.reset(new UDPServer);
-    if (!m_pUdpServer->initNet(_DEF_UDP_PORT)) {
-        cerr << "Warning: UDPServer failed to start on port " << _DEF_UDP_PORT << endl;
+    if (!m_pUdpServer->initNet(udpPort)) {
+        cerr << "Warning: UDPServer failed to start on port " << udpPort << endl;
     }
 
     return true;

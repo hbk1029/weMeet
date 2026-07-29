@@ -18,22 +18,38 @@
 #include<QCoreApplication>
 using namespace std;
 
-// 从 exe 同目录的 server.conf 读取服务端 IP，失败时返回 _DEF_SERVER_IP
-static QString loadServerIP()
+// 从 exe 同目录的 server.conf 读取服务端 IP 和端口，任一行缺失 → 弹窗报错退出
+struct ServerConfig { QString ip; unsigned short tcpPort; unsigned short udpPort; };
+static ServerConfig loadServerConfig()
 {
     QString confPath = QCoreApplication::applicationDirPath() + "/server.conf";
     QFile file(confPath);
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&file);
-        QString ip = in.readLine().trimmed();
-        file.close();
-        if (!ip.isEmpty()) {
-            qDebug() << "[Kernel] loaded server IP from server.conf:" << ip;
-            return ip;
-        }
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QMessageBox::critical(nullptr, "配置错误",
+            QString("server.conf 未找到，请在程序目录下创建 server.conf\n路径: %1").arg(confPath));
+        exit(1);
     }
-    qDebug() << "[Kernel] server.conf not found, using default:" << _DEF_SERVER_IP;
-    return QString(_DEF_SERVER_IP);
+    QTextStream in(&file);
+    QString ip = in.readLine().trimmed();
+    QString tcpStr = in.readLine().trimmed();
+    QString udpStr = in.readLine().trimmed();
+    file.close();
+
+    if (ip.isEmpty() || tcpStr.isEmpty() || udpStr.isEmpty()) {
+        QMessageBox::critical(nullptr, "配置错误",
+            QString("server.conf 格式错误，需要三行: IP\\nTCP端口\\nUDP端口\n路径: %1").arg(confPath));
+        exit(1);
+    }
+    bool tcpOk = false, udpOk = false;
+    unsigned short tcpPort = tcpStr.toUShort(&tcpOk);
+    unsigned short udpPort = udpStr.toUShort(&udpOk);
+    if (!tcpOk || !udpOk || tcpPort == 0 || udpPort == 0) {
+        QMessageBox::critical(nullptr, "配置错误",
+            QString("server.conf 端口格式错误，TCP/UDP 必须是 1-65535 的数字\n路径: %1").arg(confPath));
+        exit(1);
+    }
+    qDebug() << "[Kernel] loaded server config:" << ip << tcpPort << udpPort;
+    return {ip, tcpPort, udpPort};
 }
 
 void Kernel::saveAccount(const QString& tel, const QString& pass)
@@ -103,9 +119,12 @@ Kernel::Kernel(QObject *parent) :
     setProtocol();
     m_pTcpMediator = std::make_unique<TcpMediator>();
     m_pUdpMediator = std::make_unique<UdpMediator>();
-    m_serverIP = loadServerIP();
+    auto config = loadServerConfig();
+    m_serverIP = config.ip;
+    m_serverTcpPort = config.tcpPort;
+    m_serverUdpPort = config.udpPort;
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), _DEF_TCP_PORT);
+    m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), m_serverTcpPort);
     // Simulcast SSRC: Audio为基址, +1/+2=Camera Low/High, +3/+4=Screen Low/High
     unsigned int baseSsrc = generateSsrc();
     m_ssrcAudio       = baseSsrc;
@@ -297,7 +316,7 @@ void Kernel::ensureUdpReady()
     if (!m_pUdpMediator || m_udpLocalPort) return;
     auto* mediator = m_pUdpMediator.get();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    mediator->setServerAddr(serverAddrUtf8.constData(), _DEF_UDP_PORT);
+    mediator->setServerAddr(serverAddrUtf8.constData(), m_serverUdpPort);
     if (mediator->openNet()) {
         m_udpLocalPort = mediator->localPort();
     } else {

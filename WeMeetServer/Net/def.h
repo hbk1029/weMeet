@@ -22,12 +22,7 @@
 //加载库的版本号
 #define _DEF_VERSION_LOW            (2)
 #define _DEF_VERSION_HIGH           (2)
-//服务器IP
-#define _DEF_SERVER_IP              ("172.20.10.13")
-//服务器端口号
-#define _DEF_TCP_PORT            (8080)
-//UDP 媒体中继端口
-#define _DEF_UDP_PORT         (8081)
+// 服务器 IP 和端口从 server.conf 读取，不再使用硬编码宏
 //TCP协议监听队列的最大长度
 #define _DEF_TCP_LISTEN_MAX         (128)
 
