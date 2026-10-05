@@ -2,8 +2,8 @@
 
 Verified struct sizes (MinGW 8.1 32-bit, default alignment=4):
   LOGIN_RQ=64          LOGIN_RS=44          REGISTER_RQ=94        REGISTER_RS=8
-  MEETING_CREATE_RQ=52  MEETING_CREATE_RS=12  MEETING_JOIN_RQ=60
-  MEETING_JOIN_RS=16    MEETING_EXIT_RQ=12    MEETING_JOIN_NOTIFY=64
+  MEETING_CREATE_RQ=60  MEETING_CREATE_RS=12  MEETING_JOIN_RQ=68
+  MEETING_JOIN_RS=16    MEETING_EXIT_RQ=12    MEETING_JOIN_NOTIFY=72
   MEETING_CHAT_RQ=8204  MEETING_CHAT_NOTIFY=8236
   MEETING_AUDIO_RQ=4116 MEETING_VIDEO_RQ=524312
 
@@ -16,13 +16,14 @@ import struct
 import socket
 import time
 import random
+import os
 
 # --- Protocol constants from Net/def.h ---
 
-# Server address (overridable via server.conf or env WEEMEET_SRV)
-SRV_IP = "192.168.91.209"
-SRV_PORT = 8080
-UDP_PORT = 8081
+# Server address (environment variables override the current dev profile).
+SRV_IP = os.environ.get("WEMEET_SRV", "192.168.0.103")
+SRV_PORT = int(os.environ.get("WEMEET_TCP_PORT", "8080"))
+UDP_PORT = int(os.environ.get("WEMEET_UDP_PORT", "8081"))
 MAX_LENGTH = 30
 CONTENT_LENGTH = 8192
 
@@ -89,12 +90,12 @@ SIZES = {
     REGISTER_RS: 8,
     LOGIN_RQ: 64,
     LOGIN_RS: 44,
-    MEETING_CREATE_RQ: 52,
+    MEETING_CREATE_RQ: 60,
     MEETING_CREATE_RS: 12,
-    MEETING_JOIN_RQ: 60,
+    MEETING_JOIN_RQ: 68,
     MEETING_JOIN_RS: 16,
     MEETING_EXIT_RQ: 12,
-    MEETING_JOIN_NOTIFY: 64,
+    MEETING_JOIN_NOTIFY: 72,
     MEETING_CHAT_RQ: 8204,
     MEETING_CHAT_NOTIFY: 8236,
     MEETING_AUDIO_RQ: 4116,
@@ -160,20 +161,25 @@ def unpack_login_rs(data):
 # ---------------------------------------------------------------------------
 
 def pack_meeting_create_rq(user_id, user_name, udp_port=0,
-                           ssrc_audio=0, ssrc_camera=0, ssrc_screen=0):
-    """Create meeting: 52 bytes with UDP/SSRC fields.
+                           ssrc_audio=0, ssrc_camera_low=0,
+                           ssrc_camera_high=0, ssrc_screen_low=0,
+                           ssrc_screen_high=0):
+    """Create meeting: 60 bytes with five UDP media SSRC fields.
 
     Layout: type(4) + userId(4) + userName(30) + udpPort(2) +
-            ssrcAudio(4) + ssrcCamera(4) + ssrcScreen(4) = 52
+            ssrcAudio(4) + cameraLow(4) + cameraHigh(4) +
+            screenLow(4) + screenHigh(4) = 60
     """
-    buf = bytearray(52)
+    buf = bytearray(60)
     struct.pack_into("<i", buf, 0, MEETING_CREATE_RQ)
     struct.pack_into("<i", buf, 4, user_id)
     buf[8:38] = _pad_str(user_name, 30)
     struct.pack_into("<H", buf, 38, udp_port)
     struct.pack_into("<I", buf, 40, ssrc_audio)
-    struct.pack_into("<I", buf, 44, ssrc_camera)
-    struct.pack_into("<I", buf, 48, ssrc_screen)
+    struct.pack_into("<I", buf, 44, ssrc_camera_low)
+    struct.pack_into("<I", buf, 48, ssrc_camera_high)
+    struct.pack_into("<I", buf, 52, ssrc_screen_low)
+    struct.pack_into("<I", buf, 56, ssrc_screen_high)
     return bytes(buf)
 
 
@@ -190,13 +196,16 @@ def unpack_meeting_create_rs(data):
 # ---------------------------------------------------------------------------
 
 def pack_meeting_join_rq(user_id, user_name, meeting_id, udp_port=0,
-                         ssrc_audio=0, ssrc_camera=0, ssrc_screen=0):
-    """Join meeting: 60 bytes with UDP/SSRC fields.
+                         ssrc_audio=0, ssrc_camera_low=0,
+                         ssrc_camera_high=0, ssrc_screen_low=0,
+                         ssrc_screen_high=0):
+    """Join meeting: 68 bytes with five UDP media SSRC fields.
 
     Layout: type(4) + userId(4) + userName(30) + [pad 2] + meetingId(4) +
-            udpPort(2) + [pad 2] + ssrcAudio(4) + ssrcCamera(4) + ssrcScreen(4) = 60
+            udpPort(2) + [pad 2] + ssrcAudio(4) + cameraLow(4) +
+            cameraHigh(4) + screenLow(4) + screenHigh(4) = 68
     """
-    buf = bytearray(60)
+    buf = bytearray(68)
     struct.pack_into("<i", buf, 0, MEETING_JOIN_RQ)
     struct.pack_into("<i", buf, 4, user_id)
     buf[8:38] = _pad_str(user_name, 30)
@@ -205,8 +214,10 @@ def pack_meeting_join_rq(user_id, user_name, meeting_id, udp_port=0,
     struct.pack_into("<H", buf, 44, udp_port)
     # 2 bytes padding at offset 46-47 (udpPort ends at 46, ssrc needs 4-align at 48)
     struct.pack_into("<I", buf, 48, ssrc_audio)
-    struct.pack_into("<I", buf, 52, ssrc_camera)
-    struct.pack_into("<I", buf, 56, ssrc_screen)
+    struct.pack_into("<I", buf, 52, ssrc_camera_low)
+    struct.pack_into("<I", buf, 56, ssrc_camera_high)
+    struct.pack_into("<I", buf, 60, ssrc_screen_low)
+    struct.pack_into("<I", buf, 64, ssrc_screen_high)
     return bytes(buf)
 
 
@@ -264,12 +275,11 @@ def unpack_meeting_chat_notify(data):
 
 
 # ---------------------------------------------------------------------------
-# Meeting Join Notify (64 bytes with SSRC fields)
+# Meeting Join Notify (72 bytes with five SSRC fields)
 # ---------------------------------------------------------------------------
 
 def unpack_meeting_join_notify(data):
-    """64 bytes: type + meetingId + userId + userName(30) + [pad2] +
-       isCreator + udpPort + [pad2] + ssrcAudio + ssrcCamera + ssrcScreen."""
+    """72 bytes: identity fields followed by five media SSRC values."""
     return {
         "type": struct.unpack_from("<i", data, 0)[0],
         "meetingId": struct.unpack_from("<i", data, 4)[0],
@@ -278,17 +288,19 @@ def unpack_meeting_join_notify(data):
         "isCreator": struct.unpack_from("<i", data, 44)[0],
         "udpPort": struct.unpack_from("<H", data, 48)[0],
         "ssrcAudio": struct.unpack_from("<I", data, 52)[0],
-        "ssrcCamera": struct.unpack_from("<I", data, 56)[0],
-        "ssrcScreen": struct.unpack_from("<I", data, 60)[0],
+        "ssrcCameraLow": struct.unpack_from("<I", data, 56)[0],
+        "ssrcCameraHigh": struct.unpack_from("<I", data, 60)[0],
+        "ssrcScreenLow": struct.unpack_from("<I", data, 64)[0],
+        "ssrcScreenHigh": struct.unpack_from("<I", data, 68)[0],
     }
 
 
 # ---------------------------------------------------------------------------
-# Meeting Audio / Video (TCP fallback helpers, for stress testing)
+# Legacy meeting audio/video TCP packet helpers, retained for protocol stress tests
 # ---------------------------------------------------------------------------
 
 def pack_meeting_audio_rq(user_id, meeting_id, data_bytes):
-    """Pack audio into TCP fallback struct (4116 bytes). data_bytes <= 4096."""
+    """Pack the legacy TCP audio struct (4116 bytes). data_bytes <= 4096."""
     buf = bytearray(4116)
     struct.pack_into("<i", buf, 0, MEETING_AUDIO_RQ)
     struct.pack_into("<i", buf, 4, user_id)
@@ -300,7 +312,7 @@ def pack_meeting_audio_rq(user_id, meeting_id, data_bytes):
 
 
 def pack_meeting_video_rq(user_id, meeting_id, data_bytes, codec=1, video_source=0):
-    """Pack video into TCP fallback struct (524312 bytes). data_bytes <= 524288."""
+    """Pack the legacy TCP video struct (524312 bytes). data_bytes <= 524288."""
     buf = bytearray(524312)
     struct.pack_into("<i", buf, 0, MEETING_VIDEO_RQ)
     struct.pack_into("<i", buf, 4, user_id)
@@ -407,19 +419,25 @@ def recv_until_type(sock, expected_type, timeout=5.0):
 
 
 def lookup_server_ip():
-    """Resolve server IP from env WEEMEET_SRV, then server.conf, then default."""
-    import os
+    """Resolve server IP from env, release config, dev profile, then default."""
     if "WEEMEET_SRV" in os.environ:
         return os.environ["WEEMEET_SRV"]
-    conf_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             "release", "server.conf")
-    try:
-        with open(conf_path) as f:
-            ip = f.readline().strip()
-            if ip:
-                return ip
-    except Exception:
-        pass
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = [
+        os.environ.get("WEMEET_CONFIG", ""),
+        os.path.join(project_root, "release", "server.conf"),
+        os.path.join(project_root, "config", "dev", "client.conf.example"),
+    ]
+    for conf_path in candidates:
+        if not conf_path:
+            continue
+        try:
+            with open(conf_path, encoding="utf-8-sig") as config_file:
+                lines = [line.strip() for line in config_file.readlines()]
+            if len(lines) == 3 and all(lines):
+                return lines[0]
+        except OSError:
+            continue
     return SRV_IP
 
 

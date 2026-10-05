@@ -12,6 +12,8 @@
 #include<QObject>
 #include<QTimer>
 #include<QMap>
+#include<QHash>
+#include<QSet>
 #include"meeting_dialog.h"
 #include"chat_dialog.h"
 
@@ -29,6 +31,21 @@ public:
     static void saveAccount(const QString& tel, const QString& pass);
     static QString loadAccount(const QString& tel);
     static QStringList listAccounts();
+#ifdef FEATURE_TEST_AUTOMATION
+    void setAutomationMode(bool enabled) { m_automationMode = enabled; }
+    void setAutomationSyntheticMode(bool enabled) { m_automationSyntheticMode = enabled; }
+    MeetingDialog* automationMeetingDialog() const { return m_pMeetingDlg; }
+    int automationMeetingId() const { return m_currentMeetingId; }
+    void automationDisconnectTcp();
+#endif
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    quint32 automationAudioSsrc() const { return m_ssrcAudio; }
+    quint32 automationCameraLowSsrc() const { return m_ssrcCameraLow; }
+    quint32 automationCameraHighSsrc() const { return m_ssrcCameraHigh; }
+    quint32 automationScreenLowSsrc() const { return m_ssrcScreenLow; }
+    quint32 automationScreenHighSsrc() const { return m_ssrcScreenHigh; }
+    void automationResetFirstRtp(quint32 ssrc);
+#endif
     //初始化数组
     void setProtocol();
     //处理注册回复
@@ -74,6 +91,17 @@ public:
 signals:
     void sig_showMeetingDialog(int meetingId, bool isCreator);
     void sig_friendRequestCountChanged(int count);
+#ifdef FEATURE_TEST_AUTOMATION
+    void sig_automationLoginResult(bool success, int userId, QString reason);
+    void sig_automationFailure(QString stage, QString reason);
+    void sig_automationMeetingEnded();
+#endif
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    void sig_rtcRemoteStreamRegistered(quint32 ssrc, QString streamType, int remoteUserId);
+    void sig_rtcFirstRtpSent(quint32 ssrc, QString streamType);
+    void sig_rtcFirstRtpReceived(quint32 ssrc, QString streamType, int remoteUserId);
+    void sig_rtcReconnectEvent(QString state, int attempt, QString reason);
+#endif
 private:
     std::unique_ptr<TcpMediator> m_pTcpMediator;
     std::unique_ptr<UdpMediator> m_pUdpMediator;  // RTP 媒体传输
@@ -135,6 +163,19 @@ private:
     int m_reconnectAttempt = 0;      // 重连尝试次数（指数退避用）
     QTimer* m_pReconnectTimer = nullptr;  // 重连定时器
     bool m_reconnecting = false;     // slot_tcpDisconnected 重入守卫
+#ifdef FEATURE_TEST_AUTOMATION
+    bool m_automationMode = false;
+    bool m_automationSyntheticMode = false;
+#endif
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    QSet<quint32> m_rtcFirstSentSsrcs;
+    QSet<quint32> m_rtcFirstReceivedSsrcs;
+    QSet<quint32> m_rtcRegisteredRemoteSsrcs;
+    QHash<quint32, QString> m_rtcRemoteStreamTypes;
+    QHash<quint32, int> m_rtcRemoteUserIds;
+    bool m_rtcReconnectJoinPending = false;
+    int m_rtcReconnectJoinAttempt = 0;
+#endif
 
     void resetLogCounters();  // 入会时调用：重置所有日志计数器
     void cleanLogout();  // 登出公共清理：关窗口/清数据/重建网络
@@ -147,6 +188,14 @@ private:
     void sendJoinMeetingRequest(int meetingCode);
     bool sendRtpPacket(const QByteArray& data, unsigned char pt,
                        unsigned short& seq, unsigned int ts, unsigned int ssrc);
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    QString rtcLocalStreamType(quint32 ssrc) const;
+    void rtcRegisterRemoteStream(quint32 ssrc, const QString& streamType, int remoteUserId);
+    void rtcObserveFirstReceived(quint32 ssrc);
+#endif
+#ifdef FEATURE_UDP_PROBE
+    void sendUdpProbe();
+#endif
     void registerRemoteSsrc(unsigned int ssrcAudio, unsigned int ssrcCameraLow, unsigned int ssrcCameraHigh, unsigned int ssrcScreenLow, unsigned int ssrcScreenHigh, unsigned int userId, const QString& userName);
     void sendSubscribeRequest(int meetingId, const QVector<int>& publisherIds);  // 订阅请求
     void dealMeetingIdrRequest(const char* data, int len);  // IDR 关键帧请求处理

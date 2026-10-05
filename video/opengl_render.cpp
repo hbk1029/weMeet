@@ -52,6 +52,26 @@ void main() {
     texCoord = vec2((x + 1.0) * 0.5, (1.0 - y) * 0.5);
 }
 )";
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    const char* fragmentSrc = R"(
+#version 330 core
+in vec2 texCoord;
+uniform sampler2D texY, texU, texV;
+out vec4 outColor;
+void main() {
+    // FFmpeg's YUV420P H.264 path uses MPEG/limited range. Expand 16..235
+    // luma and 16..240 chroma back to full-range RGB before presentation.
+    float y = texture(texY, texCoord).r - (16.0 / 255.0);
+    float u = texture(texU, texCoord).r - (128.0 / 255.0);
+    float v = texture(texV, texCoord).r - (128.0 / 255.0);
+    outColor = vec4(
+        1.164 * y + 1.596 * v,
+        1.164 * y - 0.392 * u - 0.813 * v,
+        1.164 * y + 2.017 * u,
+        1.0);
+}
+)";
+#else
     const char* fragmentSrc = R"(
 #version 330 core
 in vec2 texCoord;
@@ -68,6 +88,7 @@ void main() {
         1.0);
 }
 )";
+#endif
     m_shader = new QOpenGLShaderProgram(this);
     if (!m_shader->addShaderFromSourceCode(QOpenGLShader::Vertex, vertexSrc))
         TRACE("GL_SHADER vert fail: %s", qPrintable(m_shader->log()));
@@ -225,9 +246,18 @@ QImage OpenGLRenderer::yuvToQImage(const YuvFrame& yuv, int w, int h)
             int u = U[uvRow * (w / 2) + col / 2] - 128;
             int v = V[uvRow * (w / 2) + col / 2] - 128;
 
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+            // Match the limited-range BT.601 conversion used by the H.264
+            // encoder/decoder. The old path is retained below for rollback.
+            const int c = y - 16;
+            int r = (1164 * c + 1596 * v) / 1000;
+            int g = (1164 * c - 392 * u - 813 * v) / 1000;
+            int b = (1164 * c + 2017 * u) / 1000;
+#else
             int r = y + ((1402 * v) / 1000);
             int g = y - ((344 * u + 714 * v) / 1000);
             int b = y + ((1772 * u) / 1000);
+#endif
 
             dst[col * 3 + 0] = (r < 0) ? 0 : (r > 255) ? 255 : (uchar)r;
             dst[col * 3 + 1] = (g < 0) ? 0 : (g > 255) ? 255 : (uchar)g;

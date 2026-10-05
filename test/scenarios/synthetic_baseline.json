@@ -1,0 +1,27 @@
+{
+  "name": "synthetic_baseline",
+  "mode": "synthetic",
+  "timeout_seconds": 90,
+  "host_timeline_seconds_after_member_ready": {
+    "audio_on": 0,
+    "camera_on": 8,
+    "screen_on": 16,
+    "recording_start": 24,
+    "audio_off_for_mute_check": 32,
+    "audio_restart": 36,
+    "camera_off": 39,
+    "camera_restart": 42,
+    "screen_off": 47,
+    "recording_stop": 48,
+    "audio_off": 49,
+    "meeting_end": 51
+  },
+  "thresholds": {
+    "consecutive_nonzero_windows": 3,
+    "audio_mute_zero_windows": 2,
+    "audio_restart_recovery_seconds": 5,
+    "camera_restart_recovery_seconds": 5,
+    "recording_min_duration_seconds": 10,
+    "recording_min_bytes": 102400
+  }
+}

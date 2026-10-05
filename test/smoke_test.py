@@ -1,9 +1,9 @@
 """CI smoke test: start server, login 2 users, send meeting chat, verify delivery.
 
 Usage:
-  python smoke_test.py              # restart server + protocol test
-  python smoke_test.py --build      # rebuild server (make clean && make) + restart + test
-  python smoke_test.py --test-only  # only protocol test, no server restart
+  python smoke_test.py              # protocol test only
+  python smoke_test.py --restart    # restart with WEMEET_SERVER_RESTART_CMD, then test
+  python smoke_test.py --build --restart  # qmake rebuild, restart, then test
 """
 
 import socket
@@ -11,9 +11,10 @@ import subprocess
 import time
 import sys
 import os
+import shlex
 
 from weemeet_proto import (
-    SRV_IP, SRV_PORT,
+    SRV_PORT, lookup_server_ip,
     pack_login_rq, pack_meeting_create_rq, pack_meeting_join_rq,
     pack_meeting_chat_rq, pack_meeting_end_rq, pack_meeting_exit_rq,
     send_packet, recv_until_type,
@@ -21,24 +22,17 @@ from weemeet_proto import (
     MEETING_CHAT_NOTIFY, LOGIN_SUCCESS,
 )
 
-VM_IP = "192.168.74.135"
-VM_USER = "hbk"
-SRV_DIR = "/home/hbk/Desktop/QtSave/WeMeetServer"
-SRV_BIN = f"{SRV_DIR}/WeMeetServer"
-SRV_LOG = "/tmp/meet_server.log"
-SSH_ENV = {
-    "SSH_ASKPASS": "/tmp/askpass.sh",
-    "DISPLAY": ":0",
-}
+TARGET_IP = lookup_server_ip()
+VM_IP = os.environ.get("WEMEET_VM_IP", TARGET_IP)
+VM_USER = os.environ.get("WEMEET_VM_USER", "hbk")
+SRV_DIR = os.environ.get("WEMEET_SERVER_DIR", "/home/hbk/Desktop/QtSave/WeMeetServer")
+RESTART_CMD = os.environ.get("WEMEET_SERVER_RESTART_CMD", "")
 SSH_BASE = [
-    "ssh", "-o", "StrictHostKeyChecking=no",
+    "ssh", "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ConnectTimeout=10",
     f"{VM_USER}@{VM_IP}",
 ]
-TEST_USER1 = "11111111111"
-TEST_USER2 = "22222222222"
-TEST_PASS1 = "11111111111"
-TEST_PASS2 = "22222222222"
 TEST_CHAT_MSG = "SMOKE_TEST_HELLO"
 
 
@@ -51,18 +45,39 @@ def rprint(msg):
     print(f"  {msg}")
 
 
+def load_test_credentials():
+    names = (
+        "WEMEET_TEST_ACCOUNT_HOST",
+        "WEMEET_TEST_PASSWORD_HOST",
+        "WEMEET_TEST_ACCOUNT_GUEST",
+        "WEMEET_TEST_PASSWORD_GUEST",
+    )
+    values = {name: os.environ.get(name, "").strip() for name in names}
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        print("\n=== [SKIP] Missing test credential environment variables: "
+              + ", ".join(missing) + " ===")
+        sys.exit(2)
+    return (
+        values["WEMEET_TEST_ACCOUNT_HOST"],
+        values["WEMEET_TEST_PASSWORD_HOST"],
+        values["WEMEET_TEST_ACCOUNT_GUEST"],
+        values["WEMEET_TEST_PASSWORD_GUEST"],
+    )
+
+
 def ssh(cmd):
-    """Run command on VM via SSH_ASKPASS."""
-    env = {**os.environ, **SSH_ENV}
+    """Run a command on the configured VM using key-based SSH."""
     return subprocess.run(
         SSH_BASE + [cmd],
-        capture_output=True, text=True, timeout=120, env=env,
+        capture_output=True, text=True, timeout=120, env=os.environ.copy(),
     )
 
 
 def step_server_build():
-    print("[Build] Building server on VM (make clean && make)...")
-    r = ssh(f"cd {SRV_DIR} && make clean && make 2>&1")
+    print("[Build] Building server on VM (qmake + clean build)...")
+    quoted_dir = shlex.quote(SRV_DIR)
+    r = ssh(f"cd {quoted_dir} && qmake WeMeetServer.pro && make clean && make -j2 2>&1")
     if r.returncode != 0:
         fail(f"Build failed:\n{r.stdout}\n{r.stderr}")
     rprint("Build OK")
@@ -70,8 +85,9 @@ def step_server_build():
 
 def step_server_start():
     print("[Start] Restarting server...")
-    ssh(f"pkill -9 -f WeMeetServer 2>/dev/null; sleep 1")
-    r = ssh(f"nohup {SRV_BIN} > {SRV_LOG} 2>&1 &")
+    if not RESTART_CMD:
+        fail("Set WEMEET_SERVER_RESTART_CMD before using --restart")
+    r = ssh(RESTART_CMD)
     if r.returncode != 0:
         fail(f"Start failed:\n{r.stdout}\n{r.stderr}")
     rprint("Start command sent")
@@ -81,7 +97,7 @@ def step_server_wait():
     print("[Wait]  Polling server port 8080...")
     for i in range(30):
         try:
-            probe = socket.create_connection((SRV_IP, SRV_PORT), timeout=2)
+            probe = socket.create_connection((TARGET_IP, SRV_PORT), timeout=2)
             probe.close()
             rprint(f"Ready after {i + 1}s")
             return
@@ -95,7 +111,7 @@ def step_server_wait():
 def step_login(sock, number, password, label):
     """Login and return user info dict."""
     rprint(f"{label}: connecting...")
-    sock.connect((SRV_IP, SRV_PORT))
+    sock.connect((TARGET_IP, SRV_PORT))
     send_packet(sock, pack_login_rq(number, password))
     result = recv_until_type(sock, LOGIN_RS)
     if result is None:
@@ -155,12 +171,15 @@ def step_cleanup(sock_sender, sock_receiver, info1, info2, meeting_id):
 
 def main():
     do_build = "--build" in sys.argv
-    test_only = "--test-only" in sys.argv
+    do_restart = "--restart" in sys.argv
+    user1, password1, user2, password2 = load_test_credentials()
 
     print("=== WeMeet Smoke Test ===")
-    if not test_only:
-        if do_build:
-            step_server_build()
+    if do_build and not do_restart:
+        fail("--build requires --restart so the tested process matches the new binary")
+    if do_build:
+        step_server_build()
+    if do_restart:
         step_server_start()
         step_server_wait()
 
@@ -170,8 +189,8 @@ def main():
     meeting_id = None
 
     try:
-        info1 = step_login(sock1, TEST_USER1, TEST_PASS1, "User1")
-        info2 = step_login(sock2, TEST_USER2, TEST_PASS2, "User2")
+        info1 = step_login(sock1, user1, password1, "User1")
+        info2 = step_login(sock2, user2, password2, "User2")
         meeting_id = step_create_meeting(sock1, info1)
         step_join_meeting(sock2, info2, meeting_id)
         step_send_and_verify(sock1, sock2, info1, meeting_id)

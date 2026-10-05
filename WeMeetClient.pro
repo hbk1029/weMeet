@@ -3,9 +3,41 @@ QT       += core gui
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++14 console
+VERSION = 0.1.0
+
+isEmpty(WEMEET_GIT_COMMIT) {
+    WEMEET_GIT_COMMIT = $$system(git -C $$PWD rev-parse --short=12 HEAD)
+}
+isEmpty(WEMEET_GIT_COMMIT): WEMEET_GIT_COMMIT = unknown
+DEFINES += WEMEET_GIT_COMMIT=$$WEMEET_GIT_COMMIT
 
 # ---- Last-N 视频解码策略 Feature Flag ----
 DEFINES += FEATURE_LAST_N
+# ---- UDP 首包探测，建立客户端防火墙/NAT 回程状态 ----
+DEFINES += FEATURE_UDP_PROBE
+# ---- P0 媒体质量修复：RTCP 码率调节按真实媒体层执行，可一键回退 ----
+DEFINES += FEATURE_RTC_MEDIA_QUALITY_FIXES
+# Capture pipeline v2 keeps only the newest queued frame, moves camera I/O off
+# the GUI thread, and preserves the physical screen aspect ratio. Remove this
+# define to return to the frozen P0 capture path.
+DEFINES += FEATURE_RTC_CAPTURE_PIPELINE_V2
+win32:LIBS += -lgdi32 -luser32
+
+# Test-only process controller. Normal Debug/Release builds do not contain it.
+contains(CONFIG, test_automation) {
+    DEFINES += FEATURE_TEST_AUTOMATION
+    DEFINES += FEATURE_RTC_TEST_TELEMETRY
+    # Test-only reference/decoded frame sampling and objective quality gates.
+    DEFINES += FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    SOURCES += \
+        automation/automation_controller.cpp \
+        telemetry/rtc_event_writer.cpp \
+        telemetry/rtc_test_context.cpp
+    HEADERS += \
+        automation/automation_controller.h \
+        telemetry/rtc_event_writer.h \
+        telemetry/rtc_test_context.h
+}
 
 # You can make your code fail to compile if it uses deprecated APIs.
 # In order to do so, uncomment the following line.
@@ -21,7 +53,6 @@ INCLUDEPATH += $$PWD/audio \
     $$PWD/audio/opus \
     $$PWD/audio/speex/include
 INCLUDEPATH += $$PWD/video \
-    $$PWD/asr \
     $$PWD/opencv/include \
     $$PWD/ffmpeg-4.2.2/include \
     $$PWD/SDL2-2.0.10/include
@@ -75,8 +106,7 @@ SOURCES += \
     recording_files_dialog.cpp \
     stats_collector.cpp \
     chat_dialog.cpp \
-    chat_bubble_delegate.cpp \
-    asr/asr_client.cpp
+    chat_bubble_delegate.cpp
 
 HEADERS += \
     tracelog.h \
@@ -97,7 +127,7 @@ HEADERS += \
     recording_files_dialog.h \
     chat_dialog.h \
     chat_bubble_delegate.h \
-    asr/asr_client.h \
+    version_info.h \
     audio/audio_capture.h \
     audio/audio_playback.h \
     audio/audio_encoder.h \

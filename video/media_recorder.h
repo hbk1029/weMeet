@@ -86,6 +86,8 @@ private:
     // PTS: 收归到会话时钟 m_pClock 派生（setClock 注入），消除音视频漂移
     QElapsedTimer* m_pClock = nullptr;
     qint64 m_clockOffsetMs = 0;
+    qint64 m_nextAudioPts = 0;
+    qint64 m_lastVideoPts = -1;
     bool m_hasHeader = false;  // avformat_write_header 成功后置 true，closeAll 据此决定是否写 trailer
 
     QString  m_filePath;

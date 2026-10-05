@@ -32,6 +32,12 @@ UdpMediator::UdpMediator(QObject* parent)
 	m_socket = new QUdpSocket(this);
 	m_socket->setProxy(QNetworkProxy::NoProxy);  // 绕过系统代理
 	connect(m_socket, &QUdpSocket::readyRead, this, &UdpMediator::onReadyRead);
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	m_sendTimer.setTimerType(Qt::PreciseTimer);
+	m_sendTimer.setInterval(1);
+	connect(&m_sendTimer, &QTimer::timeout,
+			this, &UdpMediator::drainSendQueue);
+#endif
 }
 
 UdpMediator::~UdpMediator() { closeNet(); }
@@ -45,23 +51,54 @@ unsigned short UdpMediator::localPort() const {
 // ── 生命周期 ─────────────────────────────────────────────────
 
 bool UdpMediator::openNet() {
+#ifndef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	m_socket->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption,
+					  4 * 1024 * 1024);
+	m_socket->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption,
+					  4 * 1024 * 1024);
+#endif
 	if (!m_socket->bind(QHostAddress::Any, 0, QUdpSocket::ShareAddress)) {
 		qWarning() << "[UdpMediator] bind failed:" << m_socket->errorString();
 		return false;
 	}
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	// QUdpSocket does not have a native descriptor until bind() succeeds on
+	// Windows. Apply the larger media buffers afterwards so the option reaches
+	// the real socket instead of being silently lost during construction.
+	constexpr int requestedBufferBytes = 8 * 1024 * 1024;
+	m_socket->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption,
+					  requestedBufferBytes);
+	m_socket->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption,
+					  requestedBufferBytes);
+	TRACE("UDP_SOCKET_BUFFERS requested=%d recv=%d send=%d",
+		requestedBufferBytes,
+		m_socket->socketOption(QAbstractSocket::ReceiveBufferSizeSocketOption).toInt(),
+		m_socket->socketOption(QAbstractSocket::SendBufferSizeSocketOption).toInt());
+#endif
 	m_localPort = m_socket->localPort();
 	qDebug() << "[UdpMediator] bound to port" << m_localPort;
 	return true;
 }
 
 void UdpMediator::closeNet() {
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	m_sendTimer.stop();
+	m_sendQueue.clear();
+	m_sendPaceClock.invalidate();
+	m_sendPaceLastNs = 0;
+	m_sendPaceCreditNs = 0;
+	m_sendQueueDropped = 0;
+	m_sendRetryCount = 0;
+	m_lastSendOverflowLogMs = 0;
+	m_lastSendRetryLogMs = 0;
+#endif
 	m_socket->close();
 	clearPending();
 }
 
 // ── 发送 ─────────────────────────────────────────────────────
 
-bool UdpMediator::sendData(const char* data, int len) {
+bool UdpMediator::sendNow(const char* data, int len) {
 	qint64 n = m_socket->writeDatagram(data, len, QHostAddress(m_serverIP), m_serverPort);
 	bool ok = (n == len);
 
@@ -73,6 +110,100 @@ bool UdpMediator::sendData(const char* data, int len) {
 	}
 	return ok;
 }
+
+bool UdpMediator::sendData(const char* data, int len) {
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	if (data && len >= RtpPacketer::RTP_HEADER_SIZE) {
+		const auto* raw = reinterpret_cast<const unsigned char*>(data);
+		if (!RtpPacketer::isRtcp(raw, len)) {
+			const RtpHeader header = RtpPacketer::readHeader(raw, len);
+			if (header.pt == PT_H264 || header.pt == PT_SCREEN) {
+				if (m_sendQueue.size() >= MAX_SEND_QUEUE_PACKETS) {
+					++m_sendQueueDropped;
+					const qint64 ts = nowMs();
+					if (m_lastSendOverflowLogMs == 0 ||
+						ts - m_lastSendOverflowLogMs >= 1000) {
+						TRACE("UDP_SEND_QUEUE overflow packets=%d dropped=%llu",
+							m_sendQueue.size(),
+							static_cast<unsigned long long>(m_sendQueueDropped));
+						m_lastSendOverflowLogMs = ts;
+					}
+					return false;
+				}
+				m_sendQueue.enqueue(QByteArray(data, len));
+				if (!m_sendTimer.isActive()) {
+					m_sendPaceClock.restart();
+					m_sendPaceLastNs = 0;
+					m_sendPaceCreditNs = 0;
+					m_sendTimer.setInterval(1);
+					m_sendTimer.start();
+				}
+				return true;
+			}
+		}
+	}
+#endif
+	return sendNow(data, len);
+}
+
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+void UdpMediator::drainSendQueue()
+{
+	if (!m_sendPaceClock.isValid()) {
+		m_sendPaceClock.start();
+		m_sendPaceLastNs = 0;
+	}
+
+	const qint64 nowNs = m_sendPaceClock.nsecsElapsed();
+	const qint64 elapsedNs = qMax<qint64>(0, nowNs - m_sendPaceLastNs);
+	m_sendPaceLastNs = nowNs;
+	m_sendPaceCreditNs = qMin(MAX_SEND_CREDIT_NS,
+		m_sendPaceCreditNs + elapsedNs);
+
+	const int allowance = qMin(MAX_SEND_BATCH_PACKETS,
+		static_cast<int>(m_sendPaceCreditNs / SEND_PACKET_INTERVAL_NS));
+	if (allowance <= 0) return;
+
+	int sentPackets = 0;
+	bool sendBlocked = false;
+	while (!m_sendQueue.isEmpty() && sentPackets < allowance) {
+		const QByteArray& packet = m_sendQueue.head();
+		if (!sendNow(packet.constData(), packet.size())) {
+			sendBlocked = true;
+			++m_sendRetryCount;
+			const qint64 ts = nowMs();
+			if (m_lastSendRetryLogMs == 0
+					|| ts - m_lastSendRetryLogMs >= 1000) {
+				const QByteArray error = m_socket->errorString().toLocal8Bit();
+				TRACE("UDP_SEND_RETRY queue=%d retries=%llu socketError=%d detail=%s",
+					m_sendQueue.size(),
+					static_cast<unsigned long long>(m_sendRetryCount),
+					static_cast<int>(m_socket->error()), error.constData());
+				m_lastSendRetryLogMs = ts;
+			}
+			break;
+		}
+		m_sendQueue.dequeue();
+		++sentPackets;
+	}
+	m_sendPaceCreditNs -= static_cast<qint64>(sentPackets) * SEND_PACKET_INTERVAL_NS;
+
+	if (m_sendQueue.isEmpty()) {
+		m_sendTimer.stop();
+		m_sendTimer.setInterval(1);
+		m_sendPaceClock.invalidate();
+		m_sendPaceLastNs = 0;
+		m_sendPaceCreditNs = 0;
+	}
+	else {
+		// Spend accumulated credit promptly, but only two packets per callback.
+		// A zero-interval continuation yields to other posted events and avoids the
+		// 24-packet bursts that showed up as regular NACKs on the hardware run.
+		m_sendTimer.setInterval(sendBlocked ? 1
+			: (m_sendPaceCreditNs >= SEND_PACKET_INTERVAL_NS ? 0 : 1));
+	}
+}
+#endif
 
 // ── 接收：收包线程 → 主线程 ──────────────────────────────────
 
@@ -90,8 +221,13 @@ void UdpMediator::onReadyRead() {
 	while (m_socket->hasPendingDatagrams()) {
 		QByteArray buf(m_socket->pendingDatagramSize(), Qt::Uninitialized);
 		qint64 n = m_socket->readDatagram(buf.data(), buf.size());
-		if (n > 0)
-			transmitData(buf.constData(), static_cast<int>(n));
+		if (n > 0) {
+			buf.resize(static_cast<int>(n));
+			// readyRead and UdpMediator already share the socket thread. Queuing
+			// every RTP fragment back to the same event loop created hundreds of
+			// redundant events per video frame and delayed completed frames.
+			processPacket(buf, static_cast<uint>(nowMs()));
+		}
 	}
 }
 

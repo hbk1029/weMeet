@@ -3,6 +3,7 @@
 #include "tracelog.h"
 #include <QDebug>
 #include <QMetaObject>
+#include <QMutexLocker>
 using namespace std;
 
 SimulcastEncoder::SimulcastEncoder(QObject* parent)
@@ -61,6 +62,14 @@ void SimulcastEncoder::destroy()
 {
     stop();
 
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    {
+        QMutexLocker lock(&m_pendingMutex);
+        m_pendingFrame = QImage();
+        m_pendingCaptureMs = 0;
+    }
+#endif
+
     if (m_pThread) {
         m_pThread->quit();
         m_pThread->wait(3000);
@@ -87,8 +96,32 @@ void SimulcastEncoder::slot_encodeFrameWithMs(QImage img, qint64 captureMs)
 {
     if (!m_started || m_encoders.empty()) return;
 
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    bool shouldSchedule = false;
+    {
+        QMutexLocker lock(&m_pendingMutex);
+        if (!m_pendingFrame.isNull()) ++m_coalescedFrames;
+        m_pendingFrame = img;
+        m_pendingCaptureMs = captureMs;
+        if (!m_encodeScheduled) {
+            m_encodeScheduled = true;
+            shouldSchedule = true;
+        }
+    }
+    if (shouldSchedule) {
+        QMetaObject::invokeMethod(this, [this]() { drainPendingFrames(); },
+                                  Qt::QueuedConnection);
+    }
+#else
     // 投递到工作线程, QImage 隐式共享零拷贝
     QMetaObject::invokeMethod(this, [this, img, captureMs]() {
+        encodeFrameNow(img, captureMs);
+    }, Qt::QueuedConnection);
+#endif
+}
+
+void SimulcastEncoder::encodeFrameNow(const QImage& img, qint64 captureMs)
+{
         static int encCount = 0;
         if (++encCount % 50 == 0)
             TRACE("SIMULCAST encode #%d layers=%d", encCount, m_config.layerCount);
@@ -109,8 +142,36 @@ void SimulcastEncoder::slot_encodeFrameWithMs(QImage img, qint64 captureMs)
             // 同线程直接调用, 无 invokeMethod 开销
             m_encoders[i]->slot_encode(frame, captureMs);
         }
-    }, Qt::QueuedConnection);
 }
+
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+void SimulcastEncoder::drainPendingFrames()
+{
+    while (m_started) {
+        QImage image;
+        qint64 captureMs = 0;
+        quint64 coalesced = 0;
+        {
+            QMutexLocker lock(&m_pendingMutex);
+            if (m_pendingFrame.isNull()) {
+                m_encodeScheduled = false;
+                return;
+            }
+            image = m_pendingFrame;
+            captureMs = m_pendingCaptureMs;
+            m_pendingFrame = QImage();
+            coalesced = m_coalescedFrames;
+        }
+        if (coalesced > 0 && coalesced % 30 == 0)
+            TRACE("SIMULCAST coalesced stale inputs=%llu", coalesced);
+        encodeFrameNow(image, captureMs);
+    }
+
+    QMutexLocker lock(&m_pendingMutex);
+    m_pendingFrame = QImage();
+    m_encodeScheduled = false;
+}
+#endif
 
 void SimulcastEncoder::slot_requestKeyFrame()
 {

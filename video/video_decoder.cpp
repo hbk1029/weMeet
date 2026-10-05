@@ -20,16 +20,61 @@ bool VideoDecoder::init(int width, int height)
     }
     m_pFrame = av_frame_alloc();
     m_wallClock.start();
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    // RTP receive remains on the socket/UI thread so it can drain every
+    // datagram promptly. Each decoder owns a worker thread; completed access
+    // units are queued here instead of blocking QUdpSocket::readyRead.
+    m_pDecodeThread = new QThread();
+    moveToThread(m_pDecodeThread);
+    m_pDecodeThread->start();
+#endif
     return true;
 }
 
 void VideoDecoder::destroy()
+{
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    if (m_pDecodeThread) {
+        QThread* decodeThread = m_pDecodeThread;
+        QThread* callerThread = QThread::currentThread();
+        if (thread() == decodeThread && callerThread != decodeThread) {
+            QMetaObject::invokeMethod(this, [this, callerThread]() {
+                destroyCodec();
+                moveToThread(callerThread);
+            }, Qt::BlockingQueuedConnection);
+        } else {
+            destroyCodec();
+        }
+        decodeThread->quit();
+        decodeThread->wait(3000);
+        delete decodeThread;
+        m_pDecodeThread = nullptr;
+        return;
+    }
+#endif
+    destroyCodec();
+}
+
+void VideoDecoder::destroyCodec()
 {
     if (m_pFrame)  { av_frame_free(&m_pFrame); }
     if (m_pDecoder) {
         avcodec_send_packet(m_pDecoder, nullptr);
         avcodec_free_context(&m_pDecoder);
     }
+}
+
+void VideoDecoder::submitDecode(const QByteArray& data, qint64 captureMs)
+{
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    if (m_pDecodeThread && QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, [this, data, captureMs]() {
+            slot_decode(data, captureMs);
+        }, Qt::QueuedConnection);
+        return;
+    }
+#endif
+    slot_decode(data, captureMs);
 }
 
 // 检查 H.264 Annex B 数据是否包含 IDR NAL (type=5)
@@ -164,6 +209,13 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
 
 void VideoDecoder::slot_reset()
 {
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    if (m_pDecodeThread && QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(this, [this]() { slot_reset(); },
+                                  Qt::BlockingQueuedConnection);
+        return;
+    }
+#endif
     if (m_pDecoder) {
         avcodec_send_packet(m_pDecoder, nullptr);
         while (true) {

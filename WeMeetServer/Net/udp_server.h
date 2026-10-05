@@ -20,12 +20,18 @@ struct SsrcEntry {
 
 // Simulcast 接收端状态：每个接收端的带宽评估和选层决策
 struct ReceiverState {
+    struct StreamQualityState {
+        uint32_t lastExtendedMaxSeq = 0;
+        bool hasExtendedMaxSeq = false;
+        int highLossCount = 0;
+        int lowLossCount = 0;
+    };
+
     float lossRate = 0.0f;       // 当前丢包率 (0.0 ~ 1.0)
     float jitterMs = 0.0f;       // 当前抖动 (ms)
     int   currentLayer = 1;     // 当前选中层 (0=低层, 1=高层)
-    int   highLossCount = 0;    // 连续高丢包计数
-    int   lowLossCount  = 0;    // 连续低丢包计数
     uint64_t lastUpdateMs = 0; // 上次 RTCP 更新时间
+    std::map<unsigned int, StreamQualityState> streamQuality;
 };
 
 // UDPServer：基于 SSRC 路由表的 UDP 纯转发器 + Simulcast 选层
@@ -69,10 +75,16 @@ private:
     // 订阅表: meetingId → (subscriberId → 已订阅的 publisherId 集合)
     std::map<int, std::map<int, std::set<int>>> m_subscriptions;
 
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    std::set<unsigned int> m_rtcFirstReceivedSsrcs;
+    std::set<unsigned int> m_rtcFirstForwardedSsrcs;
+#endif
+
     unsigned short m_port;
 
     // 根据 RTCP RR 更新接收端状态 + 选层决策
-    void updateReceiverState(int meetingId, int userId, float lossRate, float jitterMs);
+    void updateReceiverState(int meetingId, int userId, unsigned int reporteeSsrc,
+                             uint32_t extendedMaxSeq, float lossRate, float jitterMs);
     // 获取接收端当前应接收的层 (0=低层, 1=高层)
     int  getCurrentLayer(int meetingId, int userId) const;
     // 检查并重置超时的接收端(>10s 无 RTCP → 降到最低层)

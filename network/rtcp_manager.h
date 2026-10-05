@@ -42,8 +42,8 @@ public:
     // =========================================================================
 
     static constexpr int   BITRATE_MIN         = 100000;    // 绝对下限 100kbps
-    static constexpr int   BITRATE_MAX_CAMERA  = 6000000;   // 摄像头上限
-    static constexpr int   BITRATE_MAX_SCREEN  = 5000000;   // 屏幕共享上限
+    static constexpr int   BITRATE_MAX_CAMERA  = 7000000;   // v2 高清摄像头上限
+    static constexpr int   BITRATE_MAX_SCREEN  = 6000000;   // v2 高清屏幕共享上限
     static constexpr int   BITRATE_STEP_CAMERA = 100000;    // 加性增加步长
     static constexpr int   BITRATE_STEP_SCREEN = 150000;
     static constexpr float LOSS_HI             = 0.05f;     // 丢包 > 5% 触发降码率

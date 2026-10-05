@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <atomic>
+#include <QMutex>
 
 struct SimulcastConfig {
     int layerCount = 2;          // 层数，预留3层扩展
@@ -49,6 +50,15 @@ public slots:
     // 强制所有层下一帧输出IDR(新成员加入/loss recovery触发)
     void slot_requestKeyFrame();
 private:
+    void encodeFrameNow(const QImage& img, qint64 captureMs);
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    void drainPendingFrames();
+    QMutex m_pendingMutex;
+    QImage m_pendingFrame;
+    qint64 m_pendingCaptureMs = 0;
+    bool m_encodeScheduled = false;
+    quint64 m_coalescedFrames = 0;
+#endif
     SimulcastConfig m_config;
     std::vector<std::unique_ptr<VideoEncoder>> m_encoders;    // [0]=低层, [1]=高层
     QThread*       m_pThread = nullptr;

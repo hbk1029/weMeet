@@ -49,6 +49,7 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
     if (!state.isStarted) {
         state.maxSeq      = seq;
         state.receivedMap = 1;           // bit 0 = 当前包
+        state.validBits   = 1;
         state.isStarted   = true;
         return {0, 0};
     }
@@ -70,6 +71,7 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
     if (diff < -SEQ_HALF_RANGE) {
         unsigned short firstLost = 0, lostCount = 0;
         for (int p = REORDER_WINDOW - 1; p >= 0; p--) {
+            if (p >= state.validBits) continue;
             if ((state.receivedMap >> p) & 1) {
                 if (firstLost != 0) break;
             } else {
@@ -79,6 +81,7 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
         }
         state.maxSeq      = seq;
         state.receivedMap = 1;
+        state.validBits   = 1;
         if (lostCount > 0 && lostCount <= MAX_NACK_COUNT)
             return {firstLost, lostCount};
         if (lostCount > MAX_NACK_COUNT && lostCount <= MAX_IDR_GAP)
@@ -94,6 +97,7 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
     int scanEnd = (shift >= REORDER_WINDOW) ? 0 : REORDER_WINDOW - shift;
 
     for (int p = REORDER_WINDOW - 1; p >= scanEnd; p--) {
+        if (p >= state.validBits) continue;
         if ((state.receivedMap >> p) & 1) {
             if (firstLost != 0) break;         // 连续丢包段结束
         } else {
@@ -104,6 +108,7 @@ RtpRetrans::LossRange RtpRetrans::checkLoss(unsigned int ssrc, unsigned short se
 
     // 推进位图：左移 shift 位，bit 0 置 1
     state.receivedMap = ((state.receivedMap << shift) | 1) & 0xFFFF;
+    state.validBits = qMin(REORDER_WINDOW, state.validBits + shift);
     state.maxSeq = seq;
 
     if (lostCount > 0 && lostCount <= MAX_NACK_COUNT)

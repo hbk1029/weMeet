@@ -54,7 +54,7 @@ int ChatBubbleDelegate::calculateRowHeight(const QString& text, int maxBubbleW) 
                                    Qt::AlignLeft | Qt::TextWrapAnywhere, text);
     int bubbleH = textR.height() + BUBBLE_PADDING_Y * 2;
 
-    return BUBBLE_TOP + qMax(AVATAR_SIZE, bubbleH) + BOTTOM_MARGIN;
+    return BUBBLE_TOP + qMax(static_cast<int>(AVATAR_SIZE), bubbleH) + BOTTOM_MARGIN;
 }
 
 // =========================================================================

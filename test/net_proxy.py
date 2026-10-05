@@ -13,6 +13,7 @@ import random
 import threading
 import argparse
 import struct
+import os
 
 
 class LossyProxy:
@@ -141,8 +142,8 @@ def main():
     parser.add_argument("--loss", type=float, default=0, help="Packet loss percentage")
     parser.add_argument("--delay", type=int, default=0, help="One-way delay in ms")
     parser.add_argument("--port", type=int, default=8080, help="Local listen port")
-    parser.add_argument("--target-ip", default="192.168.91.209", help="Target server IP")
-    parser.add_argument("--target-port", type=int, default=8080, help="Target server port")
+    parser.add_argument("--target-ip", default=os.environ.get("WEMEET_SRV", "192.168.0.103"), help="Target server IP")
+    parser.add_argument("--target-port", type=int, default=int(os.environ.get("WEMEET_TCP_PORT", "8080")), help="Target server port")
     args = parser.parse_args()
 
     proxy = LossyProxy(args.port, args.target_ip, args.target_port,

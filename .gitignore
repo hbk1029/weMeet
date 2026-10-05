@@ -2,11 +2,13 @@
 release/
 debug/
 build/
+dist/
 *.o
 *.obj
 *.exe
 moc_*.cpp
 qrc_*.cpp
+*_resource.rc
 ui_*.h
 moc_predefs.h
 Makefile
@@ -26,11 +28,42 @@ ffmpeg-4.2.2/bin/
 *.swo
 *~
 
-# 配置文件
+# 配置文件和密钥（示例文件可提交）
 config.ini
+.env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+!*.env.example
+*.key
+*.pem
+*.p12
+*.pfx
 
 # 日志
 *.log
+stdout
+stderr
+out
+err
+*.out
+*.err
+
+# 抓包与本地录制
+*.pcap
+*.pcapng
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.wav
+*.aac
+*.pcm
+records/
+recordings/
+test/artifacts/
 
 # Opus 预编译库
 audio/opus/libopus.a

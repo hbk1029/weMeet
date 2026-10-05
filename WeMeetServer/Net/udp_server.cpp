@@ -6,6 +6,9 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <arpa/inet.h>
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+#include "../Telemetry/rtc_event_writer.h"
+#endif
 using namespace std;
 
 UDPServer::UDPServer() : m_sock(-1), m_running(false), m_thread(0), m_port(0) {}
@@ -61,9 +64,23 @@ uint32_t UDPServer::readBE32(const unsigned char* p)
 }
 
 void UDPServer::updateReceiverState(int meetingId, int userId,
+                                     unsigned int reporteeSsrc,
+                                     uint32_t extendedMaxSeq,
                                      float lossRate, float jitterMs)
 {
     auto& st = m_receiverStates[meetingId][userId];
+    auto& quality = st.streamQuality[reporteeSsrc];
+
+    // A source that was not forwarded in the selected simulcast layer keeps
+    // emitting an unchanged RR block. It is not a fresh network observation
+    // and must not advance the consecutive-good/bad counters.
+    if (quality.hasExtendedMaxSeq
+            && quality.lastExtendedMaxSeq == extendedMaxSeq) {
+        return;
+    }
+    quality.lastExtendedMaxSeq = extendedMaxSeq;
+    quality.hasExtendedMaxSeq = true;
+
     st.lossRate = lossRate;
     st.jitterMs = jitterMs;
 
@@ -73,29 +90,35 @@ void UDPServer::updateReceiverState(int meetingId, int userId,
 
     // ──── 降层条件 (任一满足) ────
     if (lossRate > 0.08f || jitterMs > 50.0f) {
-        st.highLossCount++;
-        st.lowLossCount = 0;
-        if (st.highLossCount >= 2 && st.currentLayer > 0) {
+        quality.highLossCount++;
+        quality.lowLossCount = 0;
+        if (quality.highLossCount >= 2 && st.currentLayer > 0) {
             st.currentLayer--;
-            st.highLossCount = 0;
+            for (auto& item : st.streamQuality) {
+                item.second.highLossCount = 0;
+                item.second.lowLossCount = 0;
+            }
             printf("[UDPServer] LAYER_DOWN meetingId=%d userId=%d layer=%d loss=%.3f jitter=%.1f\n",
                    meetingId, userId, st.currentLayer, lossRate, jitterMs);
         }
     }
     // ──── 升层条件 (全部满足) ────
     else if (lossRate < 0.02f && jitterMs < 20.0f) {
-        st.lowLossCount++;
-        st.highLossCount = 0;
-        if (st.lowLossCount >= 5 && st.currentLayer < 1) {
+        quality.lowLossCount++;
+        quality.highLossCount = 0;
+        if (quality.lowLossCount >= 5 && st.currentLayer < 1) {
             st.currentLayer++;
-            st.lowLossCount = 0;
+            for (auto& item : st.streamQuality) {
+                item.second.highLossCount = 0;
+                item.second.lowLossCount = 0;
+            }
             printf("[UDPServer] LAYER_UP meetingId=%d userId=%d layer=%d loss=%.3f jitter=%.1f\n",
                    meetingId, userId, st.currentLayer, lossRate, jitterMs);
         }
     }
     else {
-        st.highLossCount = 0;
-        st.lowLossCount = 0;
+        quality.highLossCount = 0;
+        quality.lowLossCount = 0;
     }
 }
 
@@ -120,8 +143,10 @@ void UDPServer::checkTimeoutReceivers()
             if (nowMs - st.lastUpdateMs > 10000) {
                 if (st.currentLayer > 0) {
                     st.currentLayer = 0;
-                    st.highLossCount = 0;
-                    st.lowLossCount = 0;
+                    for (auto& item : st.streamQuality) {
+                        item.second.highLossCount = 0;
+                        item.second.lowLossCount = 0;
+                    }
                     printf("[UDPServer] LAYER_TIMEOUT meetingId=%d userId=%d → layer=0\n",
                            mkv.first, ukv.first);
                 }
@@ -147,8 +172,8 @@ void* UDPServer::recvThread(void* arg)
 
         // 注意：RTCP PT 在 byte[1] 不掩码(200-204), RTP PT 在 byte[1]&0x7F(96-98)
         unsigned char rawPt = buf[1];
-        unsigned char pt = rawPt & 0x7F;
         bool isRtcp = (rawPt >= 200 && rawPt <= 204);
+        unsigned char pt = isRtcp ? rawPt : (rawPt & 0x7F);
 
         unsigned int ssrc;
         if (isRtcp) {
@@ -193,6 +218,20 @@ void* UDPServer::recvThread(void* arg)
             int senderId  = it->second.userId;
             int streamType = it->second.streamType;
 
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+            if (!isRtcp && self->m_rtcFirstReceivedSsrcs.insert(ssrc).second) {
+                RtcServerTelemetry::Event received;
+                received.name = "server_first_rtp_received";
+                received.result = "success";
+                received.roomId = meetingId;
+                received.userId = senderId;
+                received.ssrc = ssrc;
+                received.streamType = RtcServerTelemetry::streamTypeName(streamType);
+                received.direction = "receive";
+                RtcServerTelemetry::EventWriter::instance().emit(received, true);
+            }
+#endif
+
             // ──── RTCP RR 解析 + 选层更新 ────
             if (isRtcp && pt == 201) {  // PT=201 = Receiver Report
                 // reporter SSRC 在 buf[4..7]
@@ -210,13 +249,45 @@ void* UDPServer::recvThread(void* arg)
                     int offset = 8 + i * 24;  // 跳过 8B RTCP header
                     if (offset + 24 > len) break;
 
+#ifdef FEATURE_RTC_MEDIA_QUALITY_FIXES
+                    // RFC 3550 report block:
+                    //   +0 reportee SSRC, +4 fraction lost, +12 interarrival jitter.
+                    // Jitter is expressed in the reported RTP stream's clock units,
+                    // while the layer selector thresholds are in milliseconds.
+                    unsigned int reporteeSsrc = readBE32(
+                        reinterpret_cast<unsigned char*>(buf + offset));
+                    float fracLost = static_cast<unsigned char>(buf[offset + 4]) / 256.0f;
+                    uint32_t extendedMaxSeq = readBE32(
+                        reinterpret_cast<unsigned char*>(buf + offset + 8));
+                    uint32_t jitterRtp = readBE32(
+                        reinterpret_cast<unsigned char*>(buf + offset + 12));
+                    unsigned int clockRate = 90000;
+                    auto reporteeIt = self->m_ssrcTable.find(reporteeSsrc);
+                    if (reporteeIt != self->m_ssrcTable.end()
+                            && reporteeIt->second.streamType == 0) {
+                        clockRate = 48000;
+                    }
+                    float jitter = static_cast<float>(jitterRtp) * 1000.0f
+                                 / static_cast<float>(clockRate);
+#else
                     float fracLost = static_cast<unsigned char>(buf[offset + 12]) / 256.0f;
                     float jitter = static_cast<float>(readBE32(
                         reinterpret_cast<unsigned char*>(buf + offset + 20)));
+#endif
 
-                    // 更新 reporter 的接收端状态（reporter 在会议 meetingId 中）
-                    if (reporterId > 0) {
-                        self->updateReceiverState(meetingId, reporterId, fracLost, jitter);
+                    // Only feedback for the video layer that is currently
+                    // forwarded is eligible for layer selection. Audio and the
+                    // suppressed simulcast layer otherwise turn intentional
+                    // sequence gaps into a false congestion loop.
+                    if (reporterId > 0 && reporteeIt != self->m_ssrcTable.end()) {
+                        int reporteeType = reporteeIt->second.streamType;
+                        bool isVideo = reporteeType >= 1 && reporteeType <= 4;
+                        bool isHighLayer = reporteeType >= 3;
+                        int selectedLayer = self->getCurrentLayer(meetingId, reporterId);
+                        if (isVideo && static_cast<int>(isHighLayer) == selectedLayer) {
+                            self->updateReceiverState(meetingId, reporterId,
+                                reporteeSsrc, extendedMaxSeq, fracLost, jitter);
+                        }
                     }
                 }
             }
@@ -265,13 +336,35 @@ void* UDPServer::recvThread(void* arg)
             if (targets.empty() && fwdCount == 0 && pktCount <= 5)
                 printf("[UDPServer] NO TARGETS meetingId=%d senderId=%d addrCount=%zu streamType=%d\n",
                        meetingId, senderId, addrsIt->second.size(), streamType);
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+            bool forwardedThisPacket = false;
+#endif
             for (const auto& target : targets) {
                 int sent = sendto(self->m_sock, buf, len, 0,
                                  (const sockaddr*)&target.second, sizeof(sockaddr_in));
                 if (sent < 0 && fwdCount <= 5)
                     printf("[UDPServer] sendto failed errno=%d userId=%d\n", errno, target.first);
-                if (sent >= 0) ++fwdCount;
+                if (sent >= 0) {
+                    ++fwdCount;
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+                    forwardedThisPacket = true;
+#endif
+                }
             }
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+            if (!isRtcp && forwardedThisPacket
+                    && self->m_rtcFirstForwardedSsrcs.insert(ssrc).second) {
+                RtcServerTelemetry::Event forwarded;
+                forwarded.name = "server_first_rtp_forwarded";
+                forwarded.result = "success";
+                forwarded.roomId = meetingId;
+                forwarded.userId = senderId;
+                forwarded.ssrc = ssrc;
+                forwarded.streamType = RtcServerTelemetry::streamTypeName(streamType);
+                forwarded.direction = "send";
+                RtcServerTelemetry::EventWriter::instance().emit(forwarded, true);
+            }
+#endif
         }
 
         // 每 ~100 包检查一次超时接收端
@@ -291,14 +384,22 @@ void UDPServer::addSsrc(const SsrcEntry& entry) {
 void UDPServer::removeSsrc(unsigned int ssrc) {
     lock_guard<mutex> lock(m_mutex);
     m_ssrcTable.erase(ssrc);
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    m_rtcFirstReceivedSsrcs.erase(ssrc);
+    m_rtcFirstForwardedSsrcs.erase(ssrc);
+#endif
 }
 
 void UDPServer::removeUserFromMeeting(int userId, int meetingId) {
     lock_guard<mutex> lock(m_mutex);
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
-        if (it->second.userId == userId && it->second.meetingId == meetingId)
+        if (it->second.userId == userId && it->second.meetingId == meetingId) {
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+            m_rtcFirstReceivedSsrcs.erase(it->first);
+            m_rtcFirstForwardedSsrcs.erase(it->first);
+#endif
             it = m_ssrcTable.erase(it);
-        else
+        } else
             ++it;
     }
     auto addrIt = m_meetingAddrs.find(meetingId);
@@ -332,9 +433,13 @@ void UDPServer::removeUserFromMeeting(int userId, int meetingId) {
 void UDPServer::clearMeeting(int meetingId) {
     lock_guard<mutex> lock(m_mutex);
     for (auto it = m_ssrcTable.begin(); it != m_ssrcTable.end(); ) {
-        if (it->second.meetingId == meetingId)
+        if (it->second.meetingId == meetingId) {
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+            m_rtcFirstReceivedSsrcs.erase(it->first);
+            m_rtcFirstForwardedSsrcs.erase(it->first);
+#endif
             it = m_ssrcTable.erase(it);
-        else
+        } else
             ++it;
     }
     m_meetingAddrs.erase(meetingId);

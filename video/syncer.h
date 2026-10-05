@@ -14,6 +14,9 @@ public:
     static constexpr int WINDOW_SCREEN_MS  = 250;
     static constexpr int DROP_IDR_THRESHOLD = 3;
     static constexpr int AUDIO_STALL_FRAMES = 15;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    static constexpr int IDR_REQUEST_COOLDOWN_MS = 2000;
+#endif
 
     void setAudioClock(std::function<qint64()> clock)        { m_audioClock = clock; }
     void setBufferTime(std::function<qint64()> getBufMs)    { m_getBufMs = getBufMs; }
@@ -30,6 +33,12 @@ private:
     RtcpManager* m_pRtcp = nullptr;
     std::function<void(unsigned int, bool)> m_idrCb;
     std::map<unsigned int, int> m_consecutiveDrops;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    // The meeting layer currently identifies a publisher with its audio SSRC.
+    // Keep camera and screen cooldowns separate until real video SSRCs are
+    // threaded through the AV-sync call sites.
+    std::map<quint64, qint64> m_lastIdrRequestCaptureMs;
+#endif
     qint64 m_lastAudioTime = 0;
     int m_audioStallCount = 0;
 };
@@ -93,7 +102,18 @@ inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int au
     int& drops = m_consecutiveDrops[videoSsrc];
     drops++;
     if (drops >= DROP_IDR_THRESHOLD && m_idrCb) {
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+        const quint64 requestKey = (static_cast<quint64>(videoSsrc) << 1)
+                | (isScreen ? 1u : 0u);
+        qint64& lastRequestMs = m_lastIdrRequestCaptureMs[requestKey];
+        if (lastRequestMs <= 0
+                || captureMs - lastRequestMs >= IDR_REQUEST_COOLDOWN_MS) {
+            m_idrCb(videoSsrc, isScreen);
+            lastRequestMs = captureMs;
+        }
+#else
         m_idrCb(videoSsrc, isScreen);
+#endif
         drops = 0;
     }
     return Drop;
@@ -102,6 +122,10 @@ inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int au
 inline void AVSyncer::resetDrops(unsigned int videoSsrc)
 {
     m_consecutiveDrops.erase(videoSsrc);
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    m_lastIdrRequestCaptureMs.erase(static_cast<quint64>(videoSsrc) << 1);
+    m_lastIdrRequestCaptureMs.erase((static_cast<quint64>(videoSsrc) << 1) | 1u);
+#endif
 }
 
 #endif // SYNCER_H

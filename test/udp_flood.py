@@ -16,6 +16,7 @@ import time
 import sys
 import argparse
 import random
+import os
 
 
 def build_rtp_packet(pt, seq, timestamp, ssrc, payload=b''):
@@ -122,8 +123,8 @@ def main():
     parser.add_argument("--payload", type=int, default=80, help="Payload size (bytes)")
     parser.add_argument("--pt", type=int, default=96, help="RTP payload type")
     parser.add_argument("--ssrc", type=int, default=0, help="SSRC (0=random)")
-    parser.add_argument("--ip", default="192.168.91.209", help="Server IP")
-    parser.add_argument("--port", type=int, default=8081, help="Server UDP port")
+    parser.add_argument("--ip", default=os.environ.get("WEMEET_SRV", "192.168.0.103"), help="Server IP")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("WEMEET_UDP_PORT", "8081")), help="Server UDP port")
     parser.add_argument("--sweep", default=None, help="Comma-separated rates for sweep")
     args = parser.parse_args()
 

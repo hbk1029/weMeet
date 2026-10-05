@@ -24,7 +24,6 @@
 #include "video/screen_capture.h"
 #include "video/simulcast_encoder.h"
 #include "video/syncer.h"
-#include "asr/asr_client.h"
 
 namespace Ui {
 class MeetingDialog;
@@ -73,6 +72,9 @@ public:
     bool isScreenOn() const { return m_isScreenOn; }
     void requestKeyFrame(int videoSource);          // 0=摄像头, 1=屏幕共享
     void setEncoderBitrate(int videoSource, int bitrate);
+#ifdef FEATURE_RTC_MEDIA_QUALITY_FIXES
+    void setEncoderLayerBitrate(int videoSource, int layer, int bitrate);
+#endif
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
     void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; m_avSyncer.setRtcpManager(pRtcp); }
@@ -112,6 +114,16 @@ public:
     void appendSystemMsg(QString msg);
     //添加聊天消息
     void appendChatMsg(int userId, QString userName, QString content);
+#ifdef FEATURE_TEST_AUTOMATION
+    void setAutomationSyntheticMode(bool enabled) { m_automationSyntheticMode = enabled; }
+    bool automationSetAudio(bool enabled);
+    bool automationSetCamera(bool enabled);
+    bool automationSetScreen(bool enabled);
+    bool automationStartRecording(const QString& filePath);
+    bool automationStopRecording();
+    int automationMemberCount() const { return static_cast<int>(m_mapUserIdToItem.size()); }
+    bool automationIsRecording() const;
+#endif
 
 signals:
     //退出会议信号
@@ -130,6 +142,10 @@ signals:
     void sig_muteMember(int meetingId, int targetUserId, int isMuted);
     // 请求远端发送 IDR 关键帧（AVSync 连续丢帧 / Last-N 解冻 → Kernel → TCP）
     void sig_requestRemoteIdr(int targetUserId, int videoSource);
+#ifdef FEATURE_TEST_AUTOMATION
+    void sig_automationRecordingStarted(QString filePath);
+    void sig_automationRecordingStopped(QString filePath);
+#endif
 
 private slots:
     // ====== [音频管理] ======
@@ -145,7 +161,6 @@ private slots:
     void on_pb_copy_clicked();
     void slot_timerTick();
     void on_pb_record_clicked();
-    void on_pb_asr_clicked();
     void on_pb_playRecording_clicked();
     void slot_recordTimerTick();
     void slot_memberListContextMenu(const QPoint& pos);
@@ -172,6 +187,14 @@ private:
     void stopCamera();
     void startScreen();
     void stopScreen();
+    void startRecording(const QString& filePath);
+    void stopRecording();
+#ifdef FEATURE_TEST_AUTOMATION
+    void initAutomationSyntheticSources();
+    void produceSyntheticAudioFrame();
+    void produceSyntheticCameraFrame();
+    void produceSyntheticScreenFrame();
+#endif
 
     // 音视频同步 & 布局
     void updateScreenLayout();  // 屏幕共享显隐切换
@@ -243,21 +266,19 @@ private:
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
     AVSyncer m_avSyncer;                          // 音视频同步决策器（per-stream 音频主时钟追帧）
-    // ASR 语音识别
-    AsrClient* m_asrClient = nullptr;
-    QString m_minutesText;
-    void saveMinutes();
-    // ─── 字幕浮层（主视频区底部，居中大字幕）───
-    QLabel* m_pCaptionLabel = nullptr;               // 主视频区底部浮层，14px 半透明黑底
-    QTimer* m_pCaptionTimer = nullptr;               // final 结果淡出定时器
-    static constexpr int CAPTION_DISPLAY_MS = 5000;
-    static constexpr int CAPTION_FADE_MS    = 500;
-    void cancelCaptionFade();                         // 取消定时器+停止动画+恢复不透明度
-    void startCaptionFade(QLabel* label);              // 淡出动画
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）
     QTimer* m_pFrameTimer = nullptr;  // 录帧定时器（25fps）
+#ifdef FEATURE_TEST_AUTOMATION
+    bool m_automationSyntheticMode = false;
+    QTimer* m_pSyntheticAudioTimer = nullptr;
+    QTimer* m_pSyntheticCameraTimer = nullptr;
+    QTimer* m_pSyntheticScreenTimer = nullptr;
+    double m_syntheticAudioPhase = 0.0;
+    int m_syntheticCameraFrame = 0;
+    int m_syntheticScreenFrame = 0;
+#endif
     int m_recordSec;
     QImage m_screenFrame;         // 屏幕快照（录制合成用 QImage）
     YuvFrame m_screenFrameHolder; // 音画同步：屏幕共享暂存帧（YUV 直出）
@@ -266,6 +287,10 @@ private:
     qint64 m_screenHolderMs = 0; // 暂存帧 captureMs
     QImage m_localFrame;          // 本地摄像头快照
     std::map<int, QImage> m_remoteFrames;  // 远端摄像头快照
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    std::map<int, qint64> m_lastRemoteSnapshotMs;
+    qint64 m_lastScreenSnapshotMs = 0;
+#endif
     // 远端音频缓冲
     struct RemoteAudioBuf {
         QByteArray pcm;

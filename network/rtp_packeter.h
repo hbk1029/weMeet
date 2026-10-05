@@ -51,7 +51,8 @@ public:
 
     //RTP/RTCP判别：PT 200-204为RTCP
     static bool isRtcp(const unsigned char* data, int len) {
-        return len >= 2 && (data[1] & 0x7F) >= 200 && (data[1] & 0x7F) <= 204;
+        return data && len >= 4 && (data[0] >> 6) == 2
+                && data[1] >= 200 && data[1] <= 204;
     }
 
     RtpPacketer() = delete;

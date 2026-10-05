@@ -86,6 +86,9 @@ void MediaRecorder::slot_start(const QString &filePath, int width, int height, i
     m_filePath = filePath;
     m_audioBuffer.clear(); m_readPos = 0;
     m_clockOffsetMs = m_pClock->elapsed();
+    m_nextAudioPts = 0;
+    m_lastVideoPts = -1;
+    m_writeErrCount = 0;
 
     if (!openMp4(filePath)) return;
     if (!openAudio()) return;
@@ -147,7 +150,9 @@ bool MediaRecorder::encodeAudio(const int16_t* s16Buf)
         return true;
     }
 
-    m_pAudioFrame->pts = (m_pClock->elapsed() - m_clockOffsetMs) * 48;
+    // AAC 输入可能因线程排队被批量处理；使用样本计数保证严格单调 PTS。
+    m_pAudioFrame->pts = m_nextAudioPts;
+    m_nextAudioPts += AAC_FRAME_SAMPLES;
 
     int ret = avcodec_send_frame(m_pAudioEncoder, m_pAudioFrame);
     if (ret < 0) {
@@ -186,7 +191,10 @@ void MediaRecorder::slot_encodeVideo(QImage image)
               m_pVideoFrame->data, m_pVideoFrame->linesize);
 
     qint64 elapsedMs = m_pClock->elapsed() - m_clockOffsetMs;
-    m_pVideoFrame->pts = (elapsedMs * m_recFps + 500) / 1000;
+    qint64 videoPts = (elapsedMs * m_recFps + 500) / 1000;
+    if (videoPts <= m_lastVideoPts) videoPts = m_lastVideoPts + 1;
+    m_pVideoFrame->pts = videoPts;
+    m_lastVideoPts = videoPts;
 
     int ret = avcodec_send_frame(m_pVideoEncoder, m_pVideoFrame);
     if (ret < 0 && ret != AVERROR(EAGAIN)) {

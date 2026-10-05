@@ -53,6 +53,14 @@ public:
     // meetingId → (userId → UDP/SSRC 信息)
     std::map<int, std::map<int, MemberUdpInfo>> m_mapMemberUdp;
     std::map<NackDedupKey, NackDedupEntry> m_nackDedup;       // NACK 去重表
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+    // Serializes old-socket cleanup with new-socket rejoin installation so a
+    // late cleanup cannot delete freshly restored DB/UDP state.
+    std::mutex m_disconnectRejoinMutex;
+    // (meetingId, userId) entries are created only for unexpected TCP loss.
+    // A successful join consumes the marker; explicit leave/end paths clear it.
+    std::set<std::pair<int, int>> m_recentlyDisconnectedMembers;
+#endif
 
 private:
     Kernel();
@@ -93,7 +101,6 @@ public:
     void dealMeetingNackRq(const char* data, int len, int sockfd);     // NACK 丢包重传转发
     void dealMeetingSubscribeRq(const char* data, int len, int sockfd); // 订阅请求
     void dealHeartbeatPing(const char* data, int len, int sockfd);
-    void dealMeetingAsrControl(const char* data, int len, int sockfd);  // ASR 语音识别控制
     void broadcastFriendStatus(int userId, int status);
     void handleDisconnect(int sockfd);
 

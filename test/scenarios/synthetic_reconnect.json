@@ -1,0 +1,18 @@
+{
+  "name": "synthetic_reconnect",
+  "mode": "synthetic",
+  "timeout_seconds": 60,
+  "host_timeline_seconds_after_member_ready": {
+    "audio_on": 0,
+    "camera_on": 5,
+    "screen_on": 10,
+    "tcp_disconnect": 20,
+    "meeting_end": 35
+  },
+  "thresholds": {
+    "consecutive_nonzero_windows": 3,
+    "camera_restart_recovery_seconds": 5,
+    "recording_min_duration_seconds": 10,
+    "recording_min_bytes": 102400
+  }
+}

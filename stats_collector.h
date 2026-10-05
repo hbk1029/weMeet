@@ -8,6 +8,9 @@
 #include <QElapsedTimer>
 #include <atomic>
 #include <QImage>
+#include <QMutex>
+#include <QQueue>
+#include <QThread>
 #include "video/opengl_render.h"  // YuvFrame
 
 // 音视频实时统计采集：信号计数 + JSONL 输出 → Python 仪表盘
@@ -22,6 +25,15 @@ public:
 
     void start(const QString& filePath);
     void stop();
+#ifdef FEATURE_TEST_AUTOMATION
+    void setOutputPath(const QString& filePath) { m_outputPath = filePath; }
+    QString outputPath() const { return m_outputPath; }
+#endif
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    void setQualityArtifactDir(const QString& dirPath) { m_qualityArtifactDir = dirPath; }
+    void recordReferenceCameraFrame(const QImage& frame, qint64 captureMs);
+    void recordReferenceScreenFrame(const QImage& frame, qint64 captureMs);
+#endif
 
     // 音频播放队列深度
     void setAudioQueue(int depth) { m_audioQueueDepth = depth; }
@@ -39,6 +51,40 @@ private slots:
 private:
     StatsCollector() { m_timer.setTimerType(Qt::PreciseTimer); }
 
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    struct QualityVideoSink {
+        QFile imageFile;
+        QFile indexFile;
+        QTextStream indexStream;
+        QFile timelineFile;
+        QTextStream timelineStream;
+        qint64 lastSampleBucket = -1;
+    };
+
+    struct EncodedQualitySample {
+        QualityVideoSink* sink = nullptr;
+        QByteArray png;
+        int width = 0;
+        int height = 0;
+        qint64 captureMs = 0;
+        qint64 arrivalMs = 0;
+    };
+
+    void openQualityArtifacts();
+    void closeQualityArtifacts();
+    bool openQualitySink(QualityVideoSink& sink, const QString& stem);
+    void recordQualityFrame(QualityVideoSink& sink, const QImage& frame,
+                            int width, int height, qint64 captureMs);
+    void recordDecodedQualityFrame(QualityVideoSink& sink, const YuvFrame& frame,
+                                   int width, int height, qint64 captureMs);
+    void enqueueQualitySample(QualityVideoSink& sink, const QImage& frame,
+                              int width, int height, qint64 captureMs, qint64 arrivalMs);
+    void enqueueDecodedQualitySample(QualityVideoSink& sink, const YuvFrame& frame,
+                                     int width, int height, qint64 captureMs, qint64 arrivalMs);
+    void flushEncodedQualitySamples();
+    void writeEncodedQualitySample(EncodedQualitySample sample);
+#endif
+
     static bool s_enabled;
 
     struct Counter { int packets = 0; qint64 bytes = 0; };
@@ -51,4 +97,19 @@ private:
     QFile m_file;
     QTextStream m_stream;
     std::atomic<int> m_audioQueueDepth{0};
+#ifdef FEATURE_TEST_AUTOMATION
+    QString m_outputPath;
+#endif
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    QString m_qualityArtifactDir;
+    QElapsedTimer m_qualityClock;
+    QualityVideoSink m_refCamera;
+    QualityVideoSink m_refScreen;
+    QualityVideoSink m_degCamera;
+    QualityVideoSink m_degScreen;
+    QThread* m_qualityEncodeThread = nullptr;
+    QObject* m_qualityEncodeWorker = nullptr;
+    QMutex m_qualityResultMutex;
+    QQueue<EncodedQualitySample> m_encodedQualitySamples;
+#endif
 };

@@ -12,8 +12,73 @@
 #include<arpa/inet.h>
 #include "bcrypt/BCrypt.hpp"
 #include <chrono>
+#include <cerrno>
 #include <fstream>
+#include <sys/stat.h>
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+#include "../Telemetry/rtc_event_writer.h"
+#endif
 using namespace std;
+
+namespace {
+bool loadDeploymentEnv(map<string, string>& values, string& error)
+{
+    const char* configuredPath = getenv("WEMEET_ENV_FILE");
+    const bool pathWasExplicit = configuredPath && configuredPath[0] != '\0';
+    const string path = pathWasExplicit ? configuredPath : "server.env";
+
+    struct stat info {};
+    if (lstat(path.c_str(), &info) != 0) {
+        if (!pathWasExplicit && errno == ENOENT) return true;
+        error = "cannot stat deployment environment file";
+        return false;
+    }
+    if (!S_ISREG(info.st_mode) || (info.st_mode & 07777) != (S_IRUSR | S_IWUSR)) {
+        error = "deployment environment file must be a regular file with mode 0600";
+        return false;
+    }
+
+    ifstream input(path);
+    if (!input.is_open()) {
+        error = "cannot open deployment environment file";
+        return false;
+    }
+
+    const set<string> allowedKeys = {
+        "WEMEET_DB_HOST", "WEMEET_DB_NAME", "WEMEET_DB_USER", "WEMEET_DB_PWD"
+    };
+    string line;
+    int lineNumber = 0;
+    while (getline(input, line)) {
+        ++lineNumber;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const size_t separator = line.find('=');
+        if (separator == string::npos || separator == 0) {
+            error = "invalid deployment environment line " + to_string(lineNumber);
+            return false;
+        }
+        const string key = line.substr(0, separator);
+        const string value = line.substr(separator + 1);
+        if (allowedKeys.count(key) == 0 || value.empty()) {
+            error = "invalid deployment environment key or empty value on line " + to_string(lineNumber);
+            return false;
+        }
+        values[key] = value;
+    }
+    return true;
+}
+
+string deploymentValue(const map<string, string>& values, const char* key,
+                       const char* fallback = nullptr)
+{
+    const char* environmentValue = getenv(key);
+    if (environmentValue && environmentValue[0] != '\0') return environmentValue;
+    const auto it = values.find(key);
+    if (it != values.end()) return it->second;
+    return fallback ? fallback : "";
+}
+}
 
 Kernel* Kernel::m_pKernel = nullptr;
 
@@ -57,7 +122,6 @@ void Kernel::setProtocol() {
     m_protocol[_DEF_MEETING_NACK_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingNackRq;
     m_protocol[_DEF_MEETING_SUBSCRIBE_RQ - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingSubscribeRq;
     m_protocol[_DEF_HEARTBEAT_PING - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealHeartbeatPing;
-    m_protocol[_DEF_MEETING_ASR_CONTROL - _DEF_PROTOCOL_BASE - 1] = &Kernel::dealMeetingAsrControl;
 }
 
 bool Kernel::startServer() {
@@ -98,6 +162,22 @@ bool Kernel::startServer() {
         cout << "[Kernel] loaded config: " << serverIP << " TCP=" << tcpPort << " UDP=" << udpPort << endl;
     }
 
+    // 数据库凭据来自进程环境或权限为 0600 的部署文件，不允许源码回退值。
+    map<string, string> deploymentEnv;
+    string envError;
+    if (!loadDeploymentEnv(deploymentEnv, envError)) {
+        cerr << "[Kernel] FATAL: " << envError << endl;
+        return false;
+    }
+    const string user = deploymentValue(deploymentEnv, "WEMEET_DB_USER");
+    const string pass = deploymentValue(deploymentEnv, "WEMEET_DB_PWD");
+    const string host = deploymentValue(deploymentEnv, "WEMEET_DB_HOST", _DEF_DB_IP);
+    const string db = deploymentValue(deploymentEnv, "WEMEET_DB_NAME", _DEF_DB_NAME);
+    if (user.empty() || pass.empty()) {
+        cerr << "[Kernel] FATAL: WEMEET_DB_USER and WEMEET_DB_PWD must be set in the environment or server.env" << endl;
+        return false;
+    }
+
     //创建 TCPServer，注入收包和断线回调
     m_pTcpServer.reset(new TCPServer(
         [this](const char* data, int len, int sockfd) { dealData(data, len, sockfd); },
@@ -107,13 +187,7 @@ bool Kernel::startServer() {
         cout << "打开TCP服务端失败" << endl;
         return false;
     }
-    //连接服务器
-    char host[] = _DEF_DB_IP;
-    char user[] = _DEF_DB_USER;
-    const char* pass = _DEF_DB_PWD;
-    char db[] = _DEF_DB_NAME;
-
-    if (!m_sql.ConnectMysql(host, user, pass, db)) {
+    if (!m_sql.ConnectMysql(host.c_str(), user.c_str(), pass.c_str(), db.c_str())) {
         cout << "打开数据库失败" << endl;
         return false;
     }
@@ -179,7 +253,8 @@ void Kernel::dealRegisterRq(const char* data, int len, int sockfd) {
     cout << __func__ << endl;
     //拆包
     _STRU_REGISTER_RQ* rq = (_STRU_REGISTER_RQ*)data;
-    cout << "name:" << rq->name << " tel:" << rq->tel  << " pass:" << rq->pass << endl;
+    // Never emit plaintext credentials to stdout/systemd journal.
+    cout << "name:" << rq->name << " tel:" << rq->tel << endl;
     //校验电话号是否被注册
     _STRU_REGISTER_RS rs;
     char sql[1024] = "";
@@ -624,6 +699,24 @@ void Kernel::registerSsrc(unsigned int ssrcA, unsigned int ssrcCL, unsigned int 
     if (ssrcCH) m_pUdpServer->addSsrc({ssrcCH, userId, meetingId, 3, {}});  // CameraHigh
     if (ssrcSL) m_pUdpServer->addSsrc({ssrcSL, userId, meetingId, 2, {}});  // ScreenLow
     if (ssrcSH) m_pUdpServer->addSsrc({ssrcSH, userId, meetingId, 4, {}});  // ScreenHigh
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    auto emitRegistered = [meetingId, userId](unsigned int ssrc, int streamType) {
+        if (ssrc == 0) return;
+        RtcServerTelemetry::Event event;
+        event.name = "server_stream_registered";
+        event.roomId = meetingId;
+        event.userId = userId;
+        event.ssrc = ssrc;
+        event.streamType = RtcServerTelemetry::streamTypeName(streamType);
+        event.direction = "receive";
+        RtcServerTelemetry::EventWriter::instance().emit(event, true);
+    };
+    emitRegistered(ssrcA, 0);
+    emitRegistered(ssrcCL, 1);
+    emitRegistered(ssrcCH, 3);
+    emitRegistered(ssrcSL, 2);
+    emitRegistered(ssrcSH, 4);
+#endif
 }
 
 // 校验用户是否是指定会议的创建者
@@ -767,6 +860,14 @@ void Kernel::dealMeetingCreateRq(const char* data, int len, int sockfd) {
         printf("[Kernel] CREATE SKIP addMemberAddr: udpServer=%d udpPort=%u\n",
                (m_pUdpServer ? 1 : 0), rq->udpPort);
     }
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    RtcServerTelemetry::Event created;
+    created.name = "server_join_success";
+    created.result = "success";
+    created.roomId = meetingCode;
+    created.userId = rq->userId;
+    RtcServerTelemetry::EventWriter::instance().emit(created, true);
+#endif
 }
 
 // 处理加入会议请求
@@ -791,7 +892,19 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
         return;
     }
 
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+    // Wait for cleanup of the old socket to finish before inspecting or
+    // installing membership for the new socket.
+    unique_lock<mutex> disconnectRejoinLock(m_disconnectRejoinMutex);
+#endif
     bool isRejoin = false;
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+    {
+        lock_guard<mutex> lock(m_mutex);
+        isRejoin = m_recentlyDisconnectedMembers.erase(
+                    {rq->meetingId, rq->userId}) > 0;
+    }
+#endif
     memset(sql, 0, sizeof(sql));
     sprintf(sql, "select id from t_meeting_member where meeting_id = %d and user_id = %d;",
             rq->meetingId, rq->userId);
@@ -809,6 +922,22 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
             return;
         }
     }
+
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+    if (isRejoin) {
+        // A reconnect does not repeat LOGIN, so restore the identity binding that
+        // handleDisconnect removed from the old TCP connection.
+        {
+            lock_guard<mutex> lock(m_mutex);
+            m_mapIdToSockfd[rq->userId] = sockfd;
+        }
+        memset(sql, 0, sizeof(sql));
+        sprintf(sql, "update t_user set status = %d where id = %d;",
+                _DEF_STATUS_ONLINE, rq->userId);
+        m_sql.UpdateMysql(sql);
+        broadcastFriendStatus(rq->userId, _DEF_STATUS_ONLINE);
+    }
+#endif
 
     rs.result = 0;
     // 获取会议主持人 ID（用于 MEMBER_INFO 的 isCreator 判断）
@@ -894,6 +1023,16 @@ void Kernel::dealMeetingJoinRq(const char* data, int len, int sockfd) {
                    (m_pUdpServer ? 1 : 0), rq->udpPort);
         }
     }
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    RtcServerTelemetry::Event joined;
+    joined.name = isRejoin ? "server_rejoin_success" : "server_join_success";
+    joined.result = "success";
+    joined.roomId = rq->meetingId;
+    joined.userId = rq->userId;
+    RtcServerTelemetry::EventWriter::instance().emit(joined, true);
+#else
+    (void)isRejoin;
+#endif
 }
 
 // 处理退出会议请求
@@ -922,6 +1061,14 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     if (meetingEmpty) {
         sprintf(sql, "update t_meeting set status = 0 where meeting_code = %d;", rq->meetingId);
         m_sql.UpdateMysql(sql);
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+        lock_guard<mutex> lock(m_mutex);
+        for (auto it = m_recentlyDisconnectedMembers.begin();
+             it != m_recentlyDisconnectedMembers.end(); ) {
+            if (it->first == rq->meetingId) it = m_recentlyDisconnectedMembers.erase(it);
+            else ++it;
+        }
+#endif
     }
 
     _STRU_MEETING_EXIT_NOTIFY notify;
@@ -943,6 +1090,14 @@ void Kernel::dealMeetingExitRq(const char* data, int len, int sockfd) {
     } else {
         broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
     }
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    RtcServerTelemetry::Event left;
+    left.name = "server_leave_end";
+    left.result = "success";
+    left.roomId = rq->meetingId;
+    left.userId = rq->userId;
+    RtcServerTelemetry::EventWriter::instance().emit(left, true);
+#endif
 }
 
 // 处理结束会议请求（仅主持人）
@@ -963,6 +1118,13 @@ void Kernel::dealMeetingEndRq(const char* data, int len, int sockfd) {
         lock_guard<mutex> lock(m_mutex);
         m_mapMutedUsers.erase(rq->meetingId);
         m_mapMemberUdp.erase(rq->meetingId);
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+        for (auto it = m_recentlyDisconnectedMembers.begin();
+             it != m_recentlyDisconnectedMembers.end(); ) {
+            if (it->first == rq->meetingId) it = m_recentlyDisconnectedMembers.erase(it);
+            else ++it;
+        }
+#endif
     }
 
     // 标记会议结束
@@ -989,6 +1151,14 @@ void Kernel::dealMeetingEndRq(const char* data, int len, int sockfd) {
     strcpy(notify.userName, userName);
     notify.isMeetingEnd = 1;
     broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    RtcServerTelemetry::Event ended;
+    ended.name = "server_meeting_ended";
+    ended.result = "success";
+    ended.roomId = rq->meetingId;
+    ended.userId = rq->userId;
+    RtcServerTelemetry::EventWriter::instance().emit(ended, true);
+#endif
 }
 
 // 处理会议聊天请求
@@ -1071,6 +1241,11 @@ void Kernel::dealMeetingVideoRq(const char* data, int len, int sockfd) {
 }
 
 void Kernel::handleDisconnect(int sockfd) {
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+    // Keep the marker, DB/UDP removal and offline notification ordered before
+    // any rejoin can install the replacement socket and media routes.
+    unique_lock<mutex> disconnectRejoinLock(m_disconnectRejoinMutex);
+#endif
     // 先在锁内找到 userId、收集受影响的会议并清理内存数据
     int userId = -1;
     vector<int> affectedMeetings;
@@ -1092,6 +1267,9 @@ void Kernel::handleDisconnect(int sockfd) {
             if (find(members.begin(), members.end(), userId) != members.end()) {
                 members.erase(remove(members.begin(), members.end(), userId), members.end());
                 affectedMeetings.push_back(meetingId);
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+                m_recentlyDisconnectedMembers.insert({meetingId, userId});
+#endif
             }
         }
         // 清理禁言状态
@@ -1165,6 +1343,9 @@ void Kernel::dealMeetingKickRq(const char* data, int len, int sockfd) {
     {
         lock_guard<mutex> lock(m_mutex);
         removeMember(rq->meetingId, rq->targetUserId);
+#ifdef FEATURE_TCP_REJOIN_TRACKING
+        m_recentlyDisconnectedMembers.erase({rq->meetingId, rq->targetUserId});
+#endif
     }
     if (m_pUdpServer) {
         m_pUdpServer->removeUserFromMeeting(rq->targetUserId, rq->meetingId);
@@ -1232,24 +1413,6 @@ void Kernel::dealMeetingMuteRq(const char* data, int len, int sockfd) {
     muteNotify.userId = rq->targetUserId;
     muteNotify.isMuted = rq->isMuted;
     broadcastToMeeting(rq->meetingId, (char*)&muteNotify, sizeof(muteNotify), -1);
-}
-
-// ASR 语音识别控制（主持人 → 服务端 → 广播全员）
-void Kernel::dealMeetingAsrControl(const char* data, int len, int sockfd) {
-    (void)len;
-    _STRU_MEETING_ASR_CONTROL* rq = (_STRU_MEETING_ASR_CONTROL*)data;
-    cout << __func__ << " userId=" << rq->userId << " meetingId=" << rq->meetingId
-         << " action=" << rq->action << endl;
-
-    // 验证操作者是否为主持人
-    if (!isMeetingCreator(rq->meetingId, rq->userId)) return;
-
-    // 广播 ASR 状态通知给全体成员
-    _STRU_MEETING_ASR_NOTIFY notify;
-    notify.meetingId = rq->meetingId;
-    notify.userId = rq->userId;
-    notify.action = rq->action;
-    broadcastToMeeting(rq->meetingId, (char*)&notify, sizeof(notify), -1);
 }
 
 //处理获取好友请求列表
@@ -1463,6 +1626,14 @@ void Kernel::dealMeetingSubscribeRq(const char* data, int len, int sockfd)
         m_pUdpServer->updateSubscription(rq->meetingId, subscriberId, publisherIds);
         printf("[Kernel] SUBSCRIBE meetingId=%d subscriber=%d count=%zu\n",
                rq->meetingId, subscriberId, publisherIds.size());
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+        RtcServerTelemetry::Event subscribed;
+        subscribed.name = "server_subscription_updated";
+        subscribed.result = "success";
+        subscribed.roomId = rq->meetingId;
+        subscribed.userId = subscriberId;
+        RtcServerTelemetry::EventWriter::instance().emit(subscribed, true);
+#endif
     }
 }
 

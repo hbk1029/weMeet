@@ -38,6 +38,13 @@ bool VideoEncoder::init(int width, int height, int fps, int bitrate)
     m_pEncoder->height   = height;
     m_pEncoder->gop_size = fps;
     m_pEncoder->bit_rate = bitrate;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    // Bound short H.264 bursts as well as the long-term average. A compact
+    // real-time VBV prevents coincident camera/screen IDRs from building
+    // hundreds of milliseconds of UDP queue latency.
+    m_pEncoder->rc_max_rate = bitrate;
+    m_pEncoder->rc_buffer_size = bitrate / 3;
+#endif
     m_pEncoder->pix_fmt  = AV_PIX_FMT_YUV420P;            // 像素格式
     m_pEncoder->time_base = {1, fps};                      // 时间基准
     // 低延迟参数
@@ -47,7 +54,14 @@ bool VideoEncoder::init(int width, int height, int fps, int bitrate)
     AVDictionary* opts = nullptr;
     av_dict_set(&opts, "preset", "superfast", 0);          // 预设: 编码速度
     av_dict_set(&opts, "tune",   "zerolatency", 0);       // 调优: 实时通信
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    // High layers need better compression efficiency for hardware camera noise
+    // and full-resolution desktop text. Main keeps the low-latency/no-B-frame
+    // pipeline while enabling CABAC; low layers retain the compatibility path.
+    av_dict_set(&opts, "profile", bitrate >= 5000000 ? "main" : "baseline", 0);
+#else
     av_dict_set(&opts, "profile", "baseline", 0);          // 档次: 基础档次
+#endif
     av_dict_set(&opts, "x264-params",
                 "repeat-headers=1:rc-lookahead=0:sync-lookahead=0:scenecut=0", 0);
     int ret = avcodec_open2(m_pEncoder, encoderType, &opts);
@@ -125,7 +139,11 @@ void VideoEncoder::slot_setBitrate(int bitrate)
     if (!m_pEncoder) return;
     m_pEncoder->bit_rate = bitrate;
     m_pEncoder->rc_max_rate = bitrate;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    m_pEncoder->rc_buffer_size = bitrate / 3;
+#else
     m_pEncoder->rc_buffer_size = bitrate * 2;
+#endif
     qDebug() << "VideoEncoder: bitrate adjusted to" << bitrate / 1000 << "kbps";
 }
 
@@ -158,6 +176,13 @@ void VideoEncoder::slot_encode(QImage frame, qint64 captureMs)
         m_pFrame->pict_type = AV_PICTURE_TYPE_I;
         m_pFrame->key_frame = 1;
         // 只设标志位，不调flush（避免清除标志或引入EOF/花屏）
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    } else {
+        // AVFrame 会在编码间复用；强制 IDR 后必须恢复自动图片类型，
+        // 否则后续每一帧都会继承 I 帧标志，导致码率利用率和清晰度显著下降。
+        m_pFrame->pict_type = AV_PICTURE_TYPE_NONE;
+        m_pFrame->key_frame = 0;
+#endif
     }
 
     // 送入编码器

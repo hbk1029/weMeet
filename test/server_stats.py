@@ -12,16 +12,23 @@ import sys
 import time
 import os
 import socket
+import re
+import shlex
 
-VM_IP = "192.168.91.209"
-VM_USER = "hbk"
+VM_IP = os.environ.get("WEMEET_VM_IP", "192.168.0.103")
+VM_USER = os.environ.get("WEMEET_VM_USER", "hbk")
+TCP_PORT = int(os.environ.get("WEMEET_TCP_PORT", "8080"))
+UDP_PORT = int(os.environ.get("WEMEET_UDP_PORT", "8081"))
 SRV_BIN = "WeMeetServer"
 SSH_BASE = [
-    "ssh", "-o", "StrictHostKeyChecking=no",
+    "ssh", "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ConnectTimeout=5",
     f"{VM_USER}@{VM_IP}",
 ]
-MYSQL_CMD = 'mysql -u root -p"Hbk_20041029" -e'
+MYSQL_LOGIN_PATH = os.environ.get("WEMEET_MYSQL_LOGIN_PATH", "")
+if MYSQL_LOGIN_PATH and not re.fullmatch(r"[A-Za-z0-9_-]+", MYSQL_LOGIN_PATH):
+    raise ValueError("WEMEET_MYSQL_LOGIN_PATH must contain only letters, digits, _ or -")
 
 
 def ssh(cmd, timeout=15):
@@ -32,6 +39,23 @@ def ssh(cmd, timeout=15):
         capture_output=True, text=True, timeout=timeout, env=env,
     )
     return r.stdout.strip()
+
+
+def mysql_status(variable):
+    """Read one MySQL status value when an explicit login path is configured."""
+    if not MYSQL_LOGIN_PATH:
+        return ""
+    login_path = shlex.quote(f"--login-path={MYSQL_LOGIN_PATH}")
+    query = shlex.quote(f"SHOW STATUS LIKE '{variable}'")
+    return ssh(f"mysql {login_path} -N -B -e {query} 2>/dev/null")
+
+
+def mysql_status_value(output):
+    """Extract a tab-separated MySQL status value, returning -1 on failure."""
+    try:
+        return int(output.rsplit("\t", 1)[1])
+    except (IndexError, ValueError):
+        return -1
 
 
 def collect_snapshot():
@@ -66,15 +90,15 @@ def collect_snapshot():
     stats["fd_count"] = int(out.strip()) if out.strip() else 0
 
     # 5. TCP connections on 8080
-    out = ssh("ss -tn state established '( sport = :8080 )' 2>/dev/null | tail -n +2 | wc -l")
+    out = ssh(f"ss -tn state established '( sport = :{TCP_PORT} )' 2>/dev/null | tail -n +2 | wc -l")
     stats["tcp_connections"] = int(out.strip()) if out.strip() else 0
 
     # 6. TCP listen queue
-    out = ssh("ss -tln sport = :8080 2>/dev/null")
+    out = ssh(f"ss -tln sport = :{TCP_PORT} 2>/dev/null")
     stats["tcp_listen"] = out if out else "N/A"
 
     # 7. UDP receive queue
-    out = ssh("ss -uln sport = :8081 2>/dev/null")
+    out = ssh(f"ss -uln sport = :{UDP_PORT} 2>/dev/null")
     stats["udp_listen"] = out if out else "N/A"
 
     # 8. Network error counters
@@ -85,22 +109,9 @@ def collect_snapshot():
     out = ssh("cat /proc/loadavg 2>/dev/null")
     stats["loadavg"] = out if out else "N/A"
 
-    # 10. MySQL status (connection count, questions)
-    out = ssh(
-        f'{MYSQL_CMD} "SHOW STATUS LIKE \'Threads_connected\'" wechat_db 2>/dev/null'
-    )
-    try:
-        stats["mysql_threads_connected"] = int(out.split("\n")[1].split("\t")[1]) if "\t" in out else -1
-    except Exception:
-        stats["mysql_threads_connected"] = -1
-
-    out = ssh(
-        f'{MYSQL_CMD} "SHOW STATUS LIKE \'Questions\'" wechat_db 2>/dev/null'
-    )
-    try:
-        stats["mysql_questions"] = int(out.split("\n")[1].split("\t")[1]) if "\t" in out else -1
-    except Exception:
-        stats["mysql_questions"] = -1
+    # 10. MySQL metrics are opt-in. Configure WEMEET_MYSQL_LOGIN_PATH to enable.
+    stats["mysql_threads_connected"] = mysql_status_value(mysql_status("Threads_connected"))
+    stats["mysql_questions"] = mysql_status_value(mysql_status("Questions"))
 
     return stats
 

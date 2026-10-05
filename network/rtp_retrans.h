@@ -62,6 +62,7 @@ private:
     struct ReceiverState {
         unsigned short maxSeq      = 0;   // 窗口内最大序号
         uint16_t      receivedMap  = 0;   // 位图：bit0=maxSeq, bitN=maxSeq-N，窗口内乱序包补标记
+        int           validBits    = 0;   // 已观察历史长度，避免把启动前的空位误报为丢包
         bool          isStarted    = false;
     };
 

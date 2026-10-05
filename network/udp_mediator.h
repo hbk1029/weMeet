@@ -7,7 +7,9 @@
 #include <QUdpSocket>
 #include <map>
 #include <functional>
+#include <QElapsedTimer>
 #include <QQueue>
+#include <QTimer>
 
 typedef std::function<void(unsigned int ssrc, const QByteArray& payload, qint64 captureMs,
 					unsigned short seq)> RtpCallback;
@@ -40,6 +42,9 @@ public:
 
 private slots:
 	void onReadyRead();
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	void drainSendQueue();
+#endif
 
 private:
 	Q_INVOKABLE void processPacket(QByteArray data, uint recvMs);
@@ -52,6 +57,7 @@ private:
 	void dropPending(unsigned int ssrc);
 	void timeoutPending();
 	void clearPending();
+	bool sendNow(const char* data, int len);
 
 	struct SsrcHandlers {
 		RtpCallback onAudio;
@@ -75,6 +81,29 @@ private:
 
 	QUdpSocket* m_socket = nullptr;
 	unsigned short m_localPort = 0;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+	QTimer m_sendTimer;
+	QQueue<QByteArray> m_sendQueue;
+	QElapsedTimer m_sendPaceClock;
+	qint64 m_sendPaceLastNs = 0;
+	qint64 m_sendPaceCreditNs = 0;
+	quint64 m_sendQueueDropped = 0;
+	quint64 m_sendRetryCount = 0;
+	qint64 m_lastSendOverflowLogMs = 0;
+	qint64 m_lastSendRetryLogMs = 0;
+	// Four active simulcast layers average about 12 Mbps, but the camera and
+	// screen keyframes can coincide once per GOP. Pace at two MTU-sized packets
+	// per millisecond (about 22.4 Mbps) so those access units do not accumulate
+	// 300 ms of FIFO latency. This remains below the old three-packet cadence
+	// that produced Windows socket backpressure; failed writes are retried.
+	static constexpr qint64 SEND_PACKET_INTERVAL_NS = 500000;
+	// Never hand a large catch-up burst to the OS. One lost H.264 fragment drops
+	// the complete access unit, so accumulated credit is consumed in small
+	// batches with an event-loop yield between them.
+	static constexpr int MAX_SEND_BATCH_PACKETS = 2;
+	static constexpr qint64 MAX_SEND_CREDIT_NS = SEND_PACKET_INTERVAL_NS * 48;
+	static constexpr int MAX_SEND_QUEUE_PACKETS = 4096;
+#endif
 
 	static constexpr size_t MAX_PENDING_PER_SSRC = 30;
 	static constexpr size_t MAX_PENDING_TOTAL = 150;

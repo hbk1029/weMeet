@@ -14,18 +14,20 @@ public:
 
 private:
     // ---- 布局常量 ----
-    static constexpr int AVATAR_SIZE      = 36;
-    static constexpr int AVATAR_GAP       = 10;
-    static constexpr int SIDE_MARGIN      = 12;
-    static constexpr int BUBBLE_PADDING_X = 12;
-    static constexpr int BUBBLE_PADDING_Y = 8;
-    static constexpr int BUBBLE_RADIUS    = 12;
-    static constexpr int TIME_Y           = 2;    // 时间标签距顶部的偏移
-    static constexpr int TIME_H           = 16;   // 时间标签高度
-    static constexpr int NAME_Y           = 22;   // 昵称距顶部偏移
-    static constexpr int NAME_H           = 14;   // 昵称高度
-    static constexpr int BUBBLE_TOP       = 38;   // 气泡距顶部偏移 (=NAME_Y + 16)
-    static constexpr int BOTTOM_MARGIN    = 16;   // 气泡下方留白
+    enum LayoutMetric {
+        AVATAR_SIZE = 36,
+        AVATAR_GAP = 10,
+        SIDE_MARGIN = 12,
+        BUBBLE_PADDING_X = 12,
+        BUBBLE_PADDING_Y = 8,
+        BUBBLE_RADIUS = 12,
+        TIME_Y = 2,
+        TIME_H = 16,
+        NAME_Y = 22,
+        NAME_H = 14,
+        BUBBLE_TOP = 38,
+        BOTTOM_MARGIN = 16
+    };
 
     // ---- 气泡尺寸 ----
     int getBubbleMaxWidth(const QStyleOptionViewItem& opt) const;

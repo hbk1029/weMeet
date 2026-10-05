@@ -290,7 +290,7 @@ bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned
 {
     if (len < HEADER_MIN) return false;
 
-    unsigned char pt = data[1] & 0x7F;
+    unsigned char pt = data[1];
     if (pt != PT_SR && pt != PT_RR) return false;
 
     unsigned int senderSsrc = qFromBigEndian<quint32>(data + 4);
@@ -397,6 +397,11 @@ RtcpManager::BitrateDecision RtcpManager::tuneBitrate()
         auto&       s     = kv.second;
         float       loss  = s.lastLossRate;
 
+#ifdef FEATURE_RTC_MEDIA_QUALITY_FIXES
+        // bitrate=0 的音频 SSRC 仍需发送 SR，但不允许参与视频编码码率调节。
+        if (s.currentBitrate <= 0) continue;
+#endif
+
         // ---- 还没收到对端 RR 反馈 → 跳过，不盲目调整 ----
         if (loss < 0.0f) continue;
 
@@ -427,6 +432,10 @@ RtcpManager::BitrateDecision RtcpManager::tuneBitrate()
             qDebug() << "[RTCP] 降码率 ssrc=" << ssrc
                      << "loss=" << loss * 100.0f << "%"
                      << s.currentBitrate << "→" << newRate;
+#ifdef FEATURE_RTC_MEDIA_QUALITY_FIXES
+            // 一份 RR 反馈只允许产生一次决策；等待下一份 RR 再继续 AIMD。
+            s.lastLossRate = -1.0f;
+#endif
             return {ssrc, newRate};
         }
 
@@ -447,6 +456,9 @@ RtcpManager::BitrateDecision RtcpManager::tuneBitrate()
             qDebug() << "[RTCP] 升码率 ssrc=" << ssrc
                      << "loss=" << loss * 100.0f << "%"
                      << s.currentBitrate << "→" << newRate;
+#ifdef FEATURE_RTC_MEDIA_QUALITY_FIXES
+            s.lastLossRate = -1.0f;
+#endif
             return {ssrc, newRate};
         }
     }
