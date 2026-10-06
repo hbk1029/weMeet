@@ -44,6 +44,9 @@ done
 git_commit="${WEMEET_GIT_COMMIT:-}"
 if [[ -z "$git_commit" ]] && git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git_commit="$(git -C "$repo_root" rev-parse --short=12 HEAD)"
+    if [[ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no)" ]]; then
+        git_commit="${git_commit}_dirty"
+    fi
 fi
 git_commit="${git_commit:-unknown}"
 if [[ "$configuration" == "Release" && "$git_commit" == "unknown" ]]; then

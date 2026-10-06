@@ -91,7 +91,7 @@ bash scripts/build-server.sh Release dev
 
 TCP 信令冒烟入口是 `test/smoke_test.py`，默认只测试当前服务。`--build --restart` 会先执行 qmake clean build，并要求显式设置 `WEMEET_SERVER_RESTART_CMD`。地址、端口、VM 用户和目录均可通过 `WEMEET_*` 环境变量覆盖。Python 的五 SSRC 会议布局已有单元测试。
 
-统一自动回归入口是 `test/run_regression.ps1`：`Fast` 覆盖媒体分析单测、协议、RTP/RTCP、生产 AudioDsp/SpeexDSP AEC 门禁和 TCP 业务，`Media -Mode Hardware` 验证真实设备，`Media -Mode Synthetic` 用确定性 PCM/QImage 验证相同的 Opus、H.264、RTP 和录制链路；非重连媒体基线还会自动检查音频静音零包窗口与恢复时延。媒体测试构建由 `FEATURE_TEST_AUTOMATION` 隔离，并启用测试遥测与画质采样宏输出统一上下文、实际 RTP 首包、参考/解码帧和时间线；凭据只从 `WEMEET_TEST_ACCOUNT_*` / `WEMEET_TEST_PASSWORD_*` 环境变量读取。服务端可用 `bash scripts/build-server.sh Release dev RtcTelemetry` 生成隔离的遥测候选产物。命令和退出码见 `docs/BUILD.md`。清晰度、流畅度、静音恢复、软件 AEC 和独立物理声学闭环均已可自动判定；当前结果与证据入口见 `docs/STATUS.md`。
+统一自动回归入口是 `test/run_regression.ps1`：`Fast` 覆盖媒体分析单测、协议、RTP/RTCP、生产 AudioDsp/SpeexDSP AEC 门禁和 TCP 业务，`Media -Mode Hardware` 验证真实设备，`Media -Mode Synthetic` 用确定性 PCM/QImage 验证相同的 Opus、H.264、RTP 和录制链路；非重连短基线还会自动检查音频静音零包窗口与恢复时延，`rtc_baseline_10m` 进一步输出逐 SSRC QoS、首帧、卡顿、资源、JSON/CSV/离线 HTML、Bad Case 和带产物哈希的 manifest。媒体测试构建由 `FEATURE_TEST_AUTOMATION` 隔离，并启用测试事件、QoS 与画质采样宏；凭据只从 `WEMEET_TEST_ACCOUNT_*` / `WEMEET_TEST_PASSWORD_*` 环境变量读取，未采集指标保持 `null + missing`。服务端可用 `bash scripts/build-server.sh Release dev RtcTelemetry` 生成隔离的遥测候选产物。命令和退出码见 `docs/BUILD.md`。清晰度、流畅度、静音恢复、软件 AEC、物理声学闭环和 10 分钟 RTC 最小准出均已可自动判定；当前结果与证据入口见 `docs/STATUS.md`。
 
 压力、弱网和质量工具位于 `test/`，具体适用场景见 `docs/ARCHITECTURE.md` 的验证导航。
 

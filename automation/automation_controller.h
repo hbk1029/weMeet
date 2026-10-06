@@ -35,13 +35,21 @@ private slots:
     void onRemoteStreamRegistered(quint32 ssrc, const QString& streamType, int remoteUserId);
     void onFirstRtpSent(quint32 ssrc, const QString& streamType);
     void onFirstRtpReceived(quint32 ssrc, const QString& streamType, int remoteUserId);
+    void onFirstFrameStage(quint32 ssrc, const QString& stage);
+    void onStallEvent(quint32 ssrc, const QString& streamType, const QString& stage,
+                      const QString& eventName, double durationMs,
+                      bool endedBySession);
     void onReconnectEvent(const QString& state, int attempt, const QString& reason);
+    void verifyPresentationProgress();
 
 private:
     struct PendingMediaOperation {
         QString operationId;
         QString streamType;
         int remoteUserId = 0;
+        bool firstRtpObserved = false;
+        qint64 firstDecodedAtMs = -1;
+        int presentationRecoveryAttempts = 0;
     };
 
     QString argumentValue(const QString& name) const;
@@ -81,6 +89,7 @@ private:
     QElapsedTimer m_clock;
     QTimer m_coordTimer;
     QTimer m_memberTimer;
+    QTimer m_presentationTimer;
     qint64 m_meetingReadyAtMs = -1;
     int m_meetingId = 0;
     QString m_loginOperationId;
@@ -93,4 +102,5 @@ private:
     bool m_joinRequested = false;
     bool m_memberReady = false;
     bool m_finished = false;
+    int m_overallTimeoutMs = 90000;
 };

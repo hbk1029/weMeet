@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wemeet/rtc-qos-v1",
+  "type": "object",
+  "required": ["schema_version", "test_run_id", "ssrc", "stream_type", "direction", "event_name", "delta_seconds"],
+  "properties": {
+    "schema_version": {"const": "rtc-test/v1"},
+    "test_run_id": {"type": "string", "minLength": 1},
+    "ssrc": {"type": "number"},
+    "stream_type": {"type": "string"},
+    "direction": {"enum": ["send", "receive"]},
+    "event_name": {"const": "qos_snapshot"},
+    "delta_seconds": {"type": "number", "exclusiveMinimum": 0},
+    "rtt_ms": {"type": ["number", "null"]},
+    "jitter_ms": {"type": ["number", "null"]},
+    "network_packet_loss_rate": {"type": ["number", "null"], "minimum": 0}
+  }
+}

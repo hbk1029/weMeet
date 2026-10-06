@@ -6,6 +6,12 @@
 #include <QImage>
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QPair>
+#include <QRect>
+#include <QVector>
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+#include <QMutex>
+#endif
 #include <atomic>
 #include <memory>
 
@@ -47,6 +53,9 @@ public:
     void pushAudio(const QByteArray &pcmData);
     // 视频：QImage RGB32/RGB888，录制时统一缩放为 640×480
     void pushVideo(const QImage &image);
+    // 将布局快照送到录制线程后再完成缩放和拼图，避免 25fps 的
+    // 1280x720 QPainter 合成阻塞 GUI/UDP 事件循环。
+    void pushCompositeVideo(const QVector<QPair<QImage, QRect>> &tiles);
 
 signals:
     void sig_recordingStart(const QString &filePath);
@@ -95,6 +104,14 @@ private:
     int m_readPos = 0;   // 读游标，避免频繁 remove(0,n) 搬运数据
 
     int m_writeErrCount = 0;
+
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    // GUI 线程只保留最新布局快照；录制线程至多有一个合成任务待执行，
+    // 避免编码瞬时变慢时 1280x720 QImage 队列无界增长。
+    QMutex m_compositeMutex;
+    QVector<QPair<QImage, QRect>> m_pendingCompositeTiles;
+    bool m_compositeDispatchPending = false;
+#endif
 
     static constexpr int AUDIO_SAMPLE_RATE = 48000;
     static constexpr int AUDIO_CHANNELS = 1;

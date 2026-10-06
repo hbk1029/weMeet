@@ -251,8 +251,14 @@ def check_audio_mute_restart(
     sender_silence = metric_window_summary(
         host_stats, "audio.tx_pkts", mute_time, restart_time, grace_seconds=1.0
     )
+    # Receiver stats are trailing one-second buckets.  The first bucket after
+    # the sender mute can still contain packets captured before the mute plus
+    # packets already in the UDP/playback path, so require one full additional
+    # bucket before asserting silence.
+    receiver_grace_seconds = 2.0
     receiver_silence = metric_window_summary(
-        guest_stats, "audio.rx_pkts", mute_time, restart_time, grace_seconds=1.0
+        guest_stats, "audio.rx_pkts", mute_time, restart_time,
+        grace_seconds=receiver_grace_seconds
     )
     sender_recovery = first_nonzero_after(host_stats, "audio.tx_pkts", restart_time)
     receiver_recovery = first_nonzero_after(guest_stats, "audio.rx_pkts", restart_time)
@@ -271,7 +277,8 @@ def check_audio_mute_restart(
         "PASS" if passed else "FAIL",
         {
             "mute_window_seconds": (restart_time - mute_time).total_seconds(),
-            "propagation_grace_seconds": 1.0,
+            "sender_grace_seconds": 1.0,
+            "receiver_grace_seconds": receiver_grace_seconds,
             "sender_silence": sender_silence,
             "receiver_silence": receiver_silence,
             "sender_recovery_seconds": sender_recovery,
@@ -357,6 +364,14 @@ def main() -> int:
         guest_stats = load_jsonl(args.run_dir / "guest" / "stats.jsonl")
 
         reconnect_scenario = args.expected_scenario == "synthetic_reconnect"
+        long_scenario = args.expected_scenario == "rtc_baseline_10m"
+        scenario_path = Path(__file__).parent / "scenarios" / f"{args.expected_scenario}.json"
+        scenario_config = (
+            json.loads(scenario_path.read_text(encoding="utf-8"))
+            if scenario_path.is_file()
+            else {}
+        )
+        thresholds = scenario_config.get("thresholds", {})
         host_required = [
             "login_ok",
             "meeting_created",
@@ -435,19 +450,14 @@ def main() -> int:
             {"host": args.host_exit, "guest": args.guest_exit},
         )
 
-        media_check(report, "audio RTP path", host_stats, "audio.tx_pkts", guest_stats, "audio.rx_pkts", 3)
+        sustained_windows = int(thresholds.get("consecutive_nonzero_windows", 3))
+        media_check(report, "audio RTP path", host_stats, "audio.tx_pkts", guest_stats, "audio.rx_pkts", sustained_windows)
         camera_sender_run = longest_nonzero_run(host_stats, "camera.tx_fps")
-        media_check(report, "camera RTP path", host_stats, "camera.tx_fps", guest_stats, "camera.rx_fps", 3)
-        media_check(report, "screen RTP path", host_stats, "screen.tx_fps", guest_stats, "screen.rx_fps", 3)
+        media_check(report, "camera RTP path", host_stats, "camera.tx_fps", guest_stats, "camera.rx_fps", sustained_windows)
+        media_check(report, "screen RTP path", host_stats, "screen.tx_fps", guest_stats, "screen.rx_fps", sustained_windows)
 
         quality_scenario = args.expected_scenario in {"synthetic_baseline", "media_baseline"}
         if quality_scenario:
-            scenario_path = Path(__file__).parent / "scenarios" / f"{args.expected_scenario}.json"
-            scenario_config = (
-                json.loads(scenario_path.read_text(encoding="utf-8"))
-                if scenario_path.is_file()
-                else {}
-            )
             quality_thresholds = scenario_config.get("quality_thresholds", {})
             quality_payload: dict[str, Any] = {}
             for stream in ("camera", "screen"):
@@ -509,11 +519,13 @@ def main() -> int:
                 "PASS" if recovered else "FAIL",
                 {"recovery_seconds": recoveries, "limit_seconds": 5.0},
             )
-        else:
+        elif not long_scenario:
             check_audio_mute_restart(report, host, host_stats, guest_stats)
 
         camera_events = host.get("camera_on", [])
         if reconnect_scenario:
+            pass
+        elif long_scenario:
             pass
         elif camera_sender_run == 0:
             report.add(
@@ -545,16 +557,20 @@ def main() -> int:
                 codecs = {(stream.get("codec_type"), stream.get("codec_name")) for stream in streams}
                 duration = float(probe.get("format", {}).get("duration", 0))
                 size = int(probe.get("format", {}).get("size", recording.stat().st_size))
+                min_duration = float(thresholds.get("recording_min_duration_seconds", 10.0))
+                min_bytes = int(thresholds.get("recording_min_bytes", 102400))
                 valid = (
                     ("video", "h264") in codecs
                     and ("audio", "aac") in codecs
-                    and duration >= 10.0
-                    and size >= 102400
+                    and duration >= min_duration
+                    and size >= min_bytes
                 )
                 report.add(
                     "recording container",
                     "PASS" if valid else "FAIL",
-                    {"duration_seconds": duration, "size_bytes": size, "codecs": sorted(map(list, codecs))},
+                    {"duration_seconds": duration, "size_bytes": size,
+                     "minimum_duration_seconds": min_duration, "minimum_bytes": min_bytes,
+                     "codecs": sorted(map(list, codecs))},
                 )
             except Exception as exc:  # keep all evidence in the report
                 report.add("recording container", "FAIL", {"error": str(exc)})

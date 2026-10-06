@@ -66,7 +66,8 @@ uint32_t UDPServer::readBE32(const unsigned char* p)
 void UDPServer::updateReceiverState(int meetingId, int userId,
                                      unsigned int reporteeSsrc,
                                      uint32_t extendedMaxSeq,
-                                     float lossRate, float jitterMs)
+                                     float lossRate, float jitterMs,
+                                     int reporteeStreamType)
 {
     auto& st = m_receiverStates[meetingId][userId];
     auto& quality = st.streamQuality[reporteeSsrc];
@@ -88,32 +89,49 @@ void UDPServer::updateReceiverState(int meetingId, int userId,
     gettimeofday(&tv, nullptr);
     st.lastUpdateMs = static_cast<uint64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
 
+#ifdef FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+    int& selectedLayer = (reporteeStreamType == 2 || reporteeStreamType == 4)
+            ? st.screenLayer : st.cameraLayer;
+#else
+    int& selectedLayer = st.currentLayer;
+#endif
+
     // ──── 降层条件 (任一满足) ────
     if (lossRate > 0.08f || jitterMs > 50.0f) {
         quality.highLossCount++;
         quality.lowLossCount = 0;
-        if (quality.highLossCount >= 2 && st.currentLayer > 0) {
-            st.currentLayer--;
+        if (quality.highLossCount >= 2 && selectedLayer > 0) {
+            selectedLayer--;
+#ifdef FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+            quality.highLossCount = 0;
+            quality.lowLossCount = 0;
+#else
             for (auto& item : st.streamQuality) {
                 item.second.highLossCount = 0;
                 item.second.lowLossCount = 0;
             }
+#endif
             printf("[UDPServer] LAYER_DOWN meetingId=%d userId=%d layer=%d loss=%.3f jitter=%.1f\n",
-                   meetingId, userId, st.currentLayer, lossRate, jitterMs);
+                   meetingId, userId, selectedLayer, lossRate, jitterMs);
         }
     }
     // ──── 升层条件 (全部满足) ────
     else if (lossRate < 0.02f && jitterMs < 20.0f) {
         quality.lowLossCount++;
         quality.highLossCount = 0;
-        if (quality.lowLossCount >= 5 && st.currentLayer < 1) {
-            st.currentLayer++;
+        if (quality.lowLossCount >= 5 && selectedLayer < 1) {
+            selectedLayer++;
+#ifdef FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+            quality.highLossCount = 0;
+            quality.lowLossCount = 0;
+#else
             for (auto& item : st.streamQuality) {
                 item.second.highLossCount = 0;
                 item.second.lowLossCount = 0;
             }
+#endif
             printf("[UDPServer] LAYER_UP meetingId=%d userId=%d layer=%d loss=%.3f jitter=%.1f\n",
-                   meetingId, userId, st.currentLayer, lossRate, jitterMs);
+                   meetingId, userId, selectedLayer, lossRate, jitterMs);
         }
     }
     else {
@@ -122,12 +140,16 @@ void UDPServer::updateReceiverState(int meetingId, int userId,
     }
 }
 
-int UDPServer::getCurrentLayer(int meetingId, int userId) const
+int UDPServer::getCurrentLayer(int meetingId, int userId, int streamType) const
 {
     auto mIt = m_receiverStates.find(meetingId);
     if (mIt == m_receiverStates.end()) return 1;  // 默认高层，RTCP 反馈丢包后降级
     auto uIt = mIt->second.find(userId);
     if (uIt == mIt->second.end()) return 1;
+#ifdef FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+    if (streamType == 2 || streamType == 4) return uIt->second.screenLayer;
+    if (streamType == 1 || streamType == 3) return uIt->second.cameraLayer;
+#endif
     return uIt->second.currentLayer;
 }
 
@@ -141,8 +163,14 @@ void UDPServer::checkTimeoutReceivers()
         for (auto& ukv : mkv.second) {
             auto& st = ukv.second;
             if (nowMs - st.lastUpdateMs > 10000) {
+#ifdef FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+                if (st.cameraLayer > 0 || st.screenLayer > 0) {
+                    st.cameraLayer = 0;
+                    st.screenLayer = 0;
+#else
                 if (st.currentLayer > 0) {
                     st.currentLayer = 0;
+#endif
                     for (auto& item : st.streamQuality) {
                         item.second.highLossCount = 0;
                         item.second.lowLossCount = 0;
@@ -283,10 +311,12 @@ void* UDPServer::recvThread(void* arg)
                         int reporteeType = reporteeIt->second.streamType;
                         bool isVideo = reporteeType >= 1 && reporteeType <= 4;
                         bool isHighLayer = reporteeType >= 3;
-                        int selectedLayer = self->getCurrentLayer(meetingId, reporterId);
+                        int selectedLayer = self->getCurrentLayer(
+                            meetingId, reporterId, reporteeType);
                         if (isVideo && static_cast<int>(isHighLayer) == selectedLayer) {
                             self->updateReceiverState(meetingId, reporterId,
-                                reporteeSsrc, extendedMaxSeq, fracLost, jitter);
+                                reporteeSsrc, extendedMaxSeq, fracLost, jitter,
+                                reporteeType);
                         }
                     }
                 }
@@ -325,7 +355,8 @@ void* UDPServer::recvThread(void* arg)
                 }
 
                 // 视频：只转发接收端选中层
-                int targetLayer = self->getCurrentLayer(meetingId, member.first);
+                int targetLayer = self->getCurrentLayer(
+                    meetingId, member.first, streamType);
                 bool isHighLayer = (streamType >= 3);  // CameraHigh=3, ScreenHigh=4
                 if ((int)isHighLayer == targetLayer) {
                     targets.push_back(member);

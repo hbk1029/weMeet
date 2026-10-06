@@ -7,6 +7,9 @@
 #include"friend_request_list_dialog.h"
 #include"add_friend_dialog.h"
 #include "video/video_decoder.h"
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+#include "telemetry/rtc_qos_collector.h"
+#endif
 #include<QSettings>
 #include<QTimer>
 #include<QInputDialog>
@@ -288,6 +291,20 @@ void Kernel::initRtcp()
     if (m_ssrcAudio > 0)
         m_pRtcpManager->addLocalStream(m_ssrcAudio, RtcpManager::STREAM_CAMERA, 0);  // 音频不调码率
 
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->setRtcpManager(m_pRtcpManager.get());
+    RtcQosCollector::instance()->registerStream(m_ssrcAudio, QStringLiteral("audio"),
+                                                QStringLiteral("send"));
+    RtcQosCollector::instance()->registerStream(m_ssrcCameraLow, QStringLiteral("camera_low"),
+                                                QStringLiteral("send"));
+    RtcQosCollector::instance()->registerStream(m_ssrcCameraHigh, QStringLiteral("camera_high"),
+                                                QStringLiteral("send"));
+    RtcQosCollector::instance()->registerStream(m_ssrcScreenLow, QStringLiteral("screen_low"),
+                                                QStringLiteral("send"));
+    RtcQosCollector::instance()->registerStream(m_ssrcScreenHigh, QStringLiteral("screen_high"),
+                                                QStringLiteral("send"));
+#endif
+
     // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
     auto* mediator = m_pUdpMediator.get();
     mediator->setRtcpManager(m_pRtcpManager.get());
@@ -306,6 +323,9 @@ void Kernel::initRtcp()
         nack.firstLostSeq = firstLost;
         nack.count = count;
         m_pTcpMediator->sendData(reinterpret_cast<const char*>(&nack), sizeof(nack));
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordNackSent(ssrc, count);
+#endif
         TRACE("NACK_SEND ssrc=%u firstLost=%u count=%u", ssrc, firstLost, count);
     });
 
@@ -320,6 +340,9 @@ void Kernel::initRtcp()
         req.targetUserId = it->second;
         req.videoSource = videoSource;
         m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordIdrRequestSent(ssrc);
+#endif
         TRACE("IDR_REQUEST ssrc=%u videoSource=%d targetUserId=%d",
               ssrc, videoSource, it->second);
     });
@@ -376,6 +399,9 @@ void Kernel::uninitRtcp()
     }
     if (m_pRtcpManager) {
         if (m_pMeetingDlg) m_pMeetingDlg->setRtcpManager(nullptr);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->setRtcpManager(nullptr);
+#endif
         m_pRtcpManager.reset();
     }
     m_pRtpRetrans.reset();
@@ -416,6 +442,10 @@ void Kernel::rtcRegisterRemoteStream(quint32 ssrc, const QString& streamType,
     if (!m_automationMode || ssrc == 0) return;
     m_rtcRemoteStreamTypes.insert(ssrc, streamType);
     m_rtcRemoteUserIds.insert(ssrc, remoteUserId);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->registerStream(ssrc, streamType,
+                                                QStringLiteral("receive"), remoteUserId);
+#endif
     if (m_rtcRegisteredRemoteSsrcs.contains(ssrc)) return;
     m_rtcRegisteredRemoteSsrcs.insert(ssrc);
     Q_EMIT sig_rtcRemoteStreamRegistered(ssrc, streamType, remoteUserId);
@@ -464,6 +494,9 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
 #ifdef FEATURE_RTC_TEST_TELEMETRY
         rtcObserveFirstReceived(ssrc);
 #endif
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordFrameAssembled(ssrc);
+#endif
         if (m_pMeetingDlg && m_pMeetingDlg->getAudioPlayback()) {
             m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(payload, captureMs, ssrc);
         }
@@ -472,13 +505,15 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
 
     // 摄像头: 懒加载解码器——首帧到达时才创建卡片（避免B没开摄像头A却看到卡片）
     auto cameraCallback = [this, userId, userName](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
-        Q_UNUSED(ssrc);
 #ifdef FEATURE_RTC_TEST_TELEMETRY
         rtcObserveFirstReceived(ssrc);
 #endif
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordFrameAssembled(ssrc);
+#endif
         if (!m_pMeetingDlg) return;
         VideoDecoder* dec = m_pMeetingDlg->getOrCreateDecoder(userId, userName);
-        if (dec) dec->submitDecode(payload, captureMs);
+        if (dec) dec->submitDecode(payload, captureMs, ssrc);
     };
     if (ssrcCameraLow) {
         mediator->registerSsrc(ssrcCameraLow, nullptr, cameraCallback);
@@ -500,12 +535,15 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
 #ifdef FEATURE_RTC_TEST_TELEMETRY
         rtcObserveFirstReceived(ssrc);
 #endif
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordFrameAssembled(ssrc);
+#endif
         static int cnt = 0;
         if (++cnt % 50 == 0)
             TRACE("SCRN_RECV ssrc=%u len=%d", ssrc, payload.size());
         if (m_pMeetingDlg) {
             VideoDecoder* dec = m_pMeetingDlg->getScreenDecoder();
-            if (dec) dec->submitDecode(payload, captureMs);
+            if (dec) dec->submitDecode(payload, captureMs, ssrc);
             m_pMeetingDlg->onRemoteScreenData(userId);
         }
     };
@@ -547,9 +585,17 @@ void Kernel::dealMeetingIdrRequest(const char* data, int len)
     auto* req = (_STRU_MEETING_IDR_REQUEST*)data;
     if (!m_pMeetingDlg) return;
     if (req->videoSource == 0) {
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordIdrRequestReceived(m_ssrcCameraLow);
+        RtcQosCollector::instance()->recordIdrRequestReceived(m_ssrcCameraHigh);
+#endif
         TRACE("IDR_REQ_RECV targetUserId=%d videoSource=camera", req->targetUserId);
         m_pMeetingDlg->requestKeyFrame(0);
     } else if (req->videoSource == 1) {
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordIdrRequestReceived(m_ssrcScreenLow);
+        RtcQosCollector::instance()->recordIdrRequestReceived(m_ssrcScreenHigh);
+#endif
         TRACE("IDR_REQ_RECV targetUserId=%d videoSource=screen", req->targetUserId);
         m_pMeetingDlg->requestKeyFrame(1);
     }
@@ -562,6 +608,10 @@ void Kernel::dealMeetingNackRq(const char* data, int len)
     if (len < static_cast<int>(sizeof(_STRU_MEETING_NACK_RQ))) return;
     auto* nack = (_STRU_MEETING_NACK_RQ*)data;
 
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->recordNackReceived(nack->ssrc, nack->count);
+#endif
+
     if (!m_pRtpRetrans || !m_pUdpMediator) return;
     auto* mediator = m_pUdpMediator.get();
 
@@ -570,7 +620,14 @@ void Kernel::dealMeetingNackRq(const char* data, int len)
         QByteArray pkt = m_pRtpRetrans->getPacket(nack->ssrc, lostSeq);
         if (!pkt.isEmpty()) {
             mediator->sendData(pkt.constData(), pkt.size());
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+            RtcQosCollector::instance()->recordRetransmit(nack->ssrc, true);
+#endif
             TRACE("NACK_RESEND ssrc=%u seq=%u len=%d", nack->ssrc, lostSeq, pkt.size());
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        } else {
+            RtcQosCollector::instance()->recordRetransmit(nack->ssrc, false);
+#endif
         }
     }
 }
@@ -1450,6 +1507,9 @@ void Kernel::slot_meetingAudio(QByteArray data, qint64 captureMs) {
     if (m_tcpDisconnected) return;  // TCP 断线中，暂停媒体发送
 
     unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->recordFrameEncoded(m_ssrcAudio);
+#endif
     if (sendRtpPacket(data, PT_OPUS, m_audioSeq, audioTs, m_ssrcAudio)) return;
     // UDP 不通时丢弃，禁止回退 TCP（CLAUDE.md 硬性规定）
     static int skipCnt = 0;
@@ -1493,6 +1553,9 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint
 
     unsigned char pt = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
     unsigned int ts = static_cast<unsigned int>(captureMs * 90);  // 90000Hz 时钟
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->recordFrameEncoded(ssrc);
+#endif
 
     // 周期诊断：每 50 帧打印一次
     {

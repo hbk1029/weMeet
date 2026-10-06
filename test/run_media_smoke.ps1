@@ -5,10 +5,11 @@ param(
     [string]$Profile = "dev",
     [ValidateSet("Hardware", "Synthetic")]
     [string]$Mode = "Hardware",
-    [ValidateSet("", "media_baseline", "synthetic_baseline", "synthetic_reconnect")]
+    [ValidateSet("", "media_baseline", "synthetic_baseline", "synthetic_reconnect", "rtc_baseline_10m")]
     [string]$ScenarioName = "",
     [string]$VmHost = "192.168.0.103",
     [string]$VmUser = "hbk",
+    [string]$SshKeyPath = "",
     [switch]$NoBuild,
     [int]$TimeoutSeconds = 0
 )
@@ -46,11 +47,49 @@ $expectedScenarioMode = $Mode.ToLowerInvariant()
 if ($scenario.mode -ne $expectedScenarioMode) {
     throw "Scenario mode '$($scenario.mode)' does not match requested mode '$expectedScenarioMode'"
 }
+$profileConfigPath = Join-Path $repoRoot "config\$Profile\client.conf.example"
+if (-not (Test-Path -LiteralPath $profileConfigPath -PathType Leaf)) {
+    throw "Profile client config not found: $profileConfigPath"
+}
+$profileConfigLines = @(Get-Content -LiteralPath $profileConfigPath |
+    ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+if ($profileConfigLines.Count -ne 3) {
+    throw "Profile client config must contain exactly three non-empty lines: $profileConfigPath"
+}
+$targetServerIp = $profileConfigLines[0]
+try {
+    $targetTcpPort = [int]$profileConfigLines[1]
+    $targetUdpPort = [int]$profileConfigLines[2]
+}
+catch {
+    throw "Profile client config ports must be integers: $profileConfigPath"
+}
+if ($targetTcpPort -lt 1 -or $targetTcpPort -gt 65535 -or
+    $targetUdpPort -lt 1 -or $targetUdpPort -gt 65535) {
+    throw "Profile client config ports must be in [1, 65535]: $profileConfigPath"
+}
 if ($TimeoutSeconds -le 0) { $TimeoutSeconds = [int]$scenario.timeout_seconds + 20 }
 $hostProcess = $null
 $guestProcess = $null
 $runError = $null
 $serverJournalSinceUtc = $null
+$resourceSamples = @{}
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+if (-not [string]::IsNullOrWhiteSpace($SshKeyPath)) {
+    if (-not (Test-Path -LiteralPath $SshKeyPath -PathType Leaf)) {
+        throw "SSH key not found: $SshKeyPath"
+    }
+    $SshKeyPath = (Resolve-Path -LiteralPath $SshKeyPath).Path
+}
+
+function Get-SshOptions {
+    $options = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=5")
+    if (-not [string]::IsNullOrWhiteSpace($SshKeyPath)) {
+        $options += @("-i", $SshKeyPath)
+    }
+    return $options
+}
 
 $missingVariables = @()
 foreach ($name in @(
@@ -96,27 +135,42 @@ function Get-ServerSnapshot {
     param([string]$Path)
 
     $target = "$VmUser@$VmHost"
-    $sshOptions = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=5")
+    $sshOptions = @(Get-SshOptions)
     $stateLines = & ssh @sshOptions $target "systemctl show wemeet-server --property=MainPID --property=NRestarts --property=ActiveState --property=SubState --no-pager"
     if ($LASTEXITCODE -ne 0) { throw "Unable to read wemeet-server service state from $target" }
-    $tcpLines = & ssh @sshOptions $target "ss -ltn"
-    if ($LASTEXITCODE -ne 0) { throw "Unable to read TCP listeners from $target" }
-    $udpLines = & ssh @sshOptions $target "ss -lun"
-    if ($LASTEXITCODE -ne 0) { throw "Unable to read UDP listeners from $target" }
-
     $values = @{}
     foreach ($line in $stateLines) {
         if ($line -match "^([^=]+)=(.*)$") { $values[$Matches[1]] = $Matches[2] }
     }
+    $serverPid = [int64]$values["MainPID"]
+    if ($serverPid -le 0) { throw "wemeet-server has no running MainPID on $target" }
+    $tcpLines = & ssh @sshOptions $target "ss -ltn"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to read TCP listeners from $target" }
+    $udpLines = & ssh @sshOptions $target "ss -lun"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to read UDP listeners from $target" }
+    $binaryPathLines = & ssh @sshOptions $target "readlink -f /proc/$serverPid/exe"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to resolve wemeet-server binary from PID $serverPid on $target" }
+    $serverBinary = ([string]($binaryPathLines | Select-Object -First 1)).Trim()
+    if ([string]::IsNullOrWhiteSpace($serverBinary)) {
+        throw "Resolved an empty wemeet-server binary path from PID $serverPid on $target"
+    }
+    $versionLines = & ssh @sshOptions $target "/proc/$serverPid/exe --version"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to read wemeet-server version from $target" }
+    $hashLines = & ssh @sshOptions $target "sha256sum /proc/$serverPid/exe"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to hash wemeet-server binary on $target" }
+
     $snapshot = [ordered]@{
         captured_at_utc = [DateTime]::UtcNow.ToString("o")
         host = $VmHost
-        pid = [int64]$values["MainPID"]
+        pid = $serverPid
         nrestarts = [int64]$values["NRestarts"]
         active = $values["ActiveState"]
         sub = $values["SubState"]
-        tcp_listening = [bool]($tcpLines -match ":8080\s")
-        udp_listening = [bool]($udpLines -match ":8081\s")
+        tcp_listening = [bool]($tcpLines -match ":${targetTcpPort}\s")
+        udp_listening = [bool]($udpLines -match ":${targetUdpPort}\s")
+        binary_path = $serverBinary
+        version = (($versionLines | Select-Object -First 1).ToString()).Trim()
+        binary_sha256 = (($hashLines | Select-Object -First 1).ToString() -split "\s+")[0].ToLowerInvariant()
     }
     $snapshot | ConvertTo-Json | Set-Content -LiteralPath $Path -Encoding UTF8
 }
@@ -128,7 +182,7 @@ function Get-ServerRtcEvents {
     )
 
     $target = "$VmUser@$VmHost"
-    $sshOptions = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=5")
+    $sshOptions = @(Get-SshOptions)
     $remoteCommand = "journalctl -u wemeet-server --since '$SinceUtc' --output cat --no-pager"
     $journalLines = & ssh @sshOptions $target $remoteCommand
     if ($LASTEXITCODE -ne 0) { throw "Unable to read wemeet-server journal from $target" }
@@ -173,6 +227,7 @@ function Start-TestClient {
         "--scenario", $scenarioName,
         "--artifact-dir", $ArtifactDir,
         "--coord-file", $coordFile,
+        "--overall-timeout-ms", ([string]([int]$scenario.timeout_seconds * 1000)),
         "--stats-dump"
     )
     return Start-Process -FilePath $clientExe -ArgumentList $arguments `
@@ -180,10 +235,60 @@ function Start-TestClient {
         -RedirectStandardError $stderr -PassThru
 }
 
+function Write-ProcessResourceSnapshot {
+    param(
+        [string]$Role,
+        $Process,
+        [string]$Path
+    )
+    if (-not $Process -or $Process.HasExited) { return }
+    try {
+        $Process.Refresh()
+        $now = [DateTime]::UtcNow
+        $cpuSeconds = [double]$Process.TotalProcessorTime.TotalSeconds
+        $cpuPercent = $null
+        $last = $resourceSamples[$Role]
+        if ($last) {
+            $wallSeconds = ($now - $last.timestamp).TotalSeconds
+            if ($wallSeconds -gt 0) {
+                $cpuPercent = [Math]::Max(0.0,
+                    (($cpuSeconds - $last.cpu_seconds) / $wallSeconds /
+                     [Environment]::ProcessorCount) * 100.0)
+            }
+        }
+        $resourceSamples[$Role] = @{
+            timestamp = $now
+            cpu_seconds = $cpuSeconds
+        }
+        $payload = [ordered]@{
+            schema_version = "rtc-resource/v1"
+            test_run_id = $runId
+            role = $Role
+            process_id = [int64]$Process.Id
+            timestamp_utc = $now.ToString("o")
+            cpu_percent = $cpuPercent
+            rss_bytes = [int64]$Process.WorkingSet64
+            thread_count = [int]$Process.Threads.Count
+            handle_count = [int]$Process.HandleCount
+        }
+        [System.IO.File]::AppendAllText(
+            $Path, (($payload | ConvertTo-Json -Compress) + "`n"), $utf8NoBom)
+    }
+    catch {
+        Write-Warning "Unable to sample $Role process resources: $($_.Exception.Message)"
+    }
+}
+
 function Wait-TestClients {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $nextSample = [DateTime]::MinValue
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($hostProcess.HasExited -and $guestProcess.HasExited) { return }
+        if ([DateTime]::UtcNow -ge $nextSample) {
+            Write-ProcessResourceSnapshot "host" $hostProcess (Join-Path $hostDir "resources.jsonl")
+            Write-ProcessResourceSnapshot "guest" $guestProcess (Join-Path $guestDir "resources.jsonl")
+            $nextSample = [DateTime]::UtcNow.AddSeconds(1)
+        }
         Start-Sleep -Milliseconds 250
     }
     throw "Media smoke timed out after $TimeoutSeconds seconds"
@@ -214,6 +319,18 @@ try {
     }
     if (-not (Test-Path -LiteralPath $clientExe -PathType Leaf)) {
         throw "Test client executable not found: $clientExe"
+    }
+    $clientConfigPath = Join-Path $clientDir "server.conf"
+    if (-not (Test-Path -LiteralPath $clientConfigPath -PathType Leaf)) {
+        throw "Test client server.conf not found: $clientConfigPath"
+    }
+    $clientConfigLines = @(Get-Content -LiteralPath $clientConfigPath |
+        ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($clientConfigLines.Count -ne 3) {
+        throw "Test client server.conf must contain exactly three non-empty lines: $clientConfigPath"
+    }
+    if (($clientConfigLines -join "`n") -ne ($profileConfigLines -join "`n")) {
+        throw "Test client server.conf does not match profile '$Profile'; rebuild without -NoBuild"
     }
     if (-not (Test-Path -LiteralPath $ffprobe -PathType Leaf)) {
         throw "ffprobe not found: $ffprobe"
@@ -300,4 +417,14 @@ $guestExit = Get-TestProcessExitCode $guestProcess $guestDir
     --server-before $serverBefore --server-after $serverAfter `
     --expected-scenario $scenarioName `
     --host-exit $hostExit --guest-exit $guestExit
-exit $LASTEXITCODE
+$assertExit = $LASTEXITCODE
+& $python (Join-Path $PSScriptRoot "report\build_report.py") --run-dir $runDir
+$reportExit = $LASTEXITCODE
+& (Join-Path $PSScriptRoot "report\write_manifest.ps1") `
+    -RunDir $runDir -Scenario $scenarioName -Mode $Mode -Profile $Profile `
+    -Configuration $Configuration -TargetHost $targetServerIp `
+    -TcpPort $targetTcpPort -UdpPort $targetUdpPort `
+    -TimeoutSeconds $TimeoutSeconds -HostExit $hostExit -GuestExit $guestExit `
+    -AssertExit $assertExit -ReportExit $reportExit
+if ($assertExit -ne 0) { exit $assertExit }
+exit $reportExit

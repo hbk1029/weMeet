@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wemeet/rtc-event-v1",
+  "type": "object",
+  "required": ["schema_version", "test_run_id", "session_id", "event_name", "result", "monotonic_timestamp_us", "wall_timestamp_ms"],
+  "properties": {
+    "schema_version": {"const": "rtc-test/v1"},
+    "test_run_id": {"type": "string", "minLength": 1},
+    "session_id": {"type": "string", "minLength": 1},
+    "operation_id": {"type": ["string", "null"]},
+    "room_id": {"type": ["integer", "number", "null"]},
+    "user_id": {"type": ["integer", "number", "null"]},
+    "ssrc": {"type": ["integer", "number", "null"]},
+    "event_name": {"type": "string", "minLength": 1},
+    "result": {"type": "string"},
+    "monotonic_timestamp_us": {"type": "number"},
+    "wall_timestamp_ms": {"type": "number"}
+  }
+}

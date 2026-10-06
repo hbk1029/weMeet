@@ -21,21 +21,29 @@ DEFINES += FEATURE_RTC_MEDIA_QUALITY_FIXES
 # the GUI thread, and preserves the physical screen aspect ratio. Remove this
 # define to return to the frozen P0 capture path.
 DEFINES += FEATURE_RTC_CAPTURE_PIPELINE_V2
+# Keep fragmented H.264 access units until every FU-A sequence arrives, and
+# use a single monotonic clock domain for RTCP DLSR/RTT. Each flag can be
+# removed independently to restore the frozen P0 behaviour.
+DEFINES += FEATURE_RTC_REORDER_BUFFER
+DEFINES += FEATURE_RTCP_TIMING_FIXES
 win32:LIBS += -lgdi32 -luser32
 
 # Test-only process controller. Normal Debug/Release builds do not contain it.
 contains(CONFIG, test_automation) {
     DEFINES += FEATURE_TEST_AUTOMATION
     DEFINES += FEATURE_RTC_TEST_TELEMETRY
+    DEFINES += FEATURE_RTC_QOS_TELEMETRY
     # Test-only reference/decoded frame sampling and objective quality gates.
     DEFINES += FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
     SOURCES += \
         automation/automation_controller.cpp \
         telemetry/rtc_event_writer.cpp \
+        telemetry/rtc_qos_collector.cpp \
         telemetry/rtc_test_context.cpp
     HEADERS += \
         automation/automation_controller.h \
         telemetry/rtc_event_writer.h \
+        telemetry/rtc_qos_collector.h \
         telemetry/rtc_test_context.h
 }
 

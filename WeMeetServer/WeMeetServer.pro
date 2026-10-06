@@ -18,6 +18,19 @@ DEFINES += FEATURE_TCP_REJOIN_TRACKING
 # Remove this define to restore the legacy receiver-layer decision path.
 DEFINES += FEATURE_RTC_MEDIA_QUALITY_FIXES
 
+# Allow a supervised restart to bind immediately while connections from the
+# previous process are still in FIN-WAIT/TIME-WAIT. Remove this define to
+# restore the frozen P0 listener behaviour.
+DEFINES += FEATURE_TCP_REUSE_ADDR
+
+# Clear stale per-fd framing state when Linux reuses a closed descriptor.
+# Remove this define to restore the frozen P0 connection-state behaviour.
+DEFINES += FEATURE_TCP_RECV_STATE_CLEANUP
+
+# Select camera and screen simulcast layers independently. A camera loss spike
+# must not force a sharp screen-share stream down to its low layer.
+DEFINES += FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+
 contains(CONFIG, rtc_test_telemetry) {
     DEFINES += FEATURE_RTC_TEST_TELEMETRY
     SOURCES += Telemetry/rtc_event_writer.cpp

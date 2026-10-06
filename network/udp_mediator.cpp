@@ -6,6 +6,9 @@
 #include <QElapsedTimer>
 #include <QHostAddress>
 #include <QNetworkProxy>
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+#include "../telemetry/rtc_qos_collector.h"
+#endif
 
 // ── 工具函数 ──────────────────────────────────────────────────
 
@@ -108,6 +111,12 @@ bool UdpMediator::sendNow(const char* data, int len) {
 		if (hdr.ssrc > 0)
 			m_pRtcpManager->recordSent(hdr.ssrc, len, hdr.timestamp);
 	}
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+	if (ok && len >= 12 && !RtpPacketer::isRtcp(raw, len)) {
+		const RtpHeader hdr = RtpPacketer::readHeader(raw, len);
+		RtcQosCollector::instance()->recordRtpSent(hdr.ssrc, len);
+	}
+#endif
 	return ok;
 }
 
@@ -120,6 +129,9 @@ bool UdpMediator::sendData(const char* data, int len) {
 			if (header.pt == PT_H264 || header.pt == PT_SCREEN) {
 				if (m_sendQueue.size() >= MAX_SEND_QUEUE_PACKETS) {
 					++m_sendQueueDropped;
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+					RtcQosCollector::instance()->recordQueueDrop(header.ssrc);
+#endif
 					const qint64 ts = nowMs();
 					if (m_lastSendOverflowLogMs == 0 ||
 						ts - m_lastSendOverflowLogMs >= 1000) {
@@ -266,6 +278,9 @@ void UdpMediator::handleRtcp(const unsigned char* raw, int len, uint recvMs) {
 void UdpMediator::recordRecv(const RtpHeader& hdr, int len, uint recvMs) {
 	if (m_pRtcpManager && hdr.ssrc > 0)
 		m_pRtcpManager->recordReceived(hdr.ssrc, hdr.seq, len, hdr.timestamp, recvMs, hdr.pt);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+	RtcQosCollector::instance()->recordRtpReceived(hdr.ssrc, hdr.seq, len);
+#endif
 }
 
 void UdpMediator::checkLoss(const RtpHeader& hdr) {

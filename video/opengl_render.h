@@ -21,7 +21,8 @@ public:
 
 public slots:
     // captureMs: 采集端会话时钟（ms），-1 表示无时间戳（本地预览）
-    void slot_setFrame(YuvFrame frame, int width, int height, qint64 captureMs = -1);
+    void slot_setFrame(YuvFrame frame, int width, int height,
+                       qint64 captureMs = -1, unsigned int ssrc = 0);
     void slot_clear();
 
     // 帮本地预览把 QImage(RGB) 转成 YuvFrame，统一走 YUV 渲染管线
@@ -46,5 +47,17 @@ private:
 
     bool m_hasFrame = false;
     int  m_lastW = 0, m_lastH = 0;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    // Decoded-frame signals arrive on the GUI thread.  Keep only the newest
+    // frame and upload it from paintGL, where the context is already current;
+    // this prevents one makeCurrent/upload/doneCurrent cycle per queued frame.
+    YuvFrame m_pendingFrame;
+    int m_pendingW = 0, m_pendingH = 0;
+    qint64 m_pendingCaptureMs = -1;
+    unsigned int m_pendingSsrc = 0;
+    bool m_hasPendingFrame = false;
+#endif
     qint64 m_mainCaptureMs = -1;
+    unsigned int m_mainSsrc = 0;
+    bool m_pendingTelemetryFrame = false;
 };

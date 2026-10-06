@@ -5,14 +5,19 @@
 #include "stats_collector.h"
 #include "telemetry/rtc_event_writer.h"
 #include "telemetry/rtc_test_context.h"
+#include "telemetry/rtc_qos_collector.h"
 
 #include <QCoreApplication>
+#include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QOpenGLWidget>
 #include <QSaveFile>
+#include <QWindow>
 
 AutomationController::AutomationController(Kernel* kernel, const QStringList& arguments,
                                            QObject* parent)
@@ -20,12 +25,16 @@ AutomationController::AutomationController(Kernel* kernel, const QStringList& ar
 {
     m_coordTimer.setInterval(250);
     m_memberTimer.setInterval(200);
+    m_presentationTimer.setInterval(500);
     connect(&m_coordTimer, &QTimer::timeout, this, &AutomationController::pollCoordinationFile);
     connect(&m_memberTimer, &QTimer::timeout, this, &AutomationController::pollMembers);
+    connect(&m_presentationTimer, &QTimer::timeout,
+            this, &AutomationController::verifyPresentationProgress);
 }
 
 AutomationController::~AutomationController()
 {
+    RtcQosCollector::instance()->stop();
     if (m_eventWriter) m_eventWriter->stop();
 }
 
@@ -41,6 +50,11 @@ bool AutomationController::initialize(QString* error)
     m_role = argumentValue(QStringLiteral("--role")).toLower();
     m_runId = argumentValue(QStringLiteral("--run-id"));
     m_scenario = argumentValue(QStringLiteral("--scenario"));
+    bool timeoutOk = false;
+    const int requestedTimeoutMs = argumentValue(
+        QStringLiteral("--overall-timeout-ms")).toInt(&timeoutOk);
+    if (timeoutOk && requestedTimeoutMs >= 10000 && requestedTimeoutMs <= 7200000)
+        m_overallTimeoutMs = requestedTimeoutMs;
     const QString artifactArg = argumentValue(QStringLiteral("--artifact-dir"));
     const QString coordArg = argumentValue(QStringLiteral("--coord-file"));
     m_artifactDir = artifactArg.isEmpty() ? QString() : QDir::cleanPath(artifactArg);
@@ -56,9 +70,11 @@ bool AutomationController::initialize(QString* error)
     }
     if (m_scenario != QStringLiteral("media_baseline")
             && m_scenario != QStringLiteral("synthetic_baseline")
-            && m_scenario != QStringLiteral("synthetic_reconnect")) {
+            && m_scenario != QStringLiteral("synthetic_reconnect")
+            && m_scenario != QStringLiteral("rtc_baseline_10m")) {
         if (error) *error = QStringLiteral(
-                    "--scenario must be media_baseline, synthetic_baseline or synthetic_reconnect");
+                    "--scenario must be media_baseline, synthetic_baseline, "
+                    "synthetic_reconnect or rtc_baseline_10m");
         return false;
     }
 
@@ -85,15 +101,25 @@ bool AutomationController::initialize(QString* error)
             *error = QStringLiteral("cannot create events file: %1").arg(eventPath);
         return false;
     }
+    RtcQosCollector::instance()->setOutputPath(
+        QDir(m_artifactDir).filePath(QStringLiteral("qos.jsonl")));
+    if (!RtcQosCollector::instance()->start(error)) {
+        if (error && error->isEmpty())
+            *error = QStringLiteral("cannot create QoS telemetry file");
+        return false;
+    }
 
     StatsCollector::enable(true);
     StatsCollector::instance()->setOutputPath(
         QDir(m_artifactDir).filePath(QStringLiteral("stats.jsonl")));
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
-    StatsCollector::instance()->setQualityArtifactDir(m_artifactDir);
+    if (m_scenario != QStringLiteral("rtc_baseline_10m"))
+        StatsCollector::instance()->setQualityArtifactDir(m_artifactDir);
 #endif
     m_kernel->setAutomationMode(true);
-    m_kernel->setAutomationSyntheticMode(m_scenario.startsWith(QStringLiteral("synthetic_")));
+    m_kernel->setAutomationSyntheticMode(
+        m_scenario.startsWith(QStringLiteral("synthetic_"))
+        || m_scenario == QStringLiteral("rtc_baseline_10m"));
 
     connect(m_kernel, &Kernel::sig_automationLoginResult,
             this, &AutomationController::onLoginResult);
@@ -111,6 +137,10 @@ bool AutomationController::initialize(QString* error)
             this, &AutomationController::onFirstRtpReceived);
     connect(m_kernel, &Kernel::sig_rtcReconnectEvent,
             this, &AutomationController::onReconnectEvent);
+    connect(RtcQosCollector::instance(), &RtcQosCollector::sigFirstFrameStage,
+            this, &AutomationController::onFirstFrameStage);
+    connect(RtcQosCollector::instance(), &RtcQosCollector::sigStallEvent,
+            this, &AutomationController::onStallEvent);
     return true;
 }
 
@@ -135,7 +165,7 @@ void AutomationController::start()
             fail(QStringLiteral("login"), QStringLiteral("timeout"));
         }
     });
-    QTimer::singleShot(90000, this, [this]() {
+    QTimer::singleShot(m_overallTimeoutMs, this, [this]() {
         if (!m_finished) fail(QStringLiteral("scenario"), QStringLiteral("overall_timeout"));
     });
     m_kernel->slot_loginData(m_account, m_password);
@@ -281,6 +311,18 @@ void AutomationController::onMeetingReady(int meetingId, bool isCreator)
         return;
     }
 
+    // A fully occluded QOpenGLWidget may be paint-throttled by Windows even
+    // though RTP assembly and decoding continue at 25 fps.  Keep the receiving
+    // automation window exposed so paintGL telemetry measures presentation,
+    // not desktop-window occlusion.  This exists only in the test build.
+    if (m_role == QStringLiteral("guest")) {
+        m_dialog->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+        m_dialog->showNormal();
+        m_dialog->raise();
+        m_dialog->activateWindow();
+        m_presentationTimer.start();
+    }
+
     connect(m_dialog, &MeetingDialog::sig_automationRecordingStarted, this,
             [this](const QString& path) {
         writeEvent(QStringLiteral("recording_started"),
@@ -343,6 +385,17 @@ void AutomationController::scheduleHostTimeline()
             m_kernel->automationDisconnectTcp();
         });
         QTimer::singleShot(35000, this, &AutomationController::endMeeting);
+        return;
+    }
+
+    if (m_scenario == QStringLiteral("rtc_baseline_10m")) {
+        QTimer::singleShot(0, this, [this]() { setAudio(true); });
+        QTimer::singleShot(5000, this, [this]() { setCamera(true); });
+        QTimer::singleShot(10000, this, [this]() { setScreen(true); });
+        // 录制一分钟即可验证容器与音画时间线，避免 10 分钟回归产生数百 MB 文件。
+        QTimer::singleShot(20000, this, &AutomationController::startRecording);
+        QTimer::singleShot(80000, this, &AutomationController::stopRecording);
+        QTimer::singleShot(600000, this, &AutomationController::endMeeting);
         return;
     }
 
@@ -549,13 +602,148 @@ void AutomationController::onFirstRtpReceived(quint32 ssrc,
     if (!m_subscribeOperations.contains(ssrc))
         onRemoteStreamRegistered(ssrc, streamType, remoteUserId);
     if (!m_subscribeOperations.contains(ssrc)) return;
-    const PendingMediaOperation operation = m_subscribeOperations.take(ssrc);
+    PendingMediaOperation& operation = m_subscribeOperations[ssrc];
+    if (operation.firstRtpObserved) return;
+    operation.firstRtpObserved = true;
     writeRtcEvent(QStringLiteral("first_rtp_received"), QStringLiteral("success"),
                   operation.operationId,
                   {{QStringLiteral("ssrc"), static_cast<double>(ssrc)},
                    {QStringLiteral("stream_type"), streamType},
                    {QStringLiteral("direction"), QStringLiteral("receive")},
                    {QStringLiteral("remote_user_id"), remoteUserId}}, true);
+}
+
+void AutomationController::onFirstFrameStage(quint32 ssrc, const QString& stage)
+{
+    if (m_finished || !m_subscribeOperations.contains(ssrc)) return;
+    PendingMediaOperation& pending = m_subscribeOperations[ssrc];
+    if (stage == QStringLiteral("first_frame_decoded")
+            && pending.firstDecodedAtMs < 0) {
+        pending.firstDecodedAtMs = m_clock.elapsed();
+    }
+    const PendingMediaOperation operation = pending;
+    writeRtcEvent(stage, QStringLiteral("success"), operation.operationId,
+                  {{QStringLiteral("ssrc"), static_cast<double>(ssrc)},
+                   {QStringLiteral("stream_type"), operation.streamType},
+                   {QStringLiteral("direction"), QStringLiteral("receive")},
+                   {QStringLiteral("remote_user_id"), operation.remoteUserId}});
+    if (stage == QStringLiteral("first_frame_rendered"))
+        m_subscribeOperations.remove(ssrc);
+}
+
+void AutomationController::verifyPresentationProgress()
+{
+    if (m_finished || m_role != QStringLiteral("guest") || !m_dialog) return;
+
+    const qint64 nowMs = m_clock.elapsed();
+    const bool windowExposed = m_dialog->windowHandle()
+            ? m_dialog->windowHandle()->isExposed() : false;
+    const bool windowNeedsRecovery = !m_dialog->isVisible()
+            || m_dialog->isMinimized() || !windowExposed;
+
+    // Windows is allowed to stop scheduling QOpenGLWidget::paintGL() for a
+    // minimized or non-exposed top-level window.  That is desirable in the
+    // product, but it invalidates an unattended presentation-stall gate.  Keep
+    // the receiving test window presentable for the full scenario, not merely
+    // until its first frame.  This controller is compiled only into the test
+    // automation build, so the normal client's window behaviour is unchanged.
+    if (windowNeedsRecovery) {
+        writeRtcEvent(QStringLiteral("presentation_window_recovery"),
+                      QStringLiteral("observed"), QString(),
+                      {{QStringLiteral("direction"), QStringLiteral("receive")},
+                       {QStringLiteral("window_visible"), m_dialog->isVisible()},
+                       {QStringLiteral("window_minimized"), m_dialog->isMinimized()},
+                       {QStringLiteral("window_active"),
+                        QApplication::activeWindow() == m_dialog},
+                       {QStringLiteral("window_exposed"), windowExposed}});
+        m_dialog->showNormal();
+        m_dialog->raise();
+        m_dialog->activateWindow();
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+        const QList<QOpenGLWidget*> renderers = m_dialog->findChildren<QOpenGLWidget*>();
+        for (QOpenGLWidget* renderer : renderers) {
+            if (!renderer || !renderer->isVisible()) continue;
+            renderer->update();
+            renderer->repaint();
+        }
+    }
+
+    const auto keys = m_subscribeOperations.keys();
+    for (quint32 ssrc : keys) {
+        if (!m_subscribeOperations.contains(ssrc)) continue;
+        PendingMediaOperation& operation = m_subscribeOperations[ssrc];
+        const bool isVideo = operation.streamType.startsWith(QStringLiteral("camera"))
+                || operation.streamType.startsWith(QStringLiteral("screen"));
+        if (!isVideo || operation.firstDecodedAtMs < 0) continue;
+
+        const qint64 waitMs = nowMs - operation.firstDecodedAtMs;
+        if (waitMs >= 5000) {
+            writeRtcEvent(QStringLiteral("presentation_failed"), QStringLiteral("timeout"),
+                          operation.operationId,
+                          {{QStringLiteral("ssrc"), static_cast<double>(ssrc)},
+                           {QStringLiteral("stream_type"), operation.streamType},
+                           {QStringLiteral("direction"), QStringLiteral("receive")},
+                           {QStringLiteral("remote_user_id"), operation.remoteUserId},
+                           {QStringLiteral("wait_ms"), static_cast<double>(waitMs)},
+                           {QStringLiteral("recovery_attempts"),
+                            operation.presentationRecoveryAttempts},
+                           {QStringLiteral("error_code"),
+                            QStringLiteral("decoded_frame_not_presented")}}, true);
+            fail(QStringLiteral("presentation"),
+                 QStringLiteral("decoded_frame_not_presented_%1")
+                 .arg(operation.streamType));
+            return;
+        }
+
+        const QList<QOpenGLWidget*> renderers = m_dialog->findChildren<QOpenGLWidget*>();
+        int visibleRenderers = 0;
+        for (QOpenGLWidget* renderer : renderers) {
+            if (!renderer || !renderer->isVisible()) continue;
+            ++visibleRenderers;
+            renderer->update();
+            renderer->repaint();
+        }
+        ++operation.presentationRecoveryAttempts;
+        writeRtcEvent(QStringLiteral("presentation_recovery_attempt"),
+                      QStringLiteral("observed"), operation.operationId,
+                      {{QStringLiteral("ssrc"), static_cast<double>(ssrc)},
+                       {QStringLiteral("stream_type"), operation.streamType},
+                       {QStringLiteral("direction"), QStringLiteral("receive")},
+                       {QStringLiteral("remote_user_id"), operation.remoteUserId},
+                       {QStringLiteral("wait_ms"), static_cast<double>(waitMs)},
+                       {QStringLiteral("attempt"), operation.presentationRecoveryAttempts},
+                       {QStringLiteral("window_visible"), m_dialog->isVisible()},
+                       {QStringLiteral("window_minimized"), m_dialog->isMinimized()},
+                       {QStringLiteral("window_active"),
+                        QApplication::activeWindow() == m_dialog},
+                       {QStringLiteral("window_exposed"),
+                        m_dialog->windowHandle()
+                            ? m_dialog->windowHandle()->isExposed() : false},
+                       {QStringLiteral("renderer_count"), renderers.size()},
+                       {QStringLiteral("visible_renderer_count"), visibleRenderers}});
+
+        if (m_dialog->isMinimized() || !m_dialog->isVisible())
+            m_dialog->showNormal();
+        m_dialog->raise();
+        m_dialog->activateWindow();
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    }
+}
+
+void AutomationController::onStallEvent(quint32 ssrc, const QString& streamType,
+                                        const QString& stage, const QString& eventName,
+                                        double durationMs,
+                                        bool endedBySession)
+{
+    if (m_finished) return;
+    writeRtcEvent(eventName, QStringLiteral("observed"), QString(),
+                  {{QStringLiteral("ssrc"), static_cast<double>(ssrc)},
+                   {QStringLiteral("stream_type"), streamType},
+                   {QStringLiteral("stall_stage"), stage},
+                   {QStringLiteral("direction"), QStringLiteral("receive")},
+                   {QStringLiteral("duration_ms"), durationMs},
+                   {QStringLiteral("ended_by_session"), endedBySession}});
 }
 
 void AutomationController::onReconnectEvent(const QString& state, int attempt,
@@ -631,6 +819,7 @@ void AutomationController::closePendingOperations(const QString& errorCode)
     const auto subscribeKeys = m_subscribeOperations.keys();
     for (quint32 ssrc : subscribeKeys) {
         const PendingMediaOperation operation = m_subscribeOperations.take(ssrc);
+        if (operation.firstRtpObserved) continue;
         writeRtcEvent(QStringLiteral("subscribe_failed"), QStringLiteral("timeout"),
                       operation.operationId,
                       {{QStringLiteral("ssrc"), static_cast<double>(ssrc)},
@@ -657,6 +846,7 @@ void AutomationController::fail(const QString& stage, const QString& reason)
     m_finished = true;
     m_coordTimer.stop();
     m_memberTimer.stop();
+    m_presentationTimer.stop();
     closePendingOperations(QStringLiteral("scenario_failed"));
     if (m_dialog && m_dialog->automationIsRecording()) m_dialog->automationStopRecording();
     if (m_kernel->automationMeetingId() != 0) {
@@ -666,6 +856,7 @@ void AutomationController::fail(const QString& stage, const QString& reason)
         completeLeave();
     }
     StatsCollector::instance()->stop();
+    RtcQosCollector::instance()->stop();
     writeRtcEvent(QStringLiteral("process_ended"), QStringLiteral("failed"), QString(),
                   {{QStringLiteral("error_code"), reason},
                    {QStringLiteral("exit_code"), 1}}, true);
@@ -679,8 +870,10 @@ void AutomationController::finish(int exitCode)
     m_finished = true;
     m_coordTimer.stop();
     m_memberTimer.stop();
+    m_presentationTimer.stop();
     closePendingOperations(QStringLiteral("session_ended_before_completion"));
     StatsCollector::instance()->stop();
+    RtcQosCollector::instance()->stop();
     writeEvent(QStringLiteral("scenario_complete"),
                {{QStringLiteral("exit_code"), exitCode}});
     writeRtcEvent(QStringLiteral("process_ended"),

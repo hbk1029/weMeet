@@ -40,7 +40,7 @@ flowchart LR
 - 2026-10-03 已把当前本地权威源码同步到 `dev` VM 和腾讯云 `staging`；两处都由 systemd 托管，远端仍不作为源码基线。
 - VM 上的 Git 只跟踪旧的 `Net/TCPServer.cpp`，而 `WeMeetServer.pro` 实际编译小写 `Net/tcp_server.cpp`；大部分部署源码、对象和二进制未跟踪，因此远端 Git 状态不能用于判断部署版本。
 - 腾讯云 `staging` 是全新 Ubuntu 22.04.5：从随仓 BCrypt 源码完成 Debug/Release clean build，Release 通过 `0600 server.env` 连接空的 `wechat_db`，TCP 绑定私网 `172.17.0.9:8080`，UDP 监听 `0.0.0.0:8081`；安全组和 UFW 只开放 SSH、TCP 8080、UDP 8081。
-- 最近核验时两处 systemd 都运行 `WeMeetServer 0.1.0 git=4ac615bab453 protocol=1 count=44`。部署状态会变化，联调前仍需重新检查服务、二进制摘要、配置和端口。
+- 2026-10-06 最近核验的 staging 候选为 `WeMeetServer 0.1.0 git=1868bf608f80_dirty protocol=1 count=44`，SHA-256 `56778f3ab73137527c445164ab8dac7fa7625fb1090bfa69e2fecd41c201784d`，systemd PID `874973`、`NRestarts=0`。部署状态会变化，联调前仍需重新检查服务、二进制摘要、配置和端口；`_dirty` 表示它是尚未提交的候选，不是新的冻结基线。
 
 ## 关键链路
 
@@ -48,7 +48,7 @@ flowchart LR
 
 `main()` 配置 OpenGL 与 Qt 后创建 `Kernel`。`Kernel` 强制读取 `applicationDirPath()/server.conf`，创建 `TcpMediator`/`UdpMediator`，再显示登录窗口。构建与启动脚本会把所选配置档复制到可执行文件目录。Qt 信号转为协议结构体，经 `TcpMediator::sendData()` 发送；接收端按 `_DEF_PROTOCOL_BASE` 计算 handler 下标，由 `Kernel::slot_dealData()` 分派。
 
-TCP 连接还承载心跳、断线检测和指数退避重连。断线回调会先退出 `QTcpSocket::disconnected` 信号栈，再复用 socket 建立连接并重发入会请求；只有收到成功入会回复后才把重连记为成功。服务端在 `FEATURE_TCP_REJOIN_TRACKING` 下记录异常断开的会议成员，重加入时把新 socket 重新绑定到原用户并恢复在线状态；专用互斥量串行化旧 socket 的数据库/UDP 清理和新 socket 的成员安装，避免迟到清理删除刚恢复的状态。关闭该开关仍保留旧处理路径。服务端 `Kernel` 是用户、好友和会议信令的业务入口，MySQL 是持久化数据源；客户端模型是服务端状态的界面投影。
+TCP 连接还承载心跳、断线检测和指数退避重连。断线回调会先退出 `QTcpSocket::disconnected` 信号栈，再复用 socket 建立连接并重发入会请求；只有收到成功入会回复后才把重连记为成功。服务端在 `FEATURE_TCP_REJOIN_TRACKING` 下记录异常断开的会议成员，重加入时把新 socket 重新绑定到原用户并恢复在线状态；专用互斥量串行化旧 socket 的数据库/UDP 清理和新 socket 的成员安装，避免迟到清理删除刚恢复的状态。`FEATURE_TCP_REUSE_ADDR` 允许受控重启快速重绑监听端口，`FEATURE_TCP_RECV_STATE_CLEANUP` 在连接关闭和 fd 被复用时清除分帧、发送及读写中的状态，防止新连接继承半包；关闭这些开关仍保留旧路径。服务端 `Kernel` 是用户、好友和会议信令的业务入口，MySQL 是持久化数据源；客户端模型是服务端状态的界面投影。
 
 ### 创建/加入会议
 
@@ -68,17 +68,17 @@ TCP 连接还承载心跳、断线检测和指数退避重连。断线回调会�
 
 `FEATURE_RTC_CAPTURE_PIPELINE_V2` 是当前启用且可一键关闭的采集/接收性能路径。摄像头通过独立 `QThread` 打开 DShow/MJPEG 640×480，驱动缓冲限制为 1；启停只投递到设备线程，避免 `read/release` 阻塞 GUI。Windows 屏幕共享由工作线程使用 GDI `StretchBlt` 直接采集到保持物理宽高比的目标尺寸，高层不超过 1600×1000，低层为一半；非 Windows 和关闭开关时仍保留原 Qt 抓屏路径。抓屏最多保留一个待处理请求，摄像头/屏幕送入 Simulcast 时只保留最新帧，预览降频，因此过载时丢弃陈旧帧而不堆积延迟。
 
-同一开关下，每个 `VideoDecoder` 自有工作线程；`QUdpSocket::readyRead` 在 socket 所在线程直接排空数据报、完成轻量 RTCP/RTP 分类与 FU-A 重组，再把完整 H.264 访问单元投递给解码线程，避免解码阻塞主事件循环。UDP socket 在 bind 后请求 8MiB 收发缓冲并记录操作系统实际值；Windows 当前可获得约 8MiB 接收/64KiB 发送缓冲。视频 RTP 分片进入最多 4096 包的有界队列，以累计时间额度按每 0.5ms 一个 MTU 包、每次最多 2 包消费，约为 22.4Mbps；短暂发送失败保留队首并在下一 tick 重试，音频 RTP 与 RTCP 继续立即发送。该节拍只改变同一 UDP socket 的发送调度，不改变端口、协议或 TCP/UDP 边界。
+同一开关下，每个 `VideoDecoder` 自有工作线程；`QUdpSocket::readyRead` 在 socket 所在线程直接排空数据报、完成轻量 RTCP/RTP 分类与 FU-A 重组，再把完整 H.264 访问单元投递给解码线程，避免解码阻塞主事件循环。`FEATURE_RTC_REORDER_BUFFER` 使用 1200 字节 MTU，并按 `SSRC + RTP timestamp` 最多保留 8 个访问单元的 FU-A 分片，使乱序与 NACK 重传包只有在完整后才交付，关闭开关保留旧的单帧/1400 字节路径。UDP socket 在 bind 后请求 8MiB 收发缓冲并记录操作系统实际值；Windows 当前可获得约 8MiB 接收/64KiB 发送缓冲。视频 RTP 分片进入最多 4096 包的有界队列，以累计时间额度按每 0.5ms 一个 MTU 包、每次最多 2 包消费，约为 22.4Mbps；短暂发送失败保留队首并在下一 tick 重试，音频 RTP 与 RTCP 继续立即发送。解码到 GUI 的队列同样是 latest-frame-wins：`OpenGLRenderer` 只保留最新 YUV，并在 `paintGL()` 已持有正确上下文时上传纹理，避免每个排队帧都做 `makeCurrent/upload/doneCurrent`。这些调度均不改变端口、协议或 TCP/UDP 边界。
 
-服务端 `UDPServer` 先用 `isSubscribed()` 过滤发布者，再根据 RTCP RR 维护的 `ReceiverState` 选择高/低层。`FEATURE_RTC_MEDIA_QUALITY_FIXES` 下，RR report block 按 RFC 3550 从 `+4` 读取 fraction lost、从 `+12` 读取 interarrival jitter，并根据被报告流的音频 48kHz/视频 90kHz 时钟换算为毫秒；选层连续好/坏计数按接收者和被报告 SSRC 分离，只有当前被转发视频层且扩展最高序列号前进的 RR 才是新观测，音频、被抑制层及重复 RR 不推进计数。关闭开关保留旧解析路径。接收端重组后交给按成员创建的 `VideoDecoder`；`OpenGLRenderer` 按 H.264 YUV420P 的 limited-range BT.601 还原 RGB，避免把 16–235 当 0–255 造成固定色阶损失。`FEATURE_LAST_N` 在 `WeMeetClient.pro` 启用，只保留活跃/固定成员的解码器，冻结者保留最后一帧。
+服务端 `UDPServer` 先用 `isSubscribed()` 过滤发布者，再根据 RTCP RR 维护的 `ReceiverState` 选择高/低层。`FEATURE_RTC_MEDIA_QUALITY_FIXES` 下，RR report block 按 RFC 3550 从 `+4` 读取 fraction lost、从 `+12` 读取 interarrival jitter，并根据被报告流的音频 48kHz/视频 90kHz 时钟换算为毫秒；选层连续好/坏计数按接收者和被报告 SSRC 分离，只有当前被转发视频层且扩展最高序列号前进的 RR 才是新观测，音频、被抑制层及重复 RR 不推进计数。`FEATURE_INDEPENDENT_SIMULCAST_LAYERS` 再把摄像头与屏幕的目标层及好/坏计数分离，某一路弱网不再把另一路一起降层；关闭开关保留共享目标层。接收端重组后交给按成员创建的 `VideoDecoder`；`OpenGLRenderer` 按 H.264 YUV420P 的 limited-range BT.601 还原 RGB，避免把 16–235 当 0–255 造成固定色阶损失。`FEATURE_LAST_N` 在 `WeMeetClient.pro` 启用，只保留活跃/固定成员的解码器，冻结者保留最后一帧。
 
 RTCP 统计驱动码率/选层；`RtpPacketer::isRtcp()` 按 RTP 版本和原始 PT 200–204 分类，`RtpRetrans` 检测视频序列缺口并发 NACK，重试失败可升级为 TCP IDR 请求。质量修复开关启用时，音频 SSRC 仍发送 SR 但不参与视频码率调节，每份 RR 反馈最多产生一次 AIMD 决策，低/高层 SSRC 修改对应编码层；两人会议的编码器初值、成员策略和 RTCP 基准统一为摄像头 500kbps/7Mbps、屏幕 1Mbps/6Mbps。
 
-`AVSyncer` 对摄像头和屏幕分别使用 200ms、250ms 介入窗口，当前主要根据音频播放位置和 `captureMs` 决定渲染、暂存或丢弃。v2 对连续丢帧触发的 IDR 请求按发布者标识和摄像头/屏幕类型分开设置 2 秒冷却，避免摄像头重启时同时形成 IDR 风暴。同步器支持音视频 SSRC 的 RTCP/NTP 映射，但会议侧创建同步器时仍把发布者音频 SSRC 传入视频参数，没有传入真实视频 SSRC，因此完整时钟映射仍是部分接入。
+`AVSyncer` 对摄像头和屏幕分别使用 200ms、250ms 介入窗口，会议侧已经把真实摄像头/屏幕 SSRC 传入同步器和 IDR 冷却键。协议中的音频、摄像头和屏幕 `captureMs` 都来自同一发布者会话 `QElapsedTimer`，所以 `FEATURE_RTCP_TIMING_FIXES` 下以音频播放 `captureMs` 为主时钟直接比较同域视频 `captureMs`；当前 SR 把“发送 SR 时的 NTP”与“最近一个 RTP timestamp”配对，不能用各流 SR 到达时间重映射已经同域的相对时钟。RTCP 仍用于丢包、RTT、Jitter 和选层。连续超窗校正最多 500ms，仍无法收敛时对该视频 SSRC 暂时绕过同步以保持画面活性，偏移回到窗口后自动恢复；关闭开关保留旧映射路径。连续丢帧触发的 IDR 请求按真实视频 SSRC 与媒体类型分别设置 2 秒冷却。
 
 ### 录制
 
-`MediaRecorder` 在独立 `QThread` 中把混合 PCM 编为 AAC、合成画面编为 H.264。音频 PTS 按每帧 1024 samples 单调累加，视频 PTS 对换算后的会议时间戳强制单调递增，避免复用 MP4 时出现倒退 DTS。录制文件入口由 `MeetingDialog` 管理。
+`MediaRecorder` 在独立 `QThread` 中把混合 PCM 编为 AAC、合成画面编为 H.264。`MeetingDialog` 只按有界频率提交最新屏幕/摄像头快照和布局元数据；`FEATURE_RTC_CAPTURE_PIPELINE_V2` 下 recorder 至多保留一个待执行合成任务，后续布局覆盖为最新值，画布缩放、拼接与编码均在 recorder 线程执行，不再阻塞 GUI 或积累无界 1280×720 图像。关闭开关仍保留旧排队路径。音频 PTS 按每帧 1024 samples 单调累加，视频 PTS 对换算后的会议时间戳强制单调递增，避免复用 MP4 时出现倒退 DTS。录制文件入口仍由 `MeetingDialog` 管理。
 
 ### 配置、凭据与产物身份
 
@@ -90,9 +90,9 @@ RTCP 统计驱动码率/选层；`RtpPacketer::isRtcp()` 按 RTP 版本和原始
 
 `FEATURE_TEST_AUTOMATION` 只由 `scripts/build-client.ps1 -TestAutomation` 启用，产物与普通 Release 分目录；同一 qmake 配置同时启用 `FEATURE_RTC_TEST_TELEMETRY`。`AutomationController` 调用 `Kernel` 和 `MeetingDialog` 的正式登录、建会、入会及媒体启停路径，测试薄接口只暴露状态和确定性输出位置。`RtcTestContext` 为每个进程维护 run/session/operation/room/user/SSRC 等公共字段，`RtcEventWriter` 通过异步有界队列写 JSONL，并在写线程内逐条刷新低频生命周期事件，避免进程异常时丢失最后证据；发布和订阅的完成点来自 `Kernel` 的实际首个 RTP 发送成功与已注册远端 SSRC 的首包回调，不以 UI 状态冒充媒体成功。队列满时普通事件可丢弃并产生累计 `telemetry_queue_drop`，关键生命周期事件优先保留。
 
-Hardware 模式使用真实设备；Synthetic 模式用定时器产生 48 kHz PCM、摄像头 QImage 和屏幕测试图，但仍经过正式 Opus、Simulcast/H.264、RTP/RTCP、接收解码和录制链路。`synthetic_reconnect` 在同一正式链路中注入受控 TCP 断开，检查客户端重连操作、服务端成员关联、离房和三类 UDP 媒体恢复。Host/Guest 用协调 JSON 传递会议号，以 JSONL 记录业务事件和逐秒媒体计数；PowerShell 检查进程、systemd 与监听端口，Python 验证事件字段/生命周期、连续收发窗口、摄像头恢复、错误日志及 MP4 轨道。服务端仅在 `CONFIG+=rtc_test_telemetry` 时编译 `WeMeetServer/Telemetry`，向 journal 输出单次原子写入的 `[rtc-event]` JSON；编排器按独占运行时间窗补充 `test_run_id`，不改业务协议。账号密码仅从进程环境读取，不写入事件或报告。`test/run_regression.ps1` 将协议/信令、真实设备媒体和合成媒体分为 Fast、Media、Full 三层。
+Hardware 模式使用真实设备；Synthetic 模式用定时器产生 48 kHz PCM、摄像头 QImage 和屏幕测试图，但仍经过正式 Opus、Simulcast/H.264、RTP/RTCP、接收解码和录制链路。`synthetic_reconnect` 在同一正式链路中注入受控 TCP 断开，检查客户端重连操作、服务端成员关联、离房和三类 UDP 媒体恢复；`rtc_baseline_10m` 固定媒体 10 分钟并录制一分钟。Host/Guest 用协调 JSON 传递会议号，以 JSONL 记录业务事件和逐秒媒体计数；PowerShell 检查进程、systemd 与监听端口，Python 验证事件字段/生命周期、连续收发窗口、摄像头恢复、错误日志及 MP4 轨道。Windows 会停止为最小化或未暴露窗口调度 `QOpenGLWidget::paintGL()`，因此 TestAutomation 的 Guest 在整场运行中守护顶层窗口呈现条件并记录恢复事件；普通客户端不含该行为。服务端仅在 `CONFIG+=rtc_test_telemetry` 时编译 `WeMeetServer/Telemetry`，向 journal 输出单次原子写入的 `[rtc-event]` JSON；编排器按独占运行时间窗补充 `test_run_id`，不改业务协议。账号密码仅从进程环境读取，不写入事件或报告。`test/run_regression.ps1` 将协议/信令、真实设备媒体和合成媒体分为 Fast、Media、Full 三层。
 
-TestAutomation qmake 变体还单独启用 `FEATURE_RTC_MEDIA_QUALITY_ANALYSIS`。`StatsCollector` 对 Synthetic 和 Hardware 的每一个发送采集时间戳、每一个接收解码到达时间及分辨率写轻量时间线，图像本身最多每秒保存一份无损样本；接收 YUV→RGB、PNG 编码和写入由专用 `QThread` 顺序执行，停止时用 FIFO barrier 等待队列清空，因此观测不会在 GUI/解码路径制造周期性停顿，也不会丢失尾部样本。`test/media_quality.py` 用同一采集时间戳配对参考/解码帧，输出高层分辨率率、原始及固定色偏补偿 PSNR、SSIM、边缘保真、重复样本，并分别计算发送采集端和接收解码端的有效 FPS、P95/最大帧间隔和 500ms 冻结；两端任一门禁失败都会使报告失败。`assert_media_smoke.py` 把这些结果纳入同一 PASS/FAIL 报告。普通 Debug/Release 不编译该采样路径。
+TestAutomation qmake 变体还单独启用 `FEATURE_RTC_MEDIA_QUALITY_ANALYSIS` 和 `FEATURE_RTC_QOS_TELEMETRY`。`StatsCollector` 对 Synthetic 和 Hardware 的每一个发送采集时间戳、每一个接收解码到达时间及分辨率写轻量时间线，图像本身最多每秒保存一份无损样本；接收 YUV→RGB、PNG 编码和写入由专用 `QThread` 顺序执行，停止时用 FIFO barrier 等待队列清空，因此观测不会在 GUI/解码路径制造周期性停顿，也不会丢失尾部样本。`RtcQosCollector` 在媒体线程只更新有界内存计数，按 `SSRC + direction` 输出归一化 QoS、首组帧/解码/渲染和卡顿事件，未采集字段保持 `null + missing`。`test/media_quality.py` 用同一采集时间戳配对参考/解码帧，输出高层分辨率率、原始及固定色偏补偿 PSNR、SSIM、边缘保真、重复样本，并分别计算发送采集端和接收解码端的有效 FPS、P95/最大帧间隔和 500ms 冻结；两端任一门禁失败都会使报告失败。`test/report/build_report.py` 聚合 JSONL 与进程资源，生成 `summary.json`、`metrics.csv`、离线 `report.html` 和最多 200 条最坏 Bad Case；manifest 固化客户端/服务端版本、PID、路径、大小和 SHA-256。普通 Debug/Release 不编译这些采样路径。
 
 Fast 中的 `test/audio_dsp_test.pro` 是独立原生测试目标，直接编译生产 `audio/audio_dsp.cpp` 并链接客户端同一 `libspeexdsp.dll`。它按正式 48kHz、960 样本帧驱动 `pushPlayback/processCapture`，用确定性远端参考、两帧声卡延迟、短房间冲激响应和独立双讲近端信号测量 ERLE、对齐后的近端相关度/增益及处理延迟。该层验证 AEC 算法、播放参考队列和构建依赖，不经过 Synthetic 客户端（该模式有意跳过设备 DSP），也不替代最终物理声学路径确认。
 

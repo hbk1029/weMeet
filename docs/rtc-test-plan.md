@@ -1,24 +1,24 @@
 # WeMeet RTC 测试体系实施计划
 
-状态：RTC-T0、RTC-T1 已完成；RTC-T2～T3 尚未开始
+状态：RTC-T0～T3 与 RTC-T9a 已完成；RTC-T4～T9 待推进
 
-更新时间：2026-10-03
+更新时间：2026-10-06
 
 本文是 RTC 测试体系的实施顺序、阶段边界、产物和验收条件的权威来源。指标、公式、字段和阈值以 `rtc-metrics-definition.md` 为准；当前实现与部署状态仍以 `STATUS.md` 和源码为准。
 
 ## 当前基线
 
-仓库已经具备 `FEATURE_TEST_AUTOMATION` 隔离的测试客户端、双进程 PowerShell 编排、Hardware/Synthetic 媒体源、JSONL 事件与逐秒聚合统计、MP4/日志/服务稳定性断言，以及 Fast/Media/Full 统一入口。2026-10-03 留存的 Fast、Hardware、Synthetic 运行均为 PASS；P0 后续又把确定性视频质量与生产 AudioDsp/SpeexDSP AEC 门禁接入现有入口。
+仓库已经具备 `FEATURE_TEST_AUTOMATION` 隔离的测试客户端、双进程 PowerShell 编排、Hardware/Synthetic 媒体源、统一事件上下文、逐 SSRC QoS/首帧/卡顿 JSONL、进程资源、MP4/日志/服务稳定性断言、JSON/CSV/离线 HTML/manifest，以及 Fast/Media/Full 统一入口。2026-10-06 的最终 Fast 和 10 分钟 RTC Baseline Synthetic 均为 PASS；P0 的确定性视频质量、生产 AudioDsp/SpeexDSP AEC 与物理声学门禁继续保留。
 
-现有能力证明登录、会议控制、正式编解码、RTP/RTCP over UDP、远端解码和录制链路能够自动执行，但还不能形成按 `test_run_id/room_id/session_id/user_id/ssrc` 归因的首帧、QoS、卡顿、资源、质量和分位数准出。
+现有最小闭环已经能按 `test_run_id/room_id/session_id/user_id/ssrc` 归因登录、会议控制、正式编解码、RTP/RTCP over UDP、首帧、QoS、卡顿、进程资源、远端呈现和录制，并形成分位数准出。尚未完成的是标准媒体 dump、完整音视频质量、精确跨机器延迟、UDP netem、Headless 多人压力和 30～60 分钟长稳。
 
 源码与原始需求存在以下差异，后续计划以源码为准：
 
 - SFU 已按订阅过滤并根据 RTCP 状态选择 Simulcast 层，不是无条件全转发。
-- 当前 `VideoDecoder` 没有为每个用户移入独立解码线程。
+- 当前每个 `VideoDecoder` 已有独立工作线程，GUI 只保留最新待呈现 YUV 帧并在 `paintGL()` 上传。
 - 当前 RTCP 核心实现 SR/RR；恢复路径是 NACK 加自定义 TCP IDR 请求，标准 RTCP PLI 尚未实现。
 - 音频播放使用有界 FIFO，不是按 RTP 序号重排的完整 Jitter Buffer。
-- `StatsCollector` 只提供进程级聚合计数，摄像头发送 FPS 会叠加两个 Simulcast 层，不能直接当作采集 FPS。
+- `StatsCollector` 仍负责业务媒体和质量时间线；新增 `RtcQosCollector` 负责按 SSRC/方向的测试 QoS。两者口径不能混用，Synthetic/Hardware 的采集 FPS 仍以独立采集时间线为准。
 
 ## 范围与原则
 
@@ -147,7 +147,7 @@ test/artifacts/rtc/<test_run_id>/
 
 ### RTC-T2：每 SSRC QoS 快照
 
-状态：未开始；依赖 RTC-T1。
+状态：已完成；2026-10-06 通过最终 Fast、短基线和 10 分钟 staging 基线。
 
 计划文件：
 
@@ -164,11 +164,13 @@ test/artifacts/rtc/<test_run_id>/
 
 验证：确定性输入下逐秒统计能按五个 SSRC 分离；聚合前后包数和字节数可核对；缺失指标为 `null`；遥测关闭时现有 RTP/RTCP 行为不变。
 
+当前证据：`RtcQosCollector` 在媒体线程只更新有界内存状态，按真实 `delta_seconds` 输出 `qos.jsonl`；RR 的 RTT/Jitter 使用正确单位，Simulcast 被抑制层不会被误算为丢包或卡顿。最新最终 `20261006-144054-1fecba68` 中网络丢包 P95=0、RTT P95=243.027ms、Jitter P95=17.311ms，未实现字段保持缺失；普通 staging Release 的编译参数不含 QoS 宏。
+
 回滚：关闭遥测 flag，仅停用导出和新增计数，不移除现有 RTCP、自适应或重传路径。
 
 ### RTC-T3：首帧和卡顿
 
-状态：未开始；依赖 RTC-T2。
+状态：已完成；真实呈现点和有效播放区间已纳入硬门禁。
 
 计划文件：
 
@@ -182,11 +184,13 @@ test/artifacts/rtc/<test_run_id>/
 
 验证：合成场景能产生可预测的启停和卡顿；所有 begin 样本恰好结束一次；超时进入分母并保留错误码。
 
+当前证据：首 RTP、组帧、解码、渲染分别记录；音频播放、视频解码和 `paintGL()` 呈现使用独立状态机，Simulcast 层切换会取消被抑制层状态。最终 10 分钟首 RTP→首渲染 P95 为音频 35ms、摄像头 25ms、屏幕 12ms，最大超容忍卡顿 480.337ms（门槛 2000ms）。Windows 最小化造成的非呈现被明确识别为测试窗口条件，并由仅测试构建的整场可见性守护恢复，不降低门槛。
+
 回滚：关闭卡顿与首帧采集，不改变播放、解码、AVSync 和 Last-N 决策。
 
 ### RTC-T9a：两客户端 MVP 报告与准出
 
-状态：未开始；依赖 RTC-T3。该阶段提前闭合最小价值，不等待全部高级能力。
+状态：已完成；依赖 RTC-T3 的最小价值已闭合，不等待全部高级能力。
 
 计划文件：
 
@@ -197,6 +201,8 @@ test/artifacts/rtc/<test_run_id>/
 - 新增 `test/scenarios/rtc_baseline_10m.json`
 
 完成条件：两个客户端固定媒体运行 10 分钟，输出首帧、码率、丢包、RTT、Jitter、FPS、卡顿、CPU、内存、日志、`summary.json`、`metrics.csv` 和离线 `report.html`；缺失指标导致 `NOT_EVALUATED`，硬门槛失败导致 `FAIL`。
+
+当前证据：`test/artifacts/media-smoke/20261006-144054-1fecba68` 运行 601.728 秒，基础媒体与全部 10 项 RTC 硬门槛 PASS；59.99 秒 H.264+AAC 录制、最多 200 条最坏 Bad Case、客户端/服务端版本与 SHA-256、服务前后 PID/重启计数均在 manifest 中可回查。该结果不替代 RTC-T9 的 30～60 分钟趋势、多人和 churn，也不替代 P1 两个不同网络客户端验收。
 
 ### RTC-T4：标准媒体输入与接收端证据
 

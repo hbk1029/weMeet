@@ -80,6 +80,15 @@ int TCPServer::net_listen_create(const std::string& ip, unsigned short port)
         perror("socket call error");
         return -1;
     }
+#ifdef FEATURE_TCP_REUSE_ADDR
+    int reuse = 1;
+    if (setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR,
+                   &reuse, sizeof(reuse)) == -1) {
+        perror("setsockopt SO_REUSEADDR error");
+        close(listen_fd);
+        return -1;
+    }
+#endif
     sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
@@ -88,11 +97,13 @@ int TCPServer::net_listen_create(const std::string& ip, unsigned short port)
     int err = bind(listen_fd, (sockaddr*)&server_addr, sizeof(server_addr));
     if(-1 == err) {
         perror("bind call error");
+        close(listen_fd);
         return -1;
     }
     err = listen(listen_fd, _DEF_TCP_LISTEN_MAX);
     if(-1 == err) {
         perror("listen call error");
+        close(listen_fd);
         return -1;
     }
     return listen_fd;
@@ -153,6 +164,28 @@ int TCPServer::handle_accept()
         return -1;
     }
     fcntl(client_fd, F_SETFL, O_NONBLOCK);
+#ifdef FEATURE_TCP_RECV_STATE_CLEANUP
+    // File descriptors are reused aggressively. A peer that disconnects in
+    // the middle of a framed packet can otherwise leave expect_len/buffer
+    // state behind and make the next connection on the same fd appear alive
+    // while none of its requests are dispatched. Never recycle a descriptor
+    // while an old worker still owns it: that worker could otherwise operate
+    // on the newly accepted socket after the kernel reuses the integer fd.
+    {
+        lock_guard<mutex> lock(m_lock);
+        if (m_readingFds.find(client_fd) != m_readingFds.end()
+                || m_sendingFds.find(client_fd) != m_sendingFds.end()) {
+            fprintf(stderr,
+                    "[TCPServer] reject fd=%d reuse while old I/O task is active\n",
+                    client_fd);
+            close(client_fd);
+            return -1;
+        }
+        m_recvLen.erase(client_fd);
+        m_recvBuf.erase(client_fd);
+        m_sendBuf.erase(client_fd);
+    }
+#endif
     char client_ip[_DEF_IP_SIZE] = "";
     printf("connect %s success\n", inet_ntop(AF_INET, &client_addr.sin_addr, client_ip, _DEF_IP_SIZE));
     struct epoll_event ev;
@@ -235,8 +268,8 @@ void TCPServer::deal_send(int sockfd, int epfd)
                 m_sendingFds.erase(sockfd);
             }
             m_disCallback(sockfd);
-            close(sockfd);
             epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
+            close(sockfd);
             return;
         }
         else {
@@ -254,8 +287,8 @@ void TCPServer::deal_send(int sockfd, int epfd)
                     m_sendingFds.erase(sockfd);
                 }
                 m_disCallback(sockfd);
-                close(sockfd);
                 epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
+                close(sockfd);
                 return;
             }
         }
@@ -279,9 +312,13 @@ void TCPServer::deal_recv(int sockfd, int epfd)
                 lock_guard<mutex> lock(m_lock);
                 m_sendBuf.erase(sockfd);
                 m_readingFds.erase(sockfd);
+#ifdef FEATURE_TCP_RECV_STATE_CLEANUP
+                m_recvLen.erase(sockfd);
+                m_recvBuf.erase(sockfd);
+#endif
             }
-            close(sockfd);
             epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
+            close(sockfd);
             return;
         }
         else {
@@ -300,9 +337,13 @@ void TCPServer::deal_recv(int sockfd, int epfd)
                     lock_guard<mutex> lock(m_lock);
                     m_sendBuf.erase(sockfd);
                     m_readingFds.erase(sockfd);
+#ifdef FEATURE_TCP_RECV_STATE_CLEANUP
+                    m_recvLen.erase(sockfd);
+                    m_recvBuf.erase(sockfd);
+#endif
                 }
-                close(sockfd);
                 epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
+                close(sockfd);
                 return;
             }
         }
@@ -322,8 +363,8 @@ void TCPServer::deal_recv(int sockfd, int epfd)
                         m_readingFds.erase(sockfd);
                     }
                     m_disCallback(sockfd);
-                    close(sockfd);
                     epoll_ctl(epfd, EPOLL_CTL_DEL, sockfd, nullptr);
+                    close(sockfd);
                     return;
                 }
                 expect_len = pack_len;

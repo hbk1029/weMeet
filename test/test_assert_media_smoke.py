@@ -43,7 +43,8 @@ class AudioMuteReportTests(unittest.TestCase):
             self.stats("rx_pkts"),
         )
         self.assertEqual("PASS", report.result)
-        self.assertEqual(3, report.checks[0]["details"]["receiver_silence"]["zero_count"])
+        self.assertEqual(2, report.checks[0]["details"]["receiver_silence"]["zero_count"])
+        self.assertEqual(2.0, report.checks[0]["details"]["receiver_grace_seconds"])
 
     def test_audio_mute_and_restart_fails_when_receiver_keeps_getting_packets(self) -> None:
         report = Report()

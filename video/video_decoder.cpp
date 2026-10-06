@@ -2,6 +2,9 @@
 #include "tracelog.h"
 #include <QDebug>
 #include <cstring>
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+#include "../telemetry/rtc_qos_collector.h"
+#endif
 
 VideoDecoder::VideoDecoder(QObject *parent) : QObject(parent) {}
 
@@ -64,17 +67,18 @@ void VideoDecoder::destroyCodec()
     }
 }
 
-void VideoDecoder::submitDecode(const QByteArray& data, qint64 captureMs)
+void VideoDecoder::submitDecode(const QByteArray& data, qint64 captureMs,
+                                unsigned int ssrc)
 {
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
     if (m_pDecodeThread && QThread::currentThread() != thread()) {
-        QMetaObject::invokeMethod(this, [this, data, captureMs]() {
-            slot_decode(data, captureMs);
+        QMetaObject::invokeMethod(this, [this, data, captureMs, ssrc]() {
+            slot_decode(data, captureMs, ssrc);
         }, Qt::QueuedConnection);
         return;
     }
 #endif
-    slot_decode(data, captureMs);
+    slot_decode(data, captureMs, ssrc);
 }
 
 // 检查 H.264 Annex B 数据是否包含 IDR NAL (type=5)
@@ -122,7 +126,8 @@ static YuvFrame extractYuv(AVFrame* frm)
     return yuv;
 }
 
-void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
+void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs,
+                               unsigned int ssrc)
 {
     if (!m_pDecoder || !m_pFrame) return;
 
@@ -138,6 +143,9 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
             skipCount = 0;
             TRACE("VIDEODEC got first IDR after %d skips, len=%d", skipCount, data.size());
         } else {
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+            RtcQosCollector::instance()->recordDecoderDrop(ssrc);
+#endif
             if (++skipCount <= 5 || skipCount % 100 == 0)
                 TRACE("VIDEODEC wait-IDR skip #%d len=%d", skipCount, data.size());
             return;
@@ -157,6 +165,9 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
             m_lastWallMs = 0;
         } else {
             m_catchUpDropCount++;
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+            RtcQosCollector::instance()->recordDecoderDrop(ssrc);
+#endif
             if (m_catchUpDropCount <= 5 || m_catchUpDropCount % 30 == 0)
                 TRACE("VIDEODEC catch-up drop #%d capMs=%lld", m_catchUpDropCount, captureMs);
             return;
@@ -167,6 +178,9 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
         if (capDelta - wallDelta > CATCHUP_LAG_MS) {
             m_catchUp = true;
             m_catchUpDropCount = 0;
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+            RtcQosCollector::instance()->recordDecoderDrop(ssrc);
+#endif
             TRACE("VIDEODEC catch-up START: capDelta=%lld wallDelta=%lld lag=%lldms",
                   capDelta, wallDelta, capDelta - wallDelta);
             return;
@@ -175,11 +189,17 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
 
     // ── 第三步：正常解码（YUV 直出，无颜色转换）──
     m_pendingCaptureMs = captureMs;
+    m_pendingSsrc = ssrc;
 
     AVPacket pkt = {};
     pkt.data = (uint8_t*)data.constData();
     pkt.size = data.size();
-    if (avcodec_send_packet(m_pDecoder, &pkt) < 0) return;
+    if (avcodec_send_packet(m_pDecoder, &pkt) < 0) {
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordDecoderDrop(ssrc);
+#endif
+        return;
+    }
 
     bool gotFrame = false;
     while (true) {
@@ -190,12 +210,19 @@ void VideoDecoder::slot_decode(const QByteArray& data, qint64 captureMs)
             if (++diagCount <= 3)
                 TRACE("VIDEODEC YUV direct: %dx%d Y=%d U=%d V=%d",
                       w, h, w*h, (w/2)*(h/2), (w/2)*(h/2));
-            Q_EMIT sig_decodedData(extractYuv(m_pFrame), w, h, m_pendingCaptureMs);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+            RtcQosCollector::instance()->recordFrameDecoded(m_pendingSsrc);
+#endif
+            Q_EMIT sig_decodedData(extractYuv(m_pFrame), w, h,
+                                   m_pendingCaptureMs, m_pendingSsrc);
             av_frame_unref(m_pFrame);
             gotFrame = true;
         } else if (ret == AVERROR(EAGAIN)) {
             break;
         } else {
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+            RtcQosCollector::instance()->recordDecoderDrop(ssrc);
+#endif
             return;
         }
     }

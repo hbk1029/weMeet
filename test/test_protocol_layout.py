@@ -8,6 +8,12 @@ import weemeet_proto as proto
 
 
 class MeetingProtocolLayoutTest(unittest.TestCase):
+    def test_register_request_includes_struct_tail_padding(self):
+        packet = proto.pack_register_rq("name", "13800000000", "password")
+        self.assertEqual(len(packet), 96)
+        self.assertEqual(len(packet), proto.SIZES[proto.REGISTER_RQ])
+        self.assertEqual(packet[94:96], b"\x00\x00")
+
     def test_rtcp_receiver_report_uses_rfc3550_offsets(self):
         packet = bytearray(32)
         packet[0] = 0x81

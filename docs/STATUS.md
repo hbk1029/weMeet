@@ -1,10 +1,10 @@
 # WeMeet 当前状态
 
-更新时间：2026-10-05
+更新时间：2026-10-06
 
 ## 当前阶段
 
-项目仍处于工程化路线的 **P0：冻结当前可运行基线**。客观画质/卡顿、静音恢复、录制、软件 AEC、物理声学闭环、最终 Full 回归、单次原子 Git 冻结以及 `dev` 提交态重建/同步均已完成；P0 现在只剩恢复 staging SSH 授权并同步最终提交。P1 腾讯云 `staging` 环境已经准备并通过公网端口与信令冒烟，但在 P0 完成最终云端同步前不进入跨网络媒体与 30 分钟长稳验收。当前分支为 `master`，P0 基线是当前 HEAD，工作树应保持干净。
+工程化路线的 **P0：冻结当前可运行基线已完成**。客观画质/卡顿、静音恢复、录制、软件 AEC、物理声学闭环、最终 Full 回归、单次原子 Git 冻结，以及最终提交在 `dev`、`staging` 的重建和同步均已通过。下一阶段是 P1 公网最小闭环；腾讯云环境已经准备并通过公网 TCP/UDP 探测，但两个不同网络的 Windows 客户端媒体主流程与 30 分钟长稳尚未开始正式验收。当前分支为 `master`、HEAD 为 `1868bf608f80`；工作树包含尚未提交的 RTC-T2/T3/T9a 与发布稳定性候选，未经用户确认不提交。
 
 当前产品范围包括注册登录、好友与私聊、会议创建/加入/退出/结束、会议聊天、主持人控制、双向音频、摄像头、屏幕共享、Last-N、弱网恢复和本地 MP4 录制。ASR、字幕和自动纪要已从源码、协议、模型及运行库中删除。TCP 仅承载信令，音频、视频和屏幕共享固定使用 RTP/RTCP over UDP；两端协议计数均为 44。
 
@@ -52,6 +52,20 @@
 - 冻结前文件清单和完整 diff 已审阅，并按用户确认形成单次原子提交：共 129 个路径，其中 8 个为已确认的 ASR 源码/旧设计文档删除；未发现私钥或长期真实密码。测试生成的 `test/__pycache__/weemeet_proto.cpython-314.pyc` 已恢复，没有进入提交。
 - 本轮运行了云端服务端依赖安装、Debug/Release 构建、systemd 重启、公网 TCP/UDP 与双账号信令冒烟，并重新完成 Windows staging Release clean build 和双实例启动。2026-10-04 用户已反馈一轮人工媒体质量结果，详见下节。
 
+## 2026-10-06 RTC-T2/T3/T9a 与 staging 自动预验收
+
+- RTC-T2 已形成测试构建专用的 `RtcQosCollector`：按 `SSRC + direction` 输出逐窗 RTP 包/字节/码率、网络丢包、RTT、Jitter、乱序/重复、NACK/重传/IDR、编解码/渲染 FPS、音频 FIFO、队列与解码丢弃。尚未实现的 PLI、完整 Jitter Buffer、SFU 下行队列等字段保持 `null + missing`，不写成 `0`。普通 Release 不编译该采集器。
+- RTC-T3 已闭合首 RTP、首组帧、首解码、首渲染以及音频播放、视频解码、视频呈现卡顿事件；Simulcast 层切换会取消被抑制层的卡顿状态，主动停播与会话结束按有效播放区间闭合。测试窗口最小化会使 Windows 停止调度 `QOpenGLWidget::paintGL()`，TestAutomation 现会持续检查接收窗口的 `visible/minimized/exposed` 状态并恢复；该守护不进入普通客户端。
+- 接收低延迟路径继续使用 `FEATURE_RTC_CAPTURE_PIPELINE_V2`：解码线程只把最新 YUV 帧交给 GUI，OpenGL 纹理上传发生在已有上下文的 `paintGL()`；录制合成从 GUI 定时器移到 recorder 线程，并采用至多一个待执行合成任务、布局快照 latest-frame-wins，编码变慢时不积累无界 1280×720 图像。AVSync 调用点已传入真实视频 SSRC，并在 `FEATURE_RTCP_TIMING_FIXES` 下直接比较同一发送端会议采集时钟的音频/视频 `captureMs`；连续校正最多 500ms，无法收敛时优先恢复视频活性，关闭开关仍保留旧路径。
+- 最新 staging 短基线 `test/artifacts/media-smoke/20261006-150147-2b841edd/report.md` 为 PASS：新录制队列下摄像头和屏幕清晰度/流畅度、音频静音恢复及 H.264 + AAC 录制全部通过，服务状态前后稳定；该轮还端到端验证了 profile 与产物三行配置核对、动态端口监听检查及 manifest 实际端点/端口写入。此前 `20261006-132342-2d945ed5` 的 73.182 秒呈现停顿和中止的 `20261006-135655-421d3e7f` 均被证据定位为测试接收窗口最小化/未暴露，而不是 RTP、组帧或解码中断；没有降低 2 秒硬门槛。
+- RTC-T9a 最新最终报告 `test/artifacts/media-smoke/20261006-144054-1fecba68/report.html` / `summary.json` / `metrics.csv` 为 PASS：持续 601.728 秒；音频/摄像头/屏幕连续媒体窗为 601/596/591（接收 600/595/590）；首 RTP 到首渲染 P95 为 65/29/12ms；网络丢包 P95 为 0，RTT P95 243.027ms，Jitter P95 17.311ms，最大卡顿 91.763ms，CPU 峰值 4.111%，两端最坏首尾 RSS 增长 221,921,280 字节，均通过配置硬门槛。59.99 秒录制为 H.264 + AAC；测试客户端 SHA-256 为 `ed86b62855b01e1ac1963b1f5a81d7cd7486c467548a149f4360ff4326d63df5`。服务 PID `874973`、`NRestarts=0`、版本和 SHA-256 `56778f3ab73137527c445164ab8dac7fa7625fb1090bfa69e2fecd41c201784d` 前后不变。
+- 该 RSS 数值从两个进程刚创建、尚未初始化的 4,227,072 字节样本开始计算，因此是保守的生命周期首尾差，不等同于 10 分钟线性泄漏；Host 峰值 284,327,936 字节、结束后回落到 119,144,448 字节，Guest 峰值 237,207,552 字节、结束时 226,148,352 字节。完整 30～60 分钟趋势仍属于 RTC-T9/P1 后续长稳，不能由本轮 10 分钟替代。
+- 最新 Fast 报告 `test/artifacts/regression/20261006-151819-4040bfaf/summary.md` 为 PASS：29 项 Python、5 项协议布局、生产 C++ RTP/RTCP、生产 AudioDsp/SpeexDSP、双账号公网业务冒烟和 32 轮 TCP 连接复用全部通过；一次性账号、会议和成员数据已清零。提交前的本地权威服务端源码还在 staging `/tmp` 隔离目录完成普通 Release clean build，版本标记为 `precommit_review`，SHA-256 为 `6c3059257e15c6eec41efcb7275d0e9e87ef60022998cd995c1a0923f3171624`；该隔离产物未替换常驻服务。
+- 最新 T9a 的 `config.json`、`manifest.json`、`summary.json` 以及 Host/Guest 的全部事件和 QoS JSONL 共 11,521 个文档，已逐个通过仓库内 Draft 2020-12 schema 校验；缺少任一角色资源历史时，RSS 增长与稳定时长门禁会保持 `NOT_EVALUATED`，对应正反单元测试已进入 Fast。
+- P2 预备性加固已在 feature flag 下实现：TCP listener 可启用 `SO_REUSEADDR`，连接关闭和 fd 复用时清理分帧/发送状态；摄像头与屏幕按各自 RTCP 状态独立选 Simulcast 层；RTP 默认 MTU 降到 1200，并用每 SSRC、每 timestamp 的有界 FU-A 乱序重组。staging 候选已完成普通/遥测服务端 clean build、部署备份和上述 32 轮连接复用验证，但自动发布、健康检查、备份恢复和上一版本回滚尚未整套实测，因此 P2 仍不能标为完成。
+- 自动运行累计产生的 54 个 `codexrtc_` staging 用户和 27 个测试会议均已清理；后续各批按测试事件关联出的精确用户 ID、会议 ID 和会议号先只读核验，再在各自事务中删除，用户、会议和成员剩余均为 0。`server.env` 仍为 `0600`，清理前后服务 PID/重启计数不变；所有账号密码仅存在于测试进程环境。
+- 本轮是同一台 Windows 主机的两个客户端连接公网 staging SFU，只完成 staging 自动预验收和 RTC-T9a 最小门禁；它不冒充 P1 的两个不同网络客户端，也不替代 30 分钟长稳和真实跨网络主观音视频确认。
+
 ## 2026-10-04 人工媒体质量结果
 
 | 检查项 | 结果 | 用户观察 |
@@ -97,31 +111,32 @@
 - 最终 Full 报告 `test/artifacts/regression/20261005-145342-28c2b77c/summary.md` 为 PASS；其中 Hardware `20261005-145401-d1cca993` 与 Synthetic `20261005-145525-117acd58` 均通过清晰度、双端真实帧间隔、冻结、静音恢复、摄像头恢复和 H.264 + AAC 录制门禁。最终运行使用随机一次性账号，清理结果为 `P0_EPHEMERAL_ACCOUNTS=CLEANED`。
 - Git 冻结后的 Fast 报告 `test/artifacts/regression/20261005-231514-35da91ba/summary.md` 为 PASS：22 项媒体分析单测、4 项协议布局、C++ RTP/RTCP、生产 AEC 与双账号 TCP 冒烟全部通过；随机一次性账号及会议数据已在 `finally` 中清理。
 - 第一次从 Git 提交直接生成服务端归档时发现 Windows 导出的 `.sh` 为 CRLF，Ubuntu 在 `set -o pipefail` 处拒绝执行；已增加 `.gitattributes` 强制 `*.sh` 使用 LF。重新从提交生成的归档前 24 字节确认只有 `0a` 换行，普通/RtcTelemetry Release 均由该归档 clean build 通过，不依赖远端 `dos2unix` 修正。
-- 客观证据现已代替日常人工判断屏幕清晰度、摄像头/屏幕卡顿、静音恢复、软件 AEC 和物理回声；P0 的媒体、声学、Git 冻结和 dev 同步退出项全部通过，只剩 staging 最终提交同步。
+- 客观证据现已代替日常人工判断屏幕清晰度、摄像头/屏幕卡顿、静音恢复、软件 AEC 和物理回声；P0 的媒体、声学、Git 冻结以及 `dev`、`staging` 最终提交同步退出项全部通过。
 
 ## 当前部署现场
 
-- `dev` VM：`hbk@192.168.0.103`，工作目录 `/home/hbk/Desktop/QtSave/WeMeetServer`。当前 HEAD 的服务端普通/RtcTelemetry Release 均已从本地权威源码的 Git 归档 clean build；最终常驻普通 Release 由 systemd 托管，TCP `192.168.0.103:8080`、UDP `0.0.0.0:8081` 正常监听，版本嵌入当前 Git Commit。替换前二进制保存在 `/home/hbk/Desktop/QtSave/WeMeetServer/WeMeetServer.pre-final-7d95247f28aa`；数据库账号、三行 `server.conf` 和 `0600 server.env` 未改动。
+- `dev` VM：`hbk@192.168.0.103`，工作目录 `/home/hbk/Desktop/QtSave/WeMeetServer`。当前常驻普通 Release 由 systemd 托管，PID `36903`、`NRestarts=1`、版本 `git=1868bf608f80`，SHA-256 为 `98d48c869b19ed6e8dc5a247f1d71a9ffe00bd3b0c13c3eb14739e2f0f92410e`；TCP `192.168.0.103:8080`、UDP `0.0.0.0:8081` 正常监听。替换前二进制保存在 `/home/hbk/Desktop/QtSave/WeMeetServer/WeMeetServer.pre-final-7d95247f28aa`；数据库账号、三行 `server.conf` 和 `0600 server.env` 未改动。
 - `staging` 云主机：腾讯云上海二区实例 `ins-rzizxyp9`，4 核 8 GiB、Ubuntu 22.04.5、60 GiB 系统盘、30 Mbps 按流量计费；公网 `122.152.221.93`，私网 `172.17.0.9`。
-- 云端源码工作目录 `/home/ubuntu/wemeet-src`；systemd 为 `active`，最近核验 PID `31938`、`NRestarts=0`。TCP 监听 `172.17.0.9:8080`，UDP 监听 `0.0.0.0:8081`。
-- 云端 Release 为 `WeMeetServer 0.1.0 git=4ac615bab453 protocol=1 count=44`，SHA-256 `273b0be60d80891a37c2bda44636ff19b51b619b73b2bfff42f9bf3b80024452`；Debug SHA-256 `3f884f6e0d2acbb258abc458696dd483f145e8cfc2427a88f2d76cfc1d548741`。
-- 2026-10-05 最终现场从当前 Windows 主机探测 staging 公网 TCP 8080 仍可达；但本机未找到文档登记的 `wemeet_p1_shanghai_key`，SSH 返回 `Permission denied (publickey)`，因此本次没有刷新上述云端 PID、重启计数、二进制哈希和 UDP 监听。最终 Commit 同步 staging 前必须先恢复该私钥或等价授权。
+- 云端源码工作目录 `/home/ubuntu/wemeet-src`；当前 systemd 常驻的是 2026-10-06 的发布稳定性候选，版本 `git=1868bf608f80_dirty`、SHA-256 `56778f3ab73137527c445164ab8dac7fa7625fb1090bfa69e2fecd41c201784d`。它仍明确标记为 dirty 候选，不能冒充最终 Git 提交态；原 P0 `1868bf608f80` 产物和更早版本备份仍保留可回滚。
+- 最近稳定性核验 PID 为 `874973`、`NRestarts=0`、systemd `active/running`；TCP 监听 `172.17.0.9:8080`，UDP 监听 `0.0.0.0:8081`，`server.env` 权限保持 `0600`。监听端已启用 `SO_REUSEADDR`，10 分钟媒体场景和后续 Fast 回归前后未发生服务重启；最终 Git 提交态部署仍需按用户确认的顺序完成。
+- 2026-10-05 从当前 Windows 主机复核 staging 公网 TCP 8080 可达；向公网 UDP 8081 发送 4 个 PT=96、SSRC=`305419896` 的低速 RTP 探测包，服务端 PID `702693` 的 journal 逐包记录并按未知 SSRC 安全丢弃，证明公网 UDP 路径和最终进程闭合。
 - 云端 MySQL 8.0.46 使用本地 socket 管理；`wemeet_app@localhost` 只有 `wechat_db` 的 `SELECT/INSERT/UPDATE/DELETE`，`server.env` 为 `0600`。数据库结构来自 `WeMeetServer/schema.sql`，公网冒烟数据已清理，当前用户、会议和成员表均为空。
 - 腾讯云安全组和 Ubuntu UFW 都只放行 SSH、TCP 8080 与 UDP 8081；MySQL 3306 未开放。SSH 使用密钥 `wemeet_p1_shanghai_key`，未启用长期 root 密码登录。
 
-## P0 剩余退出条件
+## P0 退出结论
 
 1. 画质、卡顿、静音恢复、录制、软件 AEC、物理声学与最终 Full 自动回归均已通过；最新证据为 `test/artifacts/regression/20261005-145342-28c2b77c/summary.md`、Hardware `test/artifacts/media-smoke/20261005-145401-d1cca993/report.md`、Synthetic `test/artifacts/media-smoke/20261005-145525-117acd58/report.md` 和物理声学 `test/artifacts/acoustic-loop/20261005-123827-123e05b1/report.md`。该退出项已关闭。
-2. 完整 diff、8 个删除路径、生成物和敏感文件风险已经审阅，用户已确认单次原子提交；`.pyc` 已排除，最终 HEAD 的客户端与服务端已重建并同步 `dev`。P0 只剩恢复 `wemeet_p1_shanghai_key` 或等价 SSH 授权，把同一最终提交同步到 `staging` 并核验版本、哈希、TCP/UDP 监听和 systemd 稳定性。
+2. 完整 diff、8 个删除路径、生成物和敏感文件风险已经审阅，用户已确认单次原子提交；`.pyc` 已排除，最终 HEAD 的客户端与服务端已重建并同步 `dev`。
+3. staging SSH 授权已恢复；同一最终提交已在云主机隔离 clean build、原子部署并核验版本、哈希、systemd、TCP 监听和公网 UDP 收包。该退出项已关闭。
 
-在以上两项完成前不进入 P1 正式验收。
+P0 已满足退出条件。下一步可进入 P1 正式验收，但环境准备不能写成 P1 媒体主流程已经通过。
 
 ## 已发现、后续阶段处理的风险
 
 - **P3 身份与输入安全**：服务端尚未建立登录 Session，业务包中的 `userId`、会议权限和 SSRC 仍缺少统一的连接身份绑定；TCP 包长和固定数组写入也需要系统性边界校验。
 - **P4 资源有界**：慢连接发送缓存、房间转发和部分队列尚未形成统一上限、丢弃策略与指标；Last-N 当前主要限制客户端解码，服务端订阅边界仍需复核。
-- **媒体一致性**：AVSync 创建时仍未传入真实视频 SSRC；当前用发布者音频 SSRC 加摄像头/屏幕类型分离 2 秒 IDR 冷却，避免请求风暴，但完整 RTCP/NTP 映射仍是部分接入。v2 编码器初值与两人会议策略已经统一为摄像头 500kbps/7Mbps、屏幕 1Mbps/6Mbps；运行期 `VideoEncoder::slot_setBitrate()` 直接修改已打开的 FFmpeg codec context，动态码率是否被当前 x264 封装即时采纳仍缺少编码输出码率证据。
-- **服务端连接复用**：一次性账号辅助注册在前一 TCP 连接过快关闭并立即复用 fd 时触发过 `epoll_ctl: No such file or directory` 和第二个回包超时；保持两个连接到回包结束可规避，但正式修复应把异步发送任务与连接 generation/session 绑定，归入 P3/P4。
+- **媒体一致性**：AVSync 已从解码、同步到渲染传入真实视频 SSRC，并按视频层独立归因；同一发布者的音视频相对同步直接使用共享 `captureMs`，但完整 RTCP/NTP 跨发布者绝对时间映射仍是部分接入。v2 编码器初值与两人会议策略已经统一为摄像头 500kbps/7Mbps、屏幕 1Mbps/6Mbps；运行期 `VideoEncoder::slot_setBitrate()` 直接修改已打开的 FFmpeg codec context，动态码率是否被当前 x264 封装即时采纳仍缺少编码输出码率证据。
+- **服务端连接复用**：fd 半包状态清理、旧 I/O 任务未退出时拒绝复用以及 32 轮快速复用门禁已经实现并通过；更强的 connection generation/session 绑定仍应在 P3/P4 完成，以从类型层面阻止未来新增异步任务误操作复用后的 fd。
 - **可观测性**：客户端诊断日志仍固定写到 `C:\temp`；服务端还没有 P2 所需的结构化日志、健康检查、发布回滚和备份恢复流程。
 - **界面性能**：会议聊天仍由 `QTextBrowser` 累积 HTML，长会话需要改为有界列表模型。
 

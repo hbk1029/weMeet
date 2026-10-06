@@ -70,6 +70,9 @@ public:
         int          highLossStreak   = 0;       // 连续高丢包次数
         int          lowLossStreak    = 0;       // 连续低丢包次数
         float        lastLossRate     = -1.0f;   // -1 = 还没收到对端 RR
+        unsigned int clockRate        = 0;       // RR jitter 的 RTP 时钟频率
+        double       lastRemoteJitterMs = -1.0;  // -1 = RR 尚未提供
+        double       lastRttMs        = -1.0;    // -1 = RR 中没有可用 LSR/DLSR
     };
 
     // 接收端统计（远端 SSRC → 本地收包质量）
@@ -106,6 +109,14 @@ public:
         int          bitrate = 0;    // 0 = 不需要调整
     };
 
+    // 负值表示尚不可观测，调用方必须输出 null/missing，不能写成 0。
+    struct QosSnapshot {
+        double lossRate = -1.0;
+        double jitterMs = -1.0;
+        double rttMs = -1.0;
+    };
+
+
     // =========================================================================
     // 公有接口
     // =========================================================================
@@ -137,8 +148,16 @@ public:
     // 发送端 captureMs → 接收端本地时间（ms），返回 -1 表示尚无 SR 映射
     qint64 senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs);
 
+    // 发送端 captureMs → 发送端 NTP 时间轴（ms），用于绝对时间诊断或跨发送端
+    // 对齐。同一发送端的音视频 captureMs 已共享单调时钟，应直接比较；不要用各
+    // SR 的网络到达时刻替代，否则公网到达抖动会被误判为音画偏移。
+    qint64 senderToTimelineMs(unsigned int ssrc, qint64 senderCaptureMs);
+
     // 查询接收抖动（ms），供视频抖动缓冲/音画同步使用
     int jitterMs(unsigned int ssrc) const;
+
+    // 发送端读对端 RR，接收端读本地 RTP 统计。
+    QosSnapshot qosSnapshot(unsigned int ssrc, bool sending) const;
 
     // AIMD 决策：根据丢包率返回一条码率调整建议，每次调用只返回一个流
     BitrateDecision tuneBitrate();

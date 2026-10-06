@@ -17,6 +17,12 @@ public:
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
     static constexpr int IDR_REQUEST_COOLDOWN_MS = 2000;
 #endif
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    // A/V correction must never turn into a multi-second video freeze. If a
+    // stable out-of-window offset cannot be corrected quickly, preserve video
+    // liveness until the clocks naturally return to the sync window.
+    static constexpr int MAX_CONTINUOUS_CORRECTION_MS = 500;
+#endif
 
     void setAudioClock(std::function<qint64()> clock)        { m_audioClock = clock; }
     void setBufferTime(std::function<qint64()> getBufMs)    { m_getBufMs = getBufMs; }
@@ -34,10 +40,13 @@ private:
     std::function<void(unsigned int, bool)> m_idrCb;
     std::map<unsigned int, int> m_consecutiveDrops;
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
-    // The meeting layer currently identifies a publisher with its audio SSRC.
-    // Keep camera and screen cooldowns separate until real video SSRCs are
-    // threaded through the AV-sync call sites.
+    // Keep cooldowns independent for each real video SSRC and media kind.
     std::map<quint64, qint64> m_lastIdrRequestCaptureMs;
+#endif
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    std::map<unsigned int, qint64> m_outOfWindowSinceMs;
+    std::map<unsigned int, int> m_outOfWindowDirection;
+    std::map<unsigned int, bool> m_syncBypassed;
 #endif
     qint64 m_lastAudioTime = 0;
     int m_audioStallCount = 0;
@@ -69,12 +78,23 @@ inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int au
     }
 
     int window = isScreen ? WINDOW_SCREEN_MS : WINDOW_CAMERA_MS;
+#ifndef FEATURE_RTCP_TIMING_FIXES
     qint64 bufMs = m_getBufMs ? m_getBufMs() : 0;
+#endif
     qint64 offset;
 
-    // NTP 时钟域映射：将发送端 captureMs 转换到接收端本地时间
-    // 注意：audioTime 通过 senderToReceiverMs 时会叠加同一发送端的时钟偏移，
-    // 当 audioSsrc==videoSsrc 时偏移量抵消，等价于 captureMs - audioTime 直减
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    // The protocol stamps audio, camera and screen frames from the same sender
+    // session QElapsedTimer. That capture clock is therefore the authoritative
+    // cross-media timeline. SR arrival times cannot be used here: the current
+    // sender report pairs its send-time NTP value with the last packet's RTP
+    // timestamp, so independent streams can appear to jump around as reports
+    // and packets are scheduled. RTCP remains authoritative for loss/RTT/
+    // jitter, but not for relative timestamps that already share one clock.
+    Q_UNUSED(audioSsrc);
+    offset = captureMs - audioTime;
+#else
+    // Legacy mapping path retained behind FEATURE_RTCP_TIMING_FIXES.
     if (m_pRtcp && audioSsrc && videoSsrc) {
         qint64 audioArrival = m_pRtcp->senderToReceiverMs(audioSsrc, audioTime);
         qint64 videoArrival = m_pRtcp->senderToReceiverMs(videoSsrc, captureMs);
@@ -87,12 +107,35 @@ inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int au
     } else {
         offset = captureMs - (audioTime + bufMs);
     }
+#endif
 
     // |offset| ≤ window → 渲染
     if (offset >= -window && offset <= window) {
         m_consecutiveDrops[videoSsrc] = 0;
+#ifdef FEATURE_RTCP_TIMING_FIXES
+        m_outOfWindowSinceMs.erase(videoSsrc);
+        m_outOfWindowDirection.erase(videoSsrc);
+        m_syncBypassed.erase(videoSsrc);
+#endif
         return Render;
     }
+
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    const int direction = offset > window ? 1 : -1;
+    if (m_syncBypassed[videoSsrc])
+        return Render;
+    auto sinceIt = m_outOfWindowSinceMs.find(videoSsrc);
+    if (sinceIt == m_outOfWindowSinceMs.end()
+            || m_outOfWindowDirection[videoSsrc] != direction
+            || captureMs < sinceIt->second) {
+        m_outOfWindowSinceMs[videoSsrc] = captureMs;
+        m_outOfWindowDirection[videoSsrc] = direction;
+    } else if (captureMs - sinceIt->second >= MAX_CONTINUOUS_CORRECTION_MS) {
+        m_syncBypassed[videoSsrc] = true;
+        m_consecutiveDrops[videoSsrc] = 0;
+        return Render;
+    }
+#endif
 
     // offset > window → 超前，暂存等音频追上
     if (offset > window)
@@ -125,6 +168,11 @@ inline void AVSyncer::resetDrops(unsigned int videoSsrc)
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
     m_lastIdrRequestCaptureMs.erase(static_cast<quint64>(videoSsrc) << 1);
     m_lastIdrRequestCaptureMs.erase((static_cast<quint64>(videoSsrc) << 1) | 1u);
+#endif
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    m_outOfWindowSinceMs.erase(videoSsrc);
+    m_outOfWindowDirection.erase(videoSsrc);
+    m_syncBypassed.erase(videoSsrc);
 #endif
 }
 

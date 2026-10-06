@@ -1,16 +1,22 @@
 # WeMeet RTC 指标定义
 
-状态：RTC-T0 指标契约 v1
+状态：RTC-T0 指标契约 v1；RTC-T2/T3/T9a 最小实现已验收
 
-更新时间：2026-10-03
+更新时间：2026-10-06
 
-本文是 RTC 自动测试的指标、事件、聚合和准出语义的权威来源。当前只冻结契约，不代表对应埋点、采集器或报告已经实现。实现阶段与文件范围见 `rtc-test-plan.md`。
+本文是 RTC 自动测试的指标、事件、聚合和准出语义的权威来源。RTC-T2/T3/T9a 对应的两客户端最小埋点、采集器和报告已经实现；RTC-T4～T9 的标准素材、完整质量、弱网、多人和长稳仍按 `rtc-test-plan.md` 推进，不能因最小闭环通过而写成已实现。
 
 ## 目标与边界
 
 指标体系服务于两客户端基线、弱网、多人压力和长稳测试，覆盖可用性、流畅度、实时性、性能与稳定性。所有结果必须能定位到一次测试、一个进程会话、一个房间、一个用户和一条媒体流。
 
 当前不以此文档重构 RTC 主链路，也不提前引入 ICE/TURN、媒体加密、硬编硬解、50 人选择性 SFU、AI/ASR 或外部数仓。本文中的阈值是 WeMeet 的初始工程门槛，不是飞书、ByteRTC 或其他产品的正式 SLA。
+
+### 当前最小实现证据
+
+- `FEATURE_RTC_QOS_TELEMETRY` 仅在 TestAutomation 变体启用；普通 Release 不含逐 SSRC 导出和测试控制器。
+- 已观测字段包括 RTP 包/字节/码率、网络丢包、RTT、Jitter、重复/乱序、NACK/重传/IDR、编解码/渲染 FPS、音频 FIFO、队列/解码丢弃、首组帧/解码/渲染和卡顿。标准 PLI、完整 Jitter Buffer、SFU 下行队列、完整编码/解码耗时等未实现字段继续使用 `null + missing`。
+- RTC-T9a 最新最终运行 `test/artifacts/media-smoke/20261006-144054-1fecba68` 持续 601.728 秒并生成 `summary.json`、`metrics.csv`、离线 `report.html`、Bad Case 和带 SHA-256 的 manifest；全部配置硬门槛为 PASS。这是两进程到公网 staging 的最小基线，不是 RTC-T9 30～60 分钟长稳或 P1 两网络验收。
 
 ## 通用语义
 
@@ -101,6 +107,8 @@ UDP 首包探测包、RTCP 包和 TCP 视频停止显示通知不计入 `first_r
 | `subscribe_to_first_rtp_ms` | `first_rtp_received - subscribe_begin` | P50/P90/P95/P99/Max |
 | `subscribe_to_first_decode_ms` | `first_frame_decoded - subscribe_begin` | P50/P90/P95/P99/Max |
 | `subscribe_to_first_render_ms` | `first_frame_rendered - subscribe_begin` | P50/P90/P95/P99/Max |
+| `first_rtp_to_first_decode_ms` | `first_frame_decoded - first_rtp_received`；用于已激活媒体流水线，不替代订阅成功率 | P50/P90/P95/P99/Max |
+| `first_rtp_to_first_render_ms` | `first_frame_rendered - first_rtp_received`；SSRC 在发布前预注册的场景用此项排除故意等待源开启的时间 | P50/P90/P95/P99/Max |
 | `reconnect_success_rate_10s` | 分母为全部 `reconnect_begin`；10 秒内成功恢复为成功 | 成功率、错误码 |
 | `leave_success_rate_5s` | 分母为全部 `leave_begin`；本地媒体和会议状态在 5 秒内完成清理为成功 | 成功率、未释放资源 |
 

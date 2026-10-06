@@ -110,6 +110,27 @@ void RtcpManager::recordReceived(unsigned int ssrc, unsigned short seq, int byte
 {
     QMutexLocker lock(&m_mutex);
     auto& r = m_receivers[ssrc];
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    const bool resumedAfterVideoLayerPause = pt != PT_OPUS
+            && r.hasReceivedFirstPacket
+            && recvMs - r.lastRecvTimeMs >= 1000U;
+    if (resumedAfterVideoLayerPause) {
+        // Sequence numbers keep advancing while the SFU suppresses an
+        // unselected simulcast layer. Rebase its RFC3550 interval on resume;
+        // the visible interruption is measured by the logical-stream stall
+        // detector instead of being misreported as network packet loss.
+        r.packetCount = 0;
+        r.byteCount = 0;
+        r.maxSeq = seq;
+        r.baseSeq = seq;
+        r.baseSeqSet = true;
+        r.cycles = 0;
+        r.lastExpected = 0;
+        r.lastReceived = 0;
+        r.jitter = 0;
+        r.hasReceivedFirstPacket = false;
+    }
+#endif
     r.packetCount++;
     r.byteCount += static_cast<unsigned int>(bytes);
 
@@ -174,6 +195,9 @@ void RtcpManager::addLocalStream(unsigned int ssrc, int streamType, int bitrate)
     s.highLossStreak = 0;
     s.lowLossStreak  = 0;
     s.lastLossRate   = -1.0f;
+    s.clockRate      = bitrate == 0 ? CLOCK_AUDIO : CLOCK_VIDEO;
+    s.lastRemoteJitterMs = -1.0;
+    s.lastRttMs      = -1.0;
 }
 
 void RtcpManager::removeLocalStream(unsigned int ssrc)
@@ -306,7 +330,14 @@ bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned
         auto& r = m_receivers[senderSsrc];   // 不存在则自动创建
         r.lastSrNtpHigh = ntpHigh;
         r.lastSrNtpLow  = ntpLow;
+#ifdef FEATURE_RTCP_TIMING_FIXES
+        // DLSR is later measured with steadyNowMs(); storing a timestamp from
+        // UdpMediator's independent QElapsedTimer added its startup offset to
+        // every RTT sample (about 4.3 s in the staging baseline).
+        r.lastSrRecvMs  = steadyNowMs();
+#else
         r.lastSrRecvMs  = recvMs;
+#endif
 
         // 建立时钟映射（clockRate 来自首次 RTP 包的 PT 推断）
         // 如果还没收到 RTP 包，clockRate 为 0，先跳过，等收包后再建
@@ -323,14 +354,33 @@ bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned
         return true;
     }
 
-    // ---- RR：对端反馈的丢包率 ----
+    // ---- RR：对端反馈的丢包率、抖动与 RTT ----
     if (pt == PT_RR && len >= RR_BYTES) {
         unsigned int  reporteeSsrc = qFromBigEndian<quint32>(data + 8);
         unsigned char fracLost     = data[12];
+        unsigned int  jitter       = qFromBigEndian<quint32>(data + 20);
+        unsigned int  lsr          = qFromBigEndian<quint32>(data + 24);
+        unsigned int  dlsr         = qFromBigEndian<quint32>(data + 28);
 
         auto it = m_senders.find(reporteeSsrc);
-        if (it != m_senders.end())
+        if (it != m_senders.end()) {
             it->second.lastLossRate = static_cast<float>(fracLost) / 256.0f;
+            if (it->second.clockRate > 0) {
+                it->second.lastRemoteJitterMs =
+                    static_cast<double>(jitter) * 1000.0 / it->second.clockRate;
+            }
+            // RFC 3550: RTT = A - LSR - DLSR，三者均为 compact NTP。
+            // LSR=0 表示对端尚未收到我方 SR，此时 RTT 必须保持缺失。
+            if (lsr != 0) {
+                const NtpTime now = getCurrentNtp();
+                const unsigned int arrival = (now.high << 16) | (now.low >> 16);
+                const unsigned int compactRtt = arrival - lsr - dlsr;
+                const double rttMs = compactRtt * 1000.0 / DLSR_SCALE;
+                // 拒绝由乱序/回绕/恶意字段造成的荒谬样本。
+                if (rttMs >= 0.0 && rttMs <= 60000.0)
+                    it->second.lastRttMs = rttMs;
+            }
+        }
         return true;
     }
 
@@ -357,6 +407,18 @@ qint64 RtcpManager::senderToReceiverMs(unsigned int ssrc, qint64 senderCaptureMs
     return cm.receiverLocalMs + deltaMs;
 }
 
+qint64 RtcpManager::senderToTimelineMs(unsigned int ssrc, qint64 senderCaptureMs)
+{
+    QMutexLocker lock(&m_mutex);
+    auto it = m_clockMaps.find(ssrc);
+    if (it == m_clockMaps.end() || !it->second.valid)
+        return -1;
+
+    const auto& cm = it->second;
+    const qint64 srCaptureMs = cm.senderRtpTs * 1000 / cm.clockRate;
+    return cm.senderNtpMs + (senderCaptureMs - srCaptureMs);
+}
+
 // =========================================================================
 // 抖动查询（timestamp 单位 → ms）
 // =========================================================================
@@ -369,6 +431,36 @@ int RtcpManager::jitterMs(unsigned int ssrc) const
         return 0;
     return static_cast<int>(
         static_cast<unsigned long long>(it->second.jitter) * 1000 / it->second.clockRate);
+}
+
+RtcpManager::QosSnapshot RtcpManager::qosSnapshot(unsigned int ssrc,
+                                                   bool sending) const
+{
+    QMutexLocker lock(&m_mutex);
+    QosSnapshot result;
+    if (sending) {
+        auto it = m_senders.find(ssrc);
+        if (it == m_senders.end()) return result;
+        result.lossRate = it->second.lastLossRate;
+        result.jitterMs = it->second.lastRemoteJitterMs;
+        result.rttMs = it->second.lastRttMs;
+        return result;
+    }
+
+    auto it = m_receivers.find(ssrc);
+    if (it == m_receivers.end() || !it->second.baseSeqSet) return result;
+    const RecvStats& receiver = it->second;
+    const unsigned int expected = calcExpected(receiver);
+    if (expected > 0) {
+        const unsigned int lost = expected > receiver.packetCount
+                ? expected - receiver.packetCount : 0;
+        result.lossRate = static_cast<double>(lost) / expected;
+    }
+    if (receiver.clockRate > 0 && receiver.hasReceivedFirstPacket) {
+        result.jitterMs = static_cast<double>(receiver.jitter) * 1000.0
+                / receiver.clockRate;
+    }
+    return result;
 }
 
 // =========================================================================

@@ -8,8 +8,13 @@ namespace {
     void writeRtpHeader(unsigned char* buf, bool marker, unsigned char pt,
                         unsigned short seq, unsigned int timestamp, unsigned int ssrc)
     {
+#ifdef FEATURE_RTC_REORDER_BUFFER
+        buf[0] = 0x80;
+        buf[1] = (marker ? 0x80 : 0x00) | (pt & 0x7F);
+#else
         buf[0] = 0x80 | (marker ? 0x01 : 0x00);
         buf[1] = pt & 0x7F;
+#endif
         qToBigEndian(seq, buf + 2);
         qToBigEndian(timestamp, buf + 4);
         qToBigEndian(ssrc, buf + 8);
@@ -22,7 +27,11 @@ RtpHeader RtpPacketer::readHeader(const unsigned char* data, int len)
     RtpHeader hdr{};
     if (!data || len < RTP_HEADER_SIZE) return hdr;
 
+#ifdef FEATURE_RTC_REORDER_BUFFER
+    hdr.marker    = (data[1] & 0x80) != 0;
+#else
     hdr.marker    = (data[0] & 0x01) != 0;
+#endif
     hdr.pt        = data[1] & 0x7F;
     hdr.seq       = qFromBigEndian<quint16>(data + 2);
     hdr.timestamp = qFromBigEndian<quint32>(data + 4);
@@ -113,6 +122,73 @@ RtpPacket RtpPacketer::unpack(const unsigned char* data, int len,
 
     FuABuffer& buf = fuABuffers[hdr.ssrc];
 
+#ifdef FEATURE_RTC_REORDER_BUFFER
+    FuAFrameBuffer& frame = buf.frames[hdr.timestamp];
+    if (sBit) {
+        // A second start with a different sequence for the same timestamp is
+        // a new access unit; do not mix its fragments with the abandoned one.
+        if (frame.hasStart && frame.startSeq != hdr.seq)
+            frame = FuAFrameBuffer{};
+        frame.hasStart = true;
+        frame.startSeq = hdr.seq;
+        frame.naluHeader = static_cast<char>((pay[0] & 0x60) | naluType);
+    }
+    frame.fragments[hdr.seq] = QByteArray(
+        reinterpret_cast<const char*>(pay + 2), payLen - 2);
+    if (eBit) {
+        frame.hasEnd = true;
+        frame.endSeq = hdr.seq;
+        frame.endHeader = hdr;
+    }
+
+    if (frame.hasStart && frame.hasEnd) {
+        const unsigned int fragmentCount =
+            static_cast<unsigned short>(frame.endSeq - frame.startSeq) + 1U;
+        // A normal encoded frame is far below this bound. Reject an invalid
+        // or cross-wrap range without growing the assembly indefinitely.
+        if (fragmentCount > 4096U) {
+            buf.frames.erase(hdr.timestamp);
+            return result;
+        }
+        QByteArray full(1, frame.naluHeader);
+        for (unsigned int offset = 0; offset < fragmentCount; ++offset) {
+            const unsigned short sequence = static_cast<unsigned short>(
+                frame.startSeq + static_cast<unsigned short>(offset));
+            auto fragment = frame.fragments.find(sequence);
+            if (fragment == frame.fragments.end()) return result;
+            full.append(fragment->second);
+        }
+        // A retransmitted old frame can become complete after newer frames
+        // have already reached the decoder. Feeding it out of presentation
+        // order corrupts the decoder reference chain, so discard it here.
+        if (buf.hasLastDeliveredTimestamp
+                && static_cast<qint32>(hdr.timestamp
+                   - buf.lastDeliveredTimestamp) <= 0) {
+            buf.frames.erase(hdr.timestamp);
+            return result;
+        }
+        result.header = frame.endHeader;
+        result.payload = full;
+        buf.hasLastDeliveredTimestamp = true;
+        buf.lastDeliveredTimestamp = hdr.timestamp;
+        buf.frames.erase(hdr.timestamp);
+        for (auto it = buf.frames.begin(); it != buf.frames.end();) {
+            if (static_cast<qint32>(it->first
+                    - buf.lastDeliveredTimestamp) <= 0)
+                it = buf.frames.erase(it);
+            else
+                ++it;
+        }
+        return result;
+    }
+
+    // Retain only a small bounded recovery window per SSRC. RTP timestamps
+    // increase monotonically for the supported 10-minute run (no wrap).
+    while (buf.frames.size() > 8)
+        buf.frames.erase(buf.frames.begin());
+    return result;
+#else
+
     if (sBit) {
         // 起始分片：清空旧缓冲，重建 NALU 头
         buf.fragments.clear();
@@ -137,4 +213,5 @@ RtpPacket RtpPacketer::unpack(const unsigned char* data, int len,
     }
 
     return result;
+#endif
 }

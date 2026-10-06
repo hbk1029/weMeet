@@ -77,8 +77,10 @@ void StatsCollector::countSentVideo(const QByteArray& data, int videoSource)
     }
 }
 
-void StatsCollector::countCameraFrame(YuvFrame frame, int w, int h, qint64 captureMs)
+void StatsCollector::countCameraFrame(YuvFrame frame, int w, int h, qint64 captureMs,
+                                      unsigned int ssrc)
 {
+    Q_UNUSED(ssrc);
     m_cameraRecv.packets++;
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
     recordDecodedQualityFrame(m_degCamera, frame, w, h, captureMs);
@@ -90,8 +92,10 @@ void StatsCollector::countCameraFrame(YuvFrame frame, int w, int h, qint64 captu
 #endif
 }
 
-void StatsCollector::countScreenFrame(YuvFrame frame, int w, int h, qint64 captureMs)
+void StatsCollector::countScreenFrame(YuvFrame frame, int w, int h, qint64 captureMs,
+                                      unsigned int ssrc)
 {
+    Q_UNUSED(ssrc);
     m_screenRecv.packets++;
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
     recordDecodedQualityFrame(m_degScreen, frame, w, h, captureMs);

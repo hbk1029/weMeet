@@ -40,15 +40,20 @@ $env:WEMEET_TEST_PASSWORD_GUEST = '<guest-password>'
 # RTC-T1 受控 TCP 断线、重加入、离房和 UDP 媒体恢复
 .\test\run_media_smoke.ps1 -Configuration Release -Profile dev -Mode Synthetic -ScenarioName synthetic_reconnect
 
+# RTC-T9a 两客户端 10 分钟 QoS/首帧/卡顿/资源硬门禁
+.\test\run_media_smoke.ps1 -Configuration Release -Profile staging -Mode Synthetic `
+  -ScenarioName rtc_baseline_10m -VmHost 122.152.221.93 -VmUser ubuntu `
+  -SshKeyPath '<staging-key.pem>'
+
 # Fast + 两种媒体模式
 .\test\run_regression.ps1 -Tier Full -Configuration Release -Profile dev
 ```
 
 Fast 会运行媒体分析单元测试、协议布局、RTP/RTCP C++ 测试、直接链接生产 `AudioDsp`/SpeexDSP 的 AEC C++ 门禁和 TCP 冒烟。只有 TCP 冒烟与 Media 使用四个 `WEMEET_TEST_*` 环境变量，脚本不保存账号密码。`run_regression.ps1 -Profile <name>` 会把 TCP 冒烟固定到对应的 `config/<profile>/client.conf.example`；显式 `WEMEET_SRV` 仍具有最高优先级，便于临时覆盖目标。缺少凭据时对应检查返回 SKIP，而不是尝试内置密码；无设备的 AEC 原生门禁仍会运行。
 
-媒体脚本用 `CONFIG+=test_automation` 构建到 `build/client-test-release`，交付到 `dist/client-test-release`；该配置同时定义 `FEATURE_TEST_AUTOMATION`、`FEATURE_RTC_TEST_TELEMETRY` 和 `FEATURE_RTC_MEDIA_QUALITY_ANALYSIS`。普通 Debug/Release 不定义这些宏，也不链接自动化控制器、遥测写入器或质量采样路径。Hardware 模式使用真实麦克风、摄像头和桌面；Synthetic 模式绕过设备采集，以 48 kHz 单声道 PCM、带运动块的 QImage 和 1280×720 测试图进入现有 Opus、Simulcast/H.264、RTP/RTCP、远端解码和 MP4 录制路径。两个非重连基线都会执行一次 4 秒音频静音/恢复，Synthetic 必须满足发送/接收零包窗口和 5 秒恢复门槛；Synthetic 模式有意跳过设备 DSP，AEC 由 Fast 中的原生测试覆盖。软件门禁与 Hardware 模式互补，不能代替最终真实设备声学验收。
+媒体脚本用 `CONFIG+=test_automation` 构建到 `build/client-test-release`，交付到 `dist/client-test-release`；该配置同时定义 `FEATURE_TEST_AUTOMATION`、`FEATURE_RTC_TEST_TELEMETRY`、`FEATURE_RTC_QOS_TELEMETRY` 和 `FEATURE_RTC_MEDIA_QUALITY_ANALYSIS`。普通 Debug/Release 不定义这些宏，也不链接自动化控制器、遥测写入器、逐 SSRC QoS 或质量采样路径。Hardware 模式使用真实麦克风、摄像头和桌面；Synthetic 模式绕过设备采集，以 48 kHz 单声道 PCM、带运动块的 QImage 和 1280×720 测试图进入现有 Opus、Simulcast/H.264、RTP/RTCP、远端解码和 MP4 录制路径。两个短非重连基线都会执行一次 4 秒音频静音/恢复，Synthetic 必须满足发送/接收零包窗口和 5 秒恢复门槛；`rtc_baseline_10m` 固定持续媒体 10 分钟并录制一分钟，输出 `qos.jsonl`、资源、`summary.json`、`metrics.csv`、离线 `report.html`、Bad Case 与带产物哈希的 manifest。Synthetic 模式有意跳过设备 DSP，AEC 由 Fast 中的原生测试覆盖。软件门禁与 Hardware 模式互补，不能代替最终真实设备声学验收。
 
-测试机需要能以 SSH 密钥访问 VM，并保留仓库内的 `ffprobe.exe`。媒体产物写入 `test/artifacts/media-smoke/<run-id>/`，统一汇总写入 `test/artifacts/regression/<run-id>/`。退出码为 `0=PASS`、`1=FAIL`、`2=环境不满足而 SKIP`；缺少媒体凭据会生成 SKIP 报告而不是伪报失败。已有测试构建时可加 `-NoBuild`。
+测试机需要能以 SSH 密钥访问 VM，并保留仓库内的 `ffprobe.exe`。服务快照根据 systemd `MainPID` 从 `/proc/<pid>/exe` 解析实际运行二进制并记录路径、版本和 SHA-256，不依赖 dev/staging 用户目录；监听检查和 manifest 的地址/端口来自所选 profile 的三行客户端配置，不写死。已有测试构建时可加 `-NoBuild`，但脚本会逐行核对产物目录的 `server.conf` 与所选 profile，一旦不一致即停止，避免测错环境。媒体产物写入 `test/artifacts/media-smoke/<run-id>/`，统一汇总写入 `test/artifacts/regression/<run-id>/`。退出码为 `0=PASS`、`1=FAIL`、`2=环境不满足而 SKIP`；缺少媒体凭据会生成 SKIP 报告而不是伪报失败。
 
 只重建测试客户端可运行：
 

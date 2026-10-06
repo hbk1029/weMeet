@@ -1,6 +1,10 @@
 ﻿#include "media_recorder.h"
 #include "../tracelog.h"
 #include <QDebug>
+#include <QPainter>
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+#include <QMutexLocker>
+#endif
 
 // ─── 构造/析构 ───────────────────────────────────────────────
 
@@ -71,6 +75,57 @@ void MediaRecorder::pushVideo(const QImage &image)
     QMetaObject::invokeMethod(this, "slot_encodeVideo",
                               Qt::QueuedConnection,
                               Q_ARG(QImage, image));
+}
+
+void MediaRecorder::pushCompositeVideo(const QVector<QPair<QImage, QRect>> &tiles)
+{
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    if (!m_isRecording.load()) return;
+    {
+        QMutexLocker locker(&m_compositeMutex);
+        m_pendingCompositeTiles = tiles;
+        if (m_compositeDispatchPending) return;
+        m_compositeDispatchPending = true;
+    }
+    const bool invoked = QMetaObject::invokeMethod(this, [this]() {
+        QVector<QPair<QImage, QRect>> latestTiles;
+        {
+            QMutexLocker locker(&m_compositeMutex);
+            latestTiles.swap(m_pendingCompositeTiles);
+            m_compositeDispatchPending = false;
+        }
+        if (!m_isRecording.load()) return;
+        QImage canvas(m_recWidth, m_recHeight, QImage::Format_RGB32);
+        canvas.fill(QColor(30, 30, 50));
+        QPainter painter(&canvas);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        for (const auto &tile : latestTiles) {
+            if (!tile.first.isNull() && tile.second.isValid())
+                painter.drawImage(tile.second, tile.first);
+        }
+        painter.end();
+        slot_encodeVideo(canvas);
+    }, Qt::QueuedConnection);
+    if (!invoked) {
+        QMutexLocker locker(&m_compositeMutex);
+        m_pendingCompositeTiles.clear();
+        m_compositeDispatchPending = false;
+    }
+#else
+    QMetaObject::invokeMethod(this, [this, tiles]() {
+        if (!m_isRecording.load()) return;
+        QImage canvas(m_recWidth, m_recHeight, QImage::Format_RGB32);
+        canvas.fill(QColor(30, 30, 50));
+        QPainter painter(&canvas);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        for (const auto &tile : tiles) {
+            if (!tile.first.isNull() && tile.second.isValid())
+                painter.drawImage(tile.second, tile.first);
+        }
+        painter.end();
+        slot_encodeVideo(canvas);
+    }, Qt::QueuedConnection);
+#endif
 }
 
 void MediaRecorder::setClock(QElapsedTimer* pClock)

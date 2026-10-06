@@ -9,6 +9,7 @@ param(
     [string]$Profile = "dev",
     [string]$VmHost = "192.168.0.103",
     [string]$VmUser = "hbk",
+    [string]$SshKeyPath = "",
     [switch]$NoBuild
 )
 
@@ -120,7 +121,7 @@ function Invoke-AudioDspTest {
 }
 
 function Invoke-FastTier {
-    Invoke-NativeCheck "media analysis unit tests" { python -m unittest test.test_media_report test.test_media_quality test.test_assert_media_smoke test.test_acoustic_loop }
+    Invoke-NativeCheck "media analysis unit tests" { python -m unittest test.test_media_report test.test_media_quality test.test_assert_media_smoke test.test_acoustic_loop test.test_rtc_metrics test.test_build_report test.test_weemeet_proto }
     Invoke-NativeCheck "protocol layout tests" { python test/test_protocol_layout.py }
     try {
         Invoke-RtpPacketerTest
@@ -157,6 +158,22 @@ function Invoke-FastTier {
             }
         }
     }
+    Invoke-NativeCheck "TCP connection reuse" {
+        $profileConfig = Join-Path $repoRoot "config\$Profile\client.conf.example"
+        $previousConfig = $env:WEMEET_CONFIG
+        try {
+            $env:WEMEET_CONFIG = $profileConfig
+            python test/tcp_connection_reuse_test.py
+        }
+        finally {
+            if ($null -eq $previousConfig) {
+                Remove-Item Env:WEMEET_CONFIG -ErrorAction SilentlyContinue
+            }
+            else {
+                $env:WEMEET_CONFIG = $previousConfig
+            }
+        }
+    }
 }
 
 function Invoke-MediaTier {
@@ -167,6 +184,9 @@ function Invoke-MediaTier {
         Mode = $MediaMode
         VmHost = $VmHost
         VmUser = $VmUser
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SshKeyPath)) {
+        $arguments.SshKeyPath = $SshKeyPath
     }
     if ($NoBuild) { $arguments.NoBuild = $true }
     try {

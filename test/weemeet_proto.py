@@ -1,7 +1,7 @@
 """WeMeet binary protocol pack/unpack helpers.
 
 Verified struct sizes (MinGW 8.1 32-bit, default alignment=4):
-  LOGIN_RQ=64          LOGIN_RS=44          REGISTER_RQ=94        REGISTER_RS=8
+  LOGIN_RQ=64          LOGIN_RS=44          REGISTER_RQ=96        REGISTER_RS=8
   MEETING_CREATE_RQ=60  MEETING_CREATE_RS=12  MEETING_JOIN_RQ=68
   MEETING_JOIN_RS=16    MEETING_EXIT_RQ=12    MEETING_JOIN_NOTIFY=72
   MEETING_CHAT_RQ=8204  MEETING_CHAT_NOTIFY=8236
@@ -86,7 +86,7 @@ SERVER_PUSH_TYPES = {
 
 # Struct sizes (verified against MinGW 8.1 32-bit)
 SIZES = {
-    REGISTER_RQ: 94,
+    REGISTER_RQ: 96,
     REGISTER_RS: 8,
     LOGIN_RQ: 64,
     LOGIN_RS: 44,
@@ -119,8 +119,8 @@ def _unpad_str(b):
 # ---------------------------------------------------------------------------
 
 def pack_register_rq(name, tel, password):
-    """Register request: type + name[30] + tel[30] + pass[30] = 94 bytes."""
-    buf = bytearray(94)
+    """Register request including the two-byte C++ tail padding (96 bytes)."""
+    buf = bytearray(96)
     struct.pack_into("<i", buf, 0, REGISTER_RQ)
     buf[4:34] = _pad_str(name, 30)
     buf[34:64] = _pad_str(tel, 30)
@@ -420,6 +420,9 @@ def recv_until_type(sock, expected_type, timeout=5.0):
 
 def lookup_server_ip():
     """Resolve server IP from env, release config, dev profile, then default."""
+    if "WEMEET_SRV" in os.environ:
+        return os.environ["WEMEET_SRV"]
+    # Compatibility for the historical misspelling used by older local jobs.
     if "WEEMEET_SRV" in os.environ:
         return os.environ["WEEMEET_SRV"]
     project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

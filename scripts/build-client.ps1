@@ -51,6 +51,8 @@ if ([string]::IsNullOrWhiteSpace($gitCommit)) {
         $gitOutput = & $gitCommand.Source -C $repoRoot rev-parse --short=12 HEAD 2>$null
         if ($LASTEXITCODE -eq 0) {
             $gitCommit = ($gitOutput | Select-Object -First 1).Trim()
+            $dirtyOutput = & $gitCommand.Source -C $repoRoot status --porcelain --untracked-files=no 2>$null
+            if ($LASTEXITCODE -eq 0 -and $dirtyOutput) { $gitCommit += "_dirty" }
         }
     }
 }

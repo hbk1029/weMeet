@@ -30,6 +30,10 @@ struct ReceiverState {
     float lossRate = 0.0f;       // 当前丢包率 (0.0 ~ 1.0)
     float jitterMs = 0.0f;       // 当前抖动 (ms)
     int   currentLayer = 1;     // 当前选中层 (0=低层, 1=高层)
+#ifdef FEATURE_INDEPENDENT_SIMULCAST_LAYERS
+    int   cameraLayer = 1;
+    int   screenLayer = 1;
+#endif
     uint64_t lastUpdateMs = 0; // 上次 RTCP 更新时间
     std::map<unsigned int, StreamQualityState> streamQuality;
 };
@@ -84,9 +88,10 @@ private:
 
     // 根据 RTCP RR 更新接收端状态 + 选层决策
     void updateReceiverState(int meetingId, int userId, unsigned int reporteeSsrc,
-                             uint32_t extendedMaxSeq, float lossRate, float jitterMs);
+                             uint32_t extendedMaxSeq, float lossRate, float jitterMs,
+                             int reporteeStreamType = -1);
     // 获取接收端当前应接收的层 (0=低层, 1=高层)
-    int  getCurrentLayer(int meetingId, int userId) const;
+    int  getCurrentLayer(int meetingId, int userId, int streamType = -1) const;
     // 检查并重置超时的接收端(>10s 无 RTCP → 降到最低层)
     void checkTimeoutReceivers();
 

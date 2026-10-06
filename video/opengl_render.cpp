@@ -1,5 +1,9 @@
 #include "opengl_render.h"
 #include "../tracelog.h"
+#include <utility>
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+#include "../telemetry/rtc_qos_collector.h"
+#endif
 
 OpenGLRenderer::OpenGLRenderer(QWidget *parent)
     : QOpenGLWidget(parent)
@@ -139,6 +143,17 @@ void OpenGLRenderer::paintGL()
 {
     static int drawCnt = 0;
     glClear(GL_COLOR_BUFFER_BIT);
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    if (m_hasPendingFrame) {
+        uploadMain(m_pendingFrame, m_pendingW, m_pendingH);
+        m_mainCaptureMs = m_pendingCaptureMs;
+        m_mainSsrc = m_pendingSsrc;
+        m_pendingTelemetryFrame = m_mainSsrc > 0;
+        m_hasFrame = true;
+        m_hasPendingFrame = false;
+        m_pendingFrame = YuvFrame();
+    }
+#endif
     if (!m_hasFrame) return;
 
     m_emptyVao.bind();
@@ -153,6 +168,12 @@ void OpenGLRenderer::paintGL()
     if (m_hasFrame) {
         glViewport(0, 0, fbW, fbH);
         bindAndDraw(m_yTexture, m_uTexture, m_vTexture);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        if (m_pendingTelemetryFrame && m_mainSsrc > 0) {
+            RtcQosCollector::instance()->recordFrameRendered(m_mainSsrc);
+            m_pendingTelemetryFrame = false;
+        }
+#endif
     }
 
     GLenum err = glGetError();
@@ -170,9 +191,21 @@ void OpenGLRenderer::resizeGL(int w, int h)
 
 // ── Slots ──────────────────────────────────────────────────
 
-void OpenGLRenderer::slot_setFrame(YuvFrame frame, int width, int height, qint64 captureMs)
+void OpenGLRenderer::slot_setFrame(YuvFrame frame, int width, int height,
+                                   qint64 captureMs, unsigned int ssrc)
 {
     static int cnt = 0;
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    m_pendingFrame = std::move(frame);
+    m_pendingW = width;
+    m_pendingH = height;
+    m_pendingCaptureMs = captureMs;
+    m_pendingSsrc = ssrc;
+    m_hasPendingFrame = true;
+    update();
+    if (++cnt % 150 == 0)
+        TRACE("GL_MAIN queued latest %dx%d capMs=%lld", width, height, captureMs);
+#else
     if (m_yTexture == 0) {
         if (++cnt % 150 == 0) TRACE("GL_MAIN tex=0 skip #%d", cnt);
         update(); return;
@@ -181,16 +214,27 @@ void OpenGLRenderer::slot_setFrame(YuvFrame frame, int width, int height, qint64
     uploadMain(frame, width, height);
     m_hasFrame = true;
     m_mainCaptureMs = captureMs;
+    m_mainSsrc = ssrc;
+    m_pendingTelemetryFrame = ssrc > 0;
     doneCurrent();
     update();
     if (++cnt % 150 == 0) TRACE("GL_MAIN frame %dx%d tex=%u capMs=%lld", width, height, m_yTexture, captureMs);
+#endif
 }
 
 void OpenGLRenderer::slot_clear()
 {
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    m_hasPendingFrame = false;
+    m_pendingFrame = YuvFrame();
+    m_hasFrame = false;
+    m_pendingTelemetryFrame = false;
+#else
     makeCurrent();
     m_hasFrame = false;
+    m_pendingTelemetryFrame = false;
     doneCurrent();
+#endif
     update();
 }
 

@@ -6,6 +6,9 @@
 #include<QMutex>
 #include<QQueue>
 #include<QMap>
+#ifdef FEATURE_TEST_AUTOMATION
+#include<QTimer>
+#endif
 #include<atomic>
 
 extern "C" {
@@ -15,6 +18,7 @@ extern "C" {
 struct AudioFrame {
     QByteArray pcm;
     qint64 captureMs;
+    unsigned int ssrc = 0;
 };
 
 class AudioDsp;
@@ -39,11 +43,15 @@ public:
     static constexpr int QUEUE_MIN = 5;
     static constexpr int QUEUE_MAX = 15;
     bool init();
+#ifdef FEATURE_TEST_AUTOMATION
+    bool initSynthetic();
+#endif
     void destroy();
     void start();
     void stop();
     void setAudioDsp(AudioDsp* dsp);
-    void pushFrame(QByteArray pcm, qint64 captureMs); //帧放入播放队列
+    void pushFrame(QByteArray pcm, qint64 captureMs,
+                   unsigned int ssrc = 0); //帧放入播放队列
     // 接收远端 Opus 编码音频帧 → 按 SSRC 解码 → PCM 入队
     void recvRemoteAudio(QByteArray opusData, qint64 captureMs = 0, unsigned int ssrc = 0);
 
@@ -58,6 +66,9 @@ signals:
 private slots:
     // AudioDecoder 解码完成 → 将 PCM 入队
     void onRemotePcmDecoded(QByteArray pcm);
+#ifdef FEATURE_TEST_AUTOMATION
+    void syntheticPlaybackTick();
+#endif
 
 private:
     SDL_AudioDeviceID m_device;
@@ -67,6 +78,9 @@ private:
     std::atomic<bool> m_isBuffer;
     AudioDsp* m_pAudioDsp;
     std::atomic<qint64> m_currentPlaybackMs{0};
+#ifdef FEATURE_TEST_AUTOMATION
+    QTimer m_syntheticPlaybackTimer;
+#endif
 
     // Per-SSRC Opus 解码器：每路远端音频独立解码，避免跨流 PLC 状态污染
     QMap<unsigned int, RemoteAudioStream> m_remoteStreams;

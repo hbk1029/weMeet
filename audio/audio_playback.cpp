@@ -3,6 +3,9 @@
 #include "audio_decoder.h"
 #include "tracelog.h"
 #include <cstring>
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+#include "../telemetry/rtc_qos_collector.h"
+#endif
 
 extern "C" {
 #include <SDL.h>
@@ -17,6 +20,12 @@ AudioPlayback::AudioPlayback(QObject *parent)
       m_pAudioDsp(nullptr),
       m_currentPlaybackMs(0)
 {
+#ifdef FEATURE_TEST_AUTOMATION
+    m_syntheticPlaybackTimer.setTimerType(Qt::PreciseTimer);
+    m_syntheticPlaybackTimer.setInterval(20);
+    connect(&m_syntheticPlaybackTimer, &QTimer::timeout,
+            this, &AudioPlayback::syntheticPlaybackTick);
+#endif
 }
 
 // 析构函数：销毁播放设备
@@ -63,6 +72,17 @@ bool AudioPlayback::init()
     return true;
 }
 
+#ifdef FEATURE_TEST_AUTOMATION
+bool AudioPlayback::initSynthetic()
+{
+    if (m_running) return false;
+    m_isBuffer.store(false);
+    m_running = true;
+    m_syntheticPlaybackTimer.start();
+    return true;
+}
+#endif
+
 // 销毁音频播放设备
 void AudioPlayback::destroy()
 {
@@ -100,12 +120,41 @@ void AudioPlayback::start()
 void AudioPlayback::stop()
 {
     if (!m_running) return;
-    SDL_PauseAudioDevice(m_device, 1);
+#ifdef FEATURE_TEST_AUTOMATION
+    m_syntheticPlaybackTimer.stop();
+#endif
+    if (m_device != 0) SDL_PauseAudioDevice(m_device, 1);
     m_running = false;
     m_isBuffer.store(false);
     QMutexLocker lock(&m_mutex);
     m_queue.clear();
 }
+
+#ifdef FEATURE_TEST_AUTOMATION
+void AudioPlayback::syntheticPlaybackTick()
+{
+    if (!m_running) return;
+    if (!m_isBuffer.load()) {
+        QMutexLocker lock(&m_mutex);
+        if (m_queue.size() < QUEUE_MIN) return;
+        m_isBuffer.store(true);
+    }
+
+    AudioFrame frame;
+    int remainingFrames = 0;
+    {
+        QMutexLocker lock(&m_mutex);
+        if (!m_queue.isEmpty()) frame = m_queue.dequeue();
+        remainingFrames = m_queue.size();
+    }
+    if (frame.pcm.isEmpty()) return;
+    m_currentPlaybackMs.store(frame.captureMs, std::memory_order_release);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->recordFrameRendered(frame.ssrc);
+    RtcQosCollector::instance()->setAudioFifoMs(frame.ssrc, remainingFrames * 20);
+#endif
+}
+#endif
 
 // 设置音频 DSP 处理器（用于 AEC 回声消除）
 void AudioPlayback::setAudioDsp(AudioDsp *dsp)
@@ -114,7 +163,7 @@ void AudioPlayback::setAudioDsp(AudioDsp *dsp)
 }
 
 // 将 PCM 音频帧放入播放队列
-void AudioPlayback::pushFrame(QByteArray pcm, qint64 captureMs)
+void AudioPlayback::pushFrame(QByteArray pcm, qint64 captureMs, unsigned int ssrc)
 {
     if (!m_running) return;
 
@@ -122,14 +171,21 @@ void AudioPlayback::pushFrame(QByteArray pcm, qint64 captureMs)
 
     // 队列已满时丢弃最旧的帧，避免内存无限增长
     while (m_queue.size() >= QUEUE_MAX) {
-        m_queue.dequeue();
+        const AudioFrame dropped = m_queue.dequeue();
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        RtcQosCollector::instance()->recordAudioFifoDrop(dropped.ssrc);
+#endif
     }
 
     // 构造帧并入队
     AudioFrame frame;
     frame.pcm       = pcm;
     frame.captureMs = captureMs;
+    frame.ssrc      = ssrc;
     m_queue.enqueue(frame);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->setAudioFifoMs(ssrc, m_queue.size() * 20);
+#endif
 }
 
 // SDL 音频回调函数：由 SDL 音频线程调用，填充播放缓冲区
@@ -153,11 +209,17 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
 
     // 从队列中取出一帧
     AudioFrame frame;
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    int remainingFrames = 0;
+#endif
     {
         QMutexLocker lock(&self->m_mutex);
         if (!self->m_queue.isEmpty()) {
             frame = self->m_queue.dequeue();
         }
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+        remainingFrames = self->m_queue.size();
+#endif
     }
 
     // 帧为空则输出静音
@@ -171,6 +233,10 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
 
     // 更新当前播放时间戳（供 Syncer 获取播放位置）
     self->m_currentPlaybackMs.store(frame.captureMs, std::memory_order_release);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->recordFrameRendered(frame.ssrc);
+    RtcQosCollector::instance()->setAudioFifoMs(frame.ssrc, remainingFrames * 20);
+#endif
 
     // 将 PCM 混入 SDL 输出缓冲区
     SDL_MixAudioFormat(stream,
@@ -228,7 +294,10 @@ void AudioPlayback::onRemotePcmDecoded(QByteArray pcm)
         }
     }
 
-    pushFrame(pcm, captureMs);
+#ifdef FEATURE_RTC_QOS_TELEMETRY
+    RtcQosCollector::instance()->recordFrameDecoded(ssrc);
+#endif
+    pushFrame(pcm, captureMs, ssrc);
     Q_EMIT sig_remotePcmForMix(pcm, ssrc, captureMs);
 }
 
