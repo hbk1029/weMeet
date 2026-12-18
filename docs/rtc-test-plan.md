@@ -1,8 +1,8 @@
 # WeMeet RTC 测试体系实施计划
 
-状态：RTC-T0～T3 与 RTC-T9a 已完成；RTC-T4～T9 待推进
+状态：RTC-T0～T6、RTC-T8a 基础功能、RTC-T9a、60 分钟双客户端单机长稳与 20 次有节奏服务进程恢复已完成；RTC-T7 工具已完成但全档准出未关闭；有效 8 用户传输长稳已得到可复现规则下的 FAIL，RTC-T8/T9 高阶项待定位和推进
 
-更新时间：2026-10-06
+更新时间：2026-10-18
 
 本文是 RTC 测试体系的实施顺序、阶段边界、产物和验收条件的权威来源。指标、公式、字段和阈值以 `rtc-metrics-definition.md` 为准；当前实现与部署状态仍以 `STATUS.md` 和源码为准。
 
@@ -10,7 +10,7 @@
 
 仓库已经具备 `FEATURE_TEST_AUTOMATION` 隔离的测试客户端、双进程 PowerShell 编排、Hardware/Synthetic 媒体源、统一事件上下文、逐 SSRC QoS/首帧/卡顿 JSONL、进程资源、MP4/日志/服务稳定性断言、JSON/CSV/离线 HTML/manifest，以及 Fast/Media/Full 统一入口。2026-10-06 的最终 Fast 和 10 分钟 RTC Baseline Synthetic 均为 PASS；P0 的确定性视频质量、生产 AudioDsp/SpeexDSP AEC 与物理声学门禁继续保留。
 
-现有最小闭环已经能按 `test_run_id/room_id/session_id/user_id/ssrc` 归因登录、会议控制、正式编解码、RTP/RTCP over UDP、首帧、QoS、卡顿、进程资源、远端呈现和录制，并形成分位数准出。尚未完成的是标准媒体 dump、完整音视频质量、精确跨机器延迟、UDP netem、Headless 多人压力和 30～60 分钟长稳。
+现有闭环已经能按 `test_run_id/room_id/session_id/user_id/ssrc` 归因登录、会议控制、正式编解码、RTP/RTCP over UDP、首帧、QoS、卡顿、进程资源、远端呈现、相对 A/V 同步和录制，并形成分位数准出。标准媒体 dump、基础音视频质量、UDP netem、Headless 传输并发/生命周期、60 分钟双客户端单机长稳和 20 次有节奏服务进程/监听恢复已有真实报告；8 用户 staging 传输长稳也已形成有效 FAIL 证据。尚未完成的是精确跨机器 E2E、完整 PESQ/STOI/VMAF/AEC 扩展、生产 codec Headless 媒体启停与带宽容量、全档弱网恢复准出、8 用户传输失败定位与复跑、60 分钟原生 codec 多人和在房媒体跨服务重启。
 
 源码与原始需求存在以下差异，后续计划以源码为准：
 
@@ -206,9 +206,9 @@ test/artifacts/rtc/<test_run_id>/
 
 ### RTC-T4：标准媒体输入与接收端证据
 
-状态：未开始；依赖 MVP 报告闭环。
+状态：已完成基础版；依赖的 MVP 报告闭环已满足。
 
-P0 插入说明：为减少媒体调优期间反复人工目测，现有 `synthetic_baseline` 已先实现一个窄范围、测试 flag 隔离的参考/解码 PNG 抽样和逐帧时间线，并将视频清晰度/卡顿门禁接入现有媒体报告；非重连基线还插入 4 秒音频静音，以发送/接收零包窗口和恢复时延验收媒体启停。Fast 通过独立 C++ 目标直接验证生产 AudioDsp/SpeexDSP 的 ERLE、双讲近端保留与固定延迟。这些能力仍没有逐 SSRC QoS、通用素材/音频 dump、完整 analyzer 目录和报告 schema，AEC 也没有覆盖物理声学路径，因此不把 RTC-T4 或 RTC-T5 标为完成，也不改变后续阶段依赖。
+实现结果：`synthetic_baseline` 已使用 `standard-media/v1` 确定性 PCM/QImage 和局部闪白+beep cue；测试构建保存参考/接收 PCM、PNG 抽样和逐帧时间线，统一带 `frame_id/capture_ms/arrival_ms`。音频写入采用有界队列和按秒批量落盘，图像编码使用专用线程，避免证据采集阻塞被测媒体线程。`test/fixtures/generate_media.py` 可生成短小离线参考，`test/analyzer/media_dump.py` 校验偏移、格式、帧 ID、时间线和 SSRC；缺失证据保持 `missing/not_evaluated`。
 
 计划文件：
 
@@ -219,9 +219,11 @@ P0 插入说明：为减少媒体调优期间反复人工目测，现有 `synthe
 
 实现边界：优先程序化生成短小 PCM/QImage/闪白+beep 素材，不提交大型 YUV/MP4；增加 `frame_id` 和采集时间戳；只在测试 flag 下保存接收端 PCM/YUV 或 WAV/MP4。
 
+完成证据：dev 双客户端 `test/artifacts/media-smoke/20261006-171443-01d0cc4e/report.md` 的三路 sender/receiver dump 均完整并通过硬门禁；普通 Release 不编译采样路径。
+
 ### RTC-T5：音视频客观质量
 
-状态：未开始；依赖 RTC-T4。
+状态：基础版已完成；RTC-T4 依赖已满足。
 
 计划文件：
 
@@ -231,9 +233,11 @@ P0 插入说明：为减少媒体调优期间反复人工目测，现有 `synthe
 
 第一版硬依赖只覆盖 RMS、Peak、削波、静音、SNR、PSNR、SSIM、黑帧、重复帧和冻结；PESQ、STOI、VMAF 是可选项，缺失不阻塞基础报告生成。
 
+实现结果：`test/analyzer/audio_quality.py`、`video_quality.py` 和 `quality_report.py` 生成 `rtc-objective-quality/v1`；音频用 FFT 在 ±120ms 内对齐并报告增益补偿 SNR 和 80ms 卡顿，视频复用既有配对链路并增加黑帧。`numpy/Pillow` 为硬依赖；PESQ/STOI/VMAF 分开报告依赖状态与指标状态，依赖存在但未运行时仍是 `not_evaluated`，不能写成通过。dev 完成证据同 RTC-T4；最新 Fast `test/artifacts/regression/20261006-171737-ff63f2e4/summary.md` 的 35 项分析/报告单测全部通过。
+
 ### RTC-T6：端到端延迟与音画同步
 
-状态：未开始；依赖 RTC-T4，且必须先修正会议侧真实视频 SSRC/RTCP 映射。
+状态：相对音画同步基础版已完成；跨机器精确时延仍缺独立时钟映射证据，保持 `NOT_EVALUATED`。
 
 计划文件：
 
@@ -243,9 +247,11 @@ P0 插入说明：为减少媒体调优期间反复人工目测，现有 `synthe
 
 完成条件：精确值和估算值字段明确分离；闪白+beep 场景输出 P50/P95/Max；跨机器时钟证据不足时不输出伪精确 E2E 时延。
 
+实现结果：测试构建在音频实际播放出队和远端 OpenGL `paintGL()` 记录呈现证据，`av_sync.py` 比较同一发送端的音视频采集偏差与同一接收端的呈现偏差。`20261006-204733-c74f35d4` 匹配 13 个 cue，P50=-69ms、P95=38ms、范围 -71～38ms并通过 -125～45ms 初始门槛；`cross_machine_e2e_delay` 因没有同步墙钟/RTCP-NTP 证据为 `not_evaluated/null`。生产侧的远端两帧延迟由 `FEATURE_RTC_AV_PRESENTATION_DELAY` 包裹，可一键回退。
+
 ### RTC-T7：UDP 弱网
 
-状态：未开始；依赖 RTC-T9a。
+状态：注入、dry-run、异常回滚和报告接入已完成；mild/medium/severe/recovery 实跑均如实 FAIL，全档媒体准出未完成。
 
 计划文件：
 
@@ -255,19 +261,25 @@ P0 插入说明：为减少媒体调优期间反复人工目测，现有 `synthe
 
 完成条件：支持 baseline/mild/medium/severe/recovery、发布上行/接收下行/双向范围、`--dry-run`，并在正常结束、失败、超时和人工中断后清理 `tc/netem` 规则。
 
+实现结果：五档 profile、UDP 8081 定向过滤、peer IP、ingress/egress/both、5 秒 recovery outage 均已落地；apply 在写入状态后使用 ERR trap 回滚，编排器 `finally` 再幂等清理。cleanup 在状态文件不存在时严格 no-op，不能因 apply 在接管前失败而删除正常 root qdisc；有状态清理后必须重新核对 root/ingress qdisc 与 IFB，恢复不完整会保留状态文件并把媒体报告判为 FAIL，ingress/both 也拒绝接管已有同名 IFB。dev medium 双向 dry-run 命令已核对。staging mild `20261006-213138-2eb743c5`、recovery `20261006-222602-a73a1dc8`、medium `20261007-004114-b9d93820` 和 severe `20261007-004240-ffb89c8b` 均实际完成应用和清理，服务未重启、规则与临时账号已清零；媒体因真实音频卡顿、视频降帧/冻结和 A/V 样本不足或超限判为 FAIL。这证明弱网门禁与恢复动作有效，不代表对应档位已通过。弱网质量调优和单用户 netem 隔离仍待验收。
+
 ### RTC-T8：Headless Client 与多人压力
 
-状态：未开始；依赖两客户端闭环稳定。
+状态：T8a 传输与生命周期基础版已完成；60 分钟失败的分段定位采集已在本地实现，等待 dev VM 恢复后编译和短场景实测；生产 codec/render Headless 未实现。
 
 计划目录：`test/headless-client/`，独立 qmake 目标，复用协议、RTP/RTCP、编解码和状态机模块，不创建 Qt Widgets。
 
 完成条件：支持 2/8 用户、发布/订阅数量、持续时间、媒体启停、重连、慢消费、停止 UDP 读取和异常退出；输出相同事件与 QoS 契约。现有 `stress_runner.py` 继续负责协议级压力，不冒充媒体 Headless Client。
 
+实现结果：Python runner 使用真实 TCP 控制面和 RTP/UDP/SFU 路由，输出事件、逐秒传输 QoS、JSON/CSV/HTML。第一版总包数门禁把低层视频“发送但未被 SFU 转发”误判为通过；新分析器重放旧 30 分钟 `20261006-223159-99e8035d` 后发现 28 条视频接收路径缺失，因此撤销该长稳结论。修正为 SFU 默认高层后，dev/staging 8 用户/2 视频 120 秒控制组均形成 12 个发布流、96 条逐路径检查并 PASS。有效 staging 60 分钟 `20261007-150800-rtc60clean` 则按相同门禁真实 FAIL：12 条发送检查通过，84 条订阅接收检查均被中途零包窗切断，聚合交付率 85.6202%；服务进程未重启且测试数据精确清零。2026-10-18 已在本地增加服务端逐发布流 `recvfrom`、逐订阅端 `sendto`、socket 缓冲/错误窗口，runner CPU/RSS/句柄/调度间隔/UDP 主机错误与 `server_forward.py` 分段分析；标准 smoke/60m 场景要求该证据，遥测队列丢包直接失败。Python 定向单测已通过，但 dev VM 当前地址漂移且未运行，服务端 qmake/clean build 与 120 秒实测尚未完成，不能据此宣称根因已经确定。100 次正常 churn、50 次异常断连、5 分钟慢接收、停止 UDP 和重连仍有独立 PASS 报告，慢端以外 7 个接收者最小收包数达到中位数 99.998%。当前负载不是可解码 H.264/Opus，`decode_fps/render_fps/objective_media_quality` 始终缺失；只有传输级媒体启停已实现，生产 codec 复用仍属于 T8b。
+
 ### RTC-T9：完整准出与长稳
 
-状态：未开始；依赖 RTC-T5～T8 中对应场景。
+状态：双客户端正式 codec 链路 60 分钟、20 次有节奏服务进程/监听恢复及在房传输级恢复已完成；有效 8 用户传输长稳已执行但 FAIL，60 分钟原生 codec 多人和原生媒体跨重启未完成。
 
 完成条件：100 次进房样本、8 人资源场景、100 次 churn、50 次客户端异常退出、20 次服务端恢复和 30～60 分钟长稳均能生成隔离报告；资源回到稳定基线，缺失指标不默认为零，一个慢接收者只影响自身。
+
+当前结果：`20261006-233118-f82b846d` 的双客户端 dev Synthetic 连续 3,602.4 秒并通过首帧、QoS、卡顿、资源增长、录制和服务稳定性 10 项长稳门禁；旧 8 人/2 视频 30 分钟报告因 28 条视频接收路径缺失已撤销，只保留为“旧门禁会漏报”的反例；有效 8 人/2 视频 60 分钟 `20261007-150800-rtc60clean` 已按逐 SSRC 连续性门禁 FAIL，不能计为完成，必须先增加服务端转发计数、接收 socket 丢包/资源和分布式 runner 对照后复跑。T8a 已完成 100 次 churn、50 次异常退出和慢端隔离。服务重启测试中，无间隔运行在第 6 次准确暴露 systemd `StartLimitBurst=5/10s`，间隔 3 秒后 `20261006-224919-33b5c1c4` 完成 20/20 次，恢复 P95=132ms，TCP/UDP 探针全部通过；`20261006-234902-c457aab9` 又验证了新 PID 下双方重新登录/入会/订阅和重启后双向 RTP 持续收发。仍需关闭 8 用户传输 FAIL、补 60 分钟原生 codec 多人资源趋势及原生媒体跨重启恢复，才能把 RTC-T9 标为完成。
 
 ## 验证分层
 

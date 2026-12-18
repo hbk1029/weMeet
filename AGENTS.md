@@ -27,7 +27,7 @@ C++ Qt5 视频会议系统，功能：实时音视频通话、屏幕共享、文
 | 客户端 | Qt 5.15.2 MinGW 8.1 **32bit**（Widgets + Designer）|
 | 音频 | Opus 编码 + SpeexDSP（AEC / AGC / NS）|
 | 视频 | FFmpeg 4.2.2 H.264 + OpenCV 采集 + OpenGL 渲染，YUV 直出（无双重转换）|
-| 网络 | Qt `QTcpSocket`/`QUdpSocket`（`TcpMediator`/`UdpMediator` 继承 `NetMediator`）|
+| 网络 | Qt `QTcpSocket`/`QUdpSocket`（`TcpClient` / `UdpClient`；媒体协议由 `RtpClient` 处理）|
 | 服务端 | Ubuntu 22.04 + GCC，**纯 C++（无 Qt）**，MySQL + BCrypt |
 
 ## 目录结构
@@ -40,9 +40,12 @@ WeMeetClient/            # Qt5 客户端（Windows）
 ├── friend_list.*         # 好友列表（QListView + Model + Delegate）
 ├── chat_dialog.*         # 私聊；chat_bubble_delegate.* 聊天气泡
 ├── audio/                # 采集/播放/编码/解码/DSP
-├── video/                # 采集/编码/解码/OpenGL渲染/屏幕共享/Simulcast/录制
-├── network/              # tcp_mediator / udp_mediator / rtp_packeter / rtcp_manager / rtp_retrans
-├── Mediator/             # net_mediator（网络中介者基类）
+├── video/                # 采集/编码/解码/OpenGL渲染/屏幕共享/Simulcast
+├── sync/                 # AVSync：同步决策、暂存和呈现队列
+├── recording/            # MediaRecorder：AAC + H.264 本地录制
+├── network/              # tcp_client / udp_client
+│   ├── rtp/              # RtpClient / RtpPacketer / RtpPacer / RtpRetrans
+│   └── rtcp/             # RtcpManager
 ├── WeMeetServer/         # C++ 服务端源码（git 跟踪，需同步到 VM）
 │   ├── Kernel/           # 会议调度、SFU 转发、协议分发
 │   ├── Net/              # tcp_server / udp_server / def.h（协议号，两端须同步）
@@ -91,7 +94,7 @@ bash scripts/build-server.sh Debug dev
 
 - **SFU 双流 Simulcast**：当前 v2 摄像头为 320×240/500kbps 与 640×480/7Mbps；屏幕高层保持物理宽高比且不超过 1600×1000，低/高层为 1Mbps/6Mbps。编码器初值、两人会议策略和 RTCP 基准已经统一；服务端先按订阅过滤，再按接收端与被报告 SSRC 的新鲜 RR 选层。完整细节以 `docs/ARCHITECTURE.md` 和源码为准。
 - **Last-N 视频解码**：按音频活跃度 Top-4 解码，其余定格快照 + 灰名，说话秒恢复。
-- **AVSync 唇音同步**：以音频播放位置和 `captureMs` 为主做 200ms/250ms 窗口决策；同步器具备 RTCP/SSRC 映射能力，但会议侧目前没有传入真实视频 SSRC，属于部分接入。
+- **AVSync 唇音同步**：位于 `sync/`，使用真实视频 SSRC、匹配发布者的音频播放时钟做 200ms/250ms 窗口决策；统一持有暂存及两帧呈现队列。`FEATURE_RTC_PER_STREAM_SYNC` 控制分流时钟，超过 100ms 无播放进展即绕过同步；完整多人实时混音仍未实现。
 - **录制**：AAC + H.264 混流 MP4，独立 `QThread`，多路混音（`map<ssrc>`），无帧时写静音。
 - **协议**：自定义二进制协议，`_DEF_PROTOCOL_BASE=1000`，协议号定义在两端 `network/def.h` 与 `WeMeetServer/Net/def.h`（**必须保持同步**）。
 
@@ -112,6 +115,7 @@ bash scripts/build-server.sh Debug dev
 - ⚠️ 同机双客户端只能一个开摄像头（cam0 独占）。
 - 常规双客户端人声测试使用耳机，避免把同机声学回授误当产品回声；`test/run_acoustic_loop.ps1` 的物理 AEC 闭环例外，必须按脚本提示使用外放形成可测耦合。
 - TCP 信令冒烟脚本：`test/smoke_test.py`；默认只连接当前服务，`--build`/`--restart` 会改变 VM 构建或运行状态，执行前先读脚本和 `docs/STATUS.md`。账号密码只从测试环境变量读取。
+- 本地管线回归：`test/run_cpp_test.ps1 -Name pipeline_test`，无需服务端；覆盖 TCP/UDP 回环、RTP 重组、Pacer、AVSync 和合成播放时钟，已纳入 Fast；不能替代真实设备/公网媒体验收。
 - 统一自动回归入口：`test/run_regression.ps1`；`Fast` 覆盖协议/RTP/信令，`Media` 可选真实设备或确定性合成媒体，`Full` 依次执行全部自动检查。Fast 与 Media 的凭据都只从 `WEMEET_TEST_ACCOUNT_*` / `WEMEET_TEST_PASSWORD_*` 环境变量读取；`-Profile` 决定默认目标配置，显式 `WEMEET_SRV` 可覆盖。
 
 ## 上下文维护

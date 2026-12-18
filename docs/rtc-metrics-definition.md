@@ -2,7 +2,7 @@
 
 状态：RTC-T0 指标契约 v1；RTC-T2/T3/T9a 最小实现已验收
 
-更新时间：2026-10-06
+更新时间：2026-10-18
 
 本文是 RTC 自动测试的指标、事件、聚合和准出语义的权威来源。RTC-T2/T3/T9a 对应的两客户端最小埋点、采集器和报告已经实现；RTC-T4～T9 的标准素材、完整质量、弱网、多人和长稳仍按 `rtc-test-plan.md` 推进，不能因最小闭环通过而写成已实现。
 
@@ -152,6 +152,27 @@ UDP 首包探测包、RTCP 包和 TCP 视频停止显示通知不计入 `first_r
 
 网络原始丢包、恢复后丢包、SFU 队列丢弃、Jitter Buffer 丢弃、解码器丢帧和渲染丢帧必须分别统计，不能用单一 `loss` 字段替代。
 
+### Headless 逐 SSRC 传输连续性
+
+无故障基线额外输出 `transport-continuity.json`。发布集合来自每个 `publish_begin` 的 `user_id + ssrc + stream_type`，不能从预期配置凭空补齐；每个发布流必须同时具有本发布端的 `send` 快照和其余所有订阅端的 `receive` 快照。每条检查至少记录 `rows`、`active_coverage_seconds`、`zero_windows`、`packets_total` 和 `pass`。
+
+- 8 用户、8 路音频、2 路摄像头和 2 路屏幕应得到 12 个唯一发布流、96 条检查，即每流 1 个发送端加 7 个接收端。
+- 60 分钟场景的每条路径必须存在连续至少 3540 秒的非零窗口，30 分钟至少连续 1770 秒；短场景保留串行登录、入会和订阅的 10 秒启动余量。
+- 零包或相邻快照间隔超过 2.5 秒会切断连续窗口；串行启动和停止后的最后部分窗只有位于合格连续窗口之外时才可占用明确余量。最长连续窗口不足、发布流数量不足或接收路径缺失均为 FAIL。
+- 弱网、重连、主动停收、媒体启停和 churn 场景具有预期中断，不使用无中断连续性门禁，必须按各自场景契约评价。
+- 该门禁只证明 RTP/UDP/SFU 传输；`decode_fps`、`render_fps` 和客观媒体质量在 Headless 随机载荷下继续保持缺失。
+
+### Headless 分段定位与资源证据
+
+要求服务端转发证据的场景额外输出 `server/events.jsonl` 和 `server-forward-evidence.json`。服务端在 `FEATURE_RTC_TEST_TELEMETRY` 下按约 1 秒窗口记录 `server_receive_snapshot`、逐订阅端 `server_forward_snapshot` 与 `server_udp_socket_snapshot`；字段至少包括发布用户、订阅用户、SSRC、媒体类型、窗口时长、收包/字节、转发包/字节、`sendto` 错误数及实际 `SO_RCVBUF/SO_SNDBUF`。快照在路由锁外进入异步有界队列，不允许媒体线程逐包写盘。
+
+- 发布端连续而 `server_receive_snapshot` 中断，只能定位到发布端至 SFU `recvfrom` 之前；不能仅据此区分公网、主机网络栈或服务端调度。
+- 服务端接收连续而某个 `server_forward_snapshot` 中断，定位到 SFU 订阅/选层/下行发送阶段；`send_errors` 非零是独立失败。
+- 服务端逐订阅端转发连续而客户端接收中断，定位到 SFU `sendto` 之后至 runner 消费之前；需要结合接收 socket、主机 UDP 错误和 runner 调度证据继续判断。
+- `telemetry_queue_drop` 会使本轮服务端证据直接 FAIL；丢失的观察样本不能解释为业务零包或成功。
+
+Headless 根目录的 `resources.jsonl` 使用 `rtc-resource/v1`，每秒记录进程 CPU、RSS、线程、句柄/文件描述符、每客户端 UDP socket 缓冲区、接收调用/超时/错误/无效包增量和接收循环最大调度间隔。Windows 只能从 `GetUdpStatisticsEx` 取得主机级 UDP 接收错误，无法从标准 API 得到单 socket 内核丢包；Linux 从 `/proc/net/snmp` 记录主机级 `InErrors/RcvbufErrors`。两类主机计数必须标记 `scope=host`，不可冒充当前进程或当前 socket；采集不到的值放入 `missing_fields`，不能写成 `0`。
+
 ## 卡顿定义
 
 有效播放区间从对应流首次可播放/可渲染开始，到用户主动关闭、取消订阅、离房或进程结束为止。主动静音、主动关摄像头、Last-N 有意冻结和场景声明的停播区间不计为异常卡顿。
@@ -223,7 +244,9 @@ Fast 使用生产 `AudioDsp` 与同一 SpeexDSP DLL，输入 48kHz/20ms 确定�
 - 精确视频时延：`video_render_timestamp - video_capture_timestamp`。
 - 未完成跨机器时钟映射时：`estimated_e2e_delay_ms = RTT/2 + jitter_buffer_delay + decode_time + render_queue_delay`。
 - `av_sync_offset_ms = video_e2e_delay_ms - audio_e2e_delay_ms`；正值表示视频比音频更晚。
+- 当前基础版不直接相减发送端与接收端时钟，而按每个同周期 cue 计算：`capture_skew_ms = video_capture_ms - audio_capture_ms`、`presentation_skew_ms = video_present_ms - audio_playout_ms`、`av_sync_offset_ms = presentation_skew_ms - capture_skew_ms`。前一组时间戳共享发送端会话时钟，后一组共享接收端 `StatsCollector` 时钟，因此两个时钟原点在差分中抵消；该值只代表相对 A/V 同步，不能命名或解释为跨机器绝对 E2E。
 - 闪白画面和同步 beep 场景输出 P50/P95/Max。初始实验门槛为 `-125 ms <= av_sync_offset_ms <= +45 ms`。
+- 分母为同时检测到音频 beep 与画面 checker 的匹配 cue，基础场景至少 5 个；输出匹配数、P50/P95/Min/Max。样本不足为 `NOT_EVALUATED`，任一样本越过上下界则为 `FAIL`。`cross_machine_e2e_delay` 在缺少同步墙钟或可验证 RTCP-NTP 映射时必须为 `not_evaluated/null`。
 
 ## 初始准出线
 
@@ -258,3 +281,5 @@ Fast 使用生产 `AudioDsp` 与同一 SpeexDSP DLL，输入 48kHz/20ms 确定�
 - 结束后房间、用户、SSRC、线程、Socket/Handle 回到稳定基线，RSS 和队列没有持续线性增长，一个慢接收者只影响自身下行。
 
 这些门槛只有在所需指标已采集、样本数满足且对应场景实际执行后才能判定 PASS；否则结果为 `NOT_EVALUATED`，不能判定为通过。
+
+2026-10-31 首包埋点实现：`first_rtp_sent` 由 `RtpClient::packetSent` 在 `UdpClient::sendData` 实际写成功后触发；Pacer 入队和空载荷 NAT probe 均不算发送成功。重构前后的首包时延报告需注意此修正，不沿用旧排队时刻作为实际发送证据。

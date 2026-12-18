@@ -1,0 +1,20 @@
+{
+  "name": "headless_media_toggle",
+  "users": 2,
+  "publishers": 2,
+  "video_publishers": 1,
+  "duration_seconds": 70,
+  "audio_pps": 50,
+  "camera_fps": 10,
+  "screen_fps": 5,
+  "camera_payload_bytes": 600,
+  "screen_payload_bytes": 900,
+  "media_toggles": [
+    {"at_seconds": 10, "client_index": 0, "stream_type": "audio", "enabled": false},
+    {"at_seconds": 15, "client_index": 0, "stream_type": "camera", "enabled": false},
+    {"at_seconds": 20, "client_index": 0, "stream_type": "screen", "enabled": false},
+    {"at_seconds": 30, "client_index": 0, "stream_type": "audio", "enabled": true},
+    {"at_seconds": 35, "client_index": 0, "stream_type": "camera", "enabled": true},
+    {"at_seconds": 40, "client_index": 0, "stream_type": "screen", "enabled": true}
+  ]
+}

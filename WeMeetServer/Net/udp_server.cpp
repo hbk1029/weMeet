@@ -2,6 +2,8 @@
 #include <iostream>
 #include <cstring>
 #include <algorithm>
+#include <chrono>
+#include <tuple>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -10,6 +12,24 @@
 #include "../Telemetry/rtc_event_writer.h"
 #endif
 using namespace std;
+
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+namespace {
+
+struct RtcForwardWindowCounters {
+    int64_t packets = 0;
+    int64_t bytes = 0;
+    int64_t sendErrors = 0;
+};
+
+uint64_t rtcSteadyMs()
+{
+    return static_cast<uint64_t>(chrono::duration_cast<chrono::milliseconds>(
+        chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+}  // namespace
+#endif
 
 UDPServer::UDPServer() : m_sock(-1), m_running(false), m_thread(0), m_port(0) {}
 
@@ -191,6 +211,96 @@ void* UDPServer::recvThread(void* arg)
     int timeoutCheckCounter = 0;
     int fwdCount = 0; // 转发成功计数
 
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    using ReceiveKey = tuple<int, int, unsigned int, int>;
+    using ForwardKey = tuple<int, int, int, unsigned int, int>;
+    map<ReceiveKey, RtcForwardWindowCounters> receiveWindows;
+    map<ForwardKey, RtcForwardWindowCounters> forwardWindows;
+    uint64_t telemetryWindowStartedMs = rtcSteadyMs();
+    int64_t windowPacketsReceived = 0;
+    int64_t windowBytesReceived = 0;
+    int64_t windowPacketsForwarded = 0;
+    int64_t windowBytesForwarded = 0;
+    int64_t windowSendErrors = 0;
+    int actualRcvbuf = 0;
+    int actualSndbuf = 0;
+    socklen_t socketOptionLength = sizeof(int);
+    if (getsockopt(self->m_sock, SOL_SOCKET, SO_RCVBUF,
+                   &actualRcvbuf, &socketOptionLength) != 0) {
+        actualRcvbuf = -1;
+    }
+    socketOptionLength = sizeof(int);
+    if (getsockopt(self->m_sock, SOL_SOCKET, SO_SNDBUF,
+                   &actualSndbuf, &socketOptionLength) != 0) {
+        actualSndbuf = -1;
+    }
+
+    auto emitForwardWindows = [&](bool force) {
+        const uint64_t nowMs = rtcSteadyMs();
+        const uint64_t elapsedMs = nowMs - telemetryWindowStartedMs;
+        if (!force && elapsedMs < 1000) return;
+        if (receiveWindows.empty() && forwardWindows.empty()
+                && windowSendErrors == 0) {
+            telemetryWindowStartedMs = nowMs;
+            return;
+        }
+
+        for (const auto& item : receiveWindows) {
+            RtcServerTelemetry::Event event;
+            event.name = "server_receive_snapshot";
+            event.result = "observed";
+            event.roomId = get<0>(item.first);
+            event.userId = get<1>(item.first);
+            event.ssrc = get<2>(item.first);
+            event.streamType = RtcServerTelemetry::streamTypeName(get<3>(item.first));
+            event.direction = "receive";
+            event.windowDurationMs = static_cast<int64_t>(elapsedMs);
+            event.packetsReceived = item.second.packets;
+            event.bytesReceived = item.second.bytes;
+            RtcServerTelemetry::EventWriter::instance().emit(event);
+        }
+        for (const auto& item : forwardWindows) {
+            RtcServerTelemetry::Event event;
+            event.name = "server_forward_snapshot";
+            event.result = item.second.sendErrors > 0 ? "partial" : "observed";
+            event.roomId = get<0>(item.first);
+            event.userId = get<1>(item.first);
+            event.subscriberId = get<2>(item.first);
+            event.ssrc = get<3>(item.first);
+            event.streamType = RtcServerTelemetry::streamTypeName(get<4>(item.first));
+            event.direction = "send";
+            event.windowDurationMs = static_cast<int64_t>(elapsedMs);
+            event.packetsForwarded = item.second.packets;
+            event.bytesForwarded = item.second.bytes;
+            event.sendErrors = item.second.sendErrors;
+            RtcServerTelemetry::EventWriter::instance().emit(event);
+        }
+
+        RtcServerTelemetry::Event socketEvent;
+        socketEvent.name = "server_udp_socket_snapshot";
+        socketEvent.result = windowSendErrors > 0 ? "partial" : "observed";
+        socketEvent.direction = "process";
+        socketEvent.windowDurationMs = static_cast<int64_t>(elapsedMs);
+        socketEvent.packetsReceived = windowPacketsReceived;
+        socketEvent.bytesReceived = windowBytesReceived;
+        socketEvent.packetsForwarded = windowPacketsForwarded;
+        socketEvent.bytesForwarded = windowBytesForwarded;
+        socketEvent.sendErrors = windowSendErrors;
+        socketEvent.socketRcvbufBytes = actualRcvbuf;
+        socketEvent.socketSndbufBytes = actualSndbuf;
+        RtcServerTelemetry::EventWriter::instance().emit(socketEvent);
+
+        receiveWindows.clear();
+        forwardWindows.clear();
+        windowPacketsReceived = 0;
+        windowBytesReceived = 0;
+        windowPacketsForwarded = 0;
+        windowBytesForwarded = 0;
+        windowSendErrors = 0;
+        telemetryWindowStartedMs = nowMs;
+    };
+#endif
+
     while (self->m_running) {
         sockaddr_in fromAddr{};
         socklen_t fromLen = sizeof(fromAddr);
@@ -247,6 +357,14 @@ void* UDPServer::recvThread(void* arg)
             int streamType = it->second.streamType;
 
 #ifdef FEATURE_RTC_TEST_TELEMETRY
+            if (!isRtcp) {
+                auto& received = receiveWindows[make_tuple(
+                    meetingId, senderId, ssrc, streamType)];
+                ++received.packets;
+                received.bytes += len;
+                ++windowPacketsReceived;
+                windowBytesReceived += len;
+            }
             if (!isRtcp && self->m_rtcFirstReceivedSsrcs.insert(ssrc).second) {
                 RtcServerTelemetry::Event received;
                 received.name = "server_first_rtp_received";
@@ -378,9 +496,25 @@ void* UDPServer::recvThread(void* arg)
                 if (sent >= 0) {
                     ++fwdCount;
 #ifdef FEATURE_RTC_TEST_TELEMETRY
-                    forwardedThisPacket = true;
+                    if (!isRtcp) {
+                        forwardedThisPacket = true;
+                        auto& forwarded = forwardWindows[make_tuple(
+                            meetingId, senderId, target.first, ssrc, streamType)];
+                        ++forwarded.packets;
+                        forwarded.bytes += sent;
+                        ++windowPacketsForwarded;
+                        windowBytesForwarded += sent;
+                    }
 #endif
                 }
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+                else if (!isRtcp) {
+                    auto& forwarded = forwardWindows[make_tuple(
+                        meetingId, senderId, target.first, ssrc, streamType)];
+                    ++forwarded.sendErrors;
+                    ++windowSendErrors;
+                }
+#endif
             }
 #ifdef FEATURE_RTC_TEST_TELEMETRY
             if (!isRtcp && forwardedThisPacket
@@ -398,12 +532,22 @@ void* UDPServer::recvThread(void* arg)
 #endif
         }
 
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+        // Build and enqueue the once-per-second evidence after releasing the
+        // routing mutex so telemetry cannot extend the media routing critical
+        // section as the number of publisher/subscriber paths grows.
+        emitForwardWindows(false);
+#endif
+
         // 每 ~100 包检查一次超时接收端
         if (++timeoutCheckCounter >= 100) {
             timeoutCheckCounter = 0;
             self->checkTimeoutReceivers();
         }
     }
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    emitForwardWindows(true);
+#endif
     return nullptr;
 }
 

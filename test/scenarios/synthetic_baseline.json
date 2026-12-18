@@ -1,6 +1,21 @@
 {
   "name": "synthetic_baseline",
   "mode": "synthetic",
+  "standard_media": {
+    "schema_version": "standard-media/v1",
+    "audio": "pcm_s16le/48000/mono/20ms",
+    "camera": "RGB/640x480/25fps",
+    "screen": "RGB/1280x720/25fps",
+    "sync_cue_period_ms": 2000,
+    "receiver_evidence": ["pcm_index", "png_samples", "frame_timeline", "presentation_timeline"]
+  },
+  "av_sync_thresholds": {
+    "minimum_cues": 5,
+    "minimum_ms": -125,
+    "maximum_ms": 45,
+    "scope": "same_receiver_presentation",
+    "note": "initial project gate, not an external SLA"
+  },
   "timeout_seconds": 90,
   "host_timeline_seconds_after_member_ready": {
     "audio_on": 0,

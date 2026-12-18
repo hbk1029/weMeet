@@ -7,8 +7,13 @@ import sys
 import os
 import struct
 import numpy as np
-from scipy.signal import correlate, resample_poly
-from pesq import pesq
+
+try:
+    from scipy.signal import resample_poly
+    from pesq import pesq
+except ImportError:
+    resample_poly = None
+    pesq = None
 
 
 def load_pcm_chunks(pcm_path, tsv_path):
@@ -20,7 +25,7 @@ def load_pcm_chunks(pcm_path, tsv_path):
     with open(tsv_path, 'r') as f:
         for line in f:
             line = line.strip()
-            if not line:
+            if not line or line.startswith("capture_ms"):
                 continue
             parts = line.split('\t')
             capture_ms = int(parts[0])
@@ -72,6 +77,9 @@ def compute_pesq_mos(pairs):
 
 
 def main(ref_dir, deg_dir):
+    if resample_poly is None or pesq is None:
+        print("PESQ optional dependencies are missing; status=missing")
+        return {"status": "missing", "missing_dependencies": ["scipy", "pesq"]}
     ref_pcm = os.path.join(ref_dir, 'ref_audio.pcm')
     ref_tsv = os.path.join(ref_dir, 'ref_audio.tsv')
     deg_pcm = os.path.join(deg_dir, 'deg_audio.pcm')

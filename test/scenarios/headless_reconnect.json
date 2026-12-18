@@ -1,0 +1,15 @@
+{
+  "name": "headless_reconnect",
+  "users": 2,
+  "publishers": 2,
+  "video_publishers": 1,
+  "duration_seconds": 60,
+  "audio_pps": 50,
+  "camera_fps": 10,
+  "screen_fps": 5,
+  "camera_payload_bytes": 600,
+  "screen_payload_bytes": 900,
+  "reconnect_client_index": 1,
+  "reconnect_at_seconds": 20,
+  "reconnect_pause_ms": 500
+}

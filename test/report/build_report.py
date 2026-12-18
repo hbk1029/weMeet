@@ -71,6 +71,16 @@ def flatten_metrics(metrics: dict[str, Any]) -> list[dict[str, Any]]:
                                  "metric": metric, "statistic": "value",
                                  "value": value,
                                  "status": "observed" if value is not None else "missing"})
+    av_sync = metrics.get("av_sync", {})
+    offsets = av_sync.get("av_sync_offset_ms", {})
+    for statistic in ("p50", "p95", "min", "max"):
+        value = offsets.get(statistic)
+        rows.append({
+            "role": "guest", "group": "av_sync",
+            "metric": "presentation_av_sync_offset_ms",
+            "statistic": statistic, "value": value,
+            "status": av_sync.get("status", "missing") if value is not None else "missing",
+        })
     return rows
 
 
@@ -141,13 +151,25 @@ def build(run_dir: Path) -> dict[str, Any]:
     combined_qos_metrics = aggregate_qos(combined_qos)
     combined_stalls = aggregate_stalls(combined_events)
     combined_resource_metrics = aggregate_resources(combined_resources)
+    av_sync = load_json(run_dir / "av-sync-v1.json")
     metrics = {"roles": roles, "combined": {
         "first_frame": combined_first, "qos": combined_qos_metrics,
         "stalls": combined_stalls, "resources": combined_resource_metrics,
-    }}
+    }, "av_sync": av_sync}
 
     gates: list[dict[str, Any]] = []
-    if scenario_name == "rtc_baseline_10m":
+    sync_thresholds = scenario.get("av_sync_thresholds", {})
+    if sync_thresholds:
+        offsets = av_sync.get("av_sync_offset_ms", {})
+        add_gate(
+            gates, "A/V sync maximum relative-delay offset (ms)",
+            offsets.get("max"), float(sync_thresholds["maximum_ms"]),
+        )
+        add_gate(
+            gates, "A/V sync minimum relative-delay offset (ms)",
+            offsets.get("min"), float(sync_thresholds["minimum_ms"]), "min",
+        )
+    if scenario_name in {"rtc_baseline_10m", "rtc_soak_30m", "rtc_soak_60m"}:
         # SSRCs are registered when a member joins, before the scenario turns
         # each source on.  Subscribe-to-render therefore includes intentional
         # scenario delay.  The active pipeline gate starts at first RTP while
@@ -195,7 +217,13 @@ def build(run_dir: Path) -> dict[str, Any]:
                     if duration_values
                     and all(value is not None for value in duration_values)
                     else None)
-        add_gate(gates, "observed stable duration (seconds)", duration, 570.0, "min")
+        add_gate(
+            gates,
+            "observed stable duration (seconds)",
+            duration,
+            float(thresholds.get("stable_min_duration_seconds", 570.0)),
+            "min",
+        )
 
     base_result = str(base_report.get("result", "FAIL"))
     if base_result == "FAIL" or any(gate["status"] == "FAIL" for gate in gates):

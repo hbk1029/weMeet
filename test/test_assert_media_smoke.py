@@ -1,7 +1,13 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from test.assert_media_smoke import Report, check_audio_mute_restart
+from test.assert_media_smoke import (
+    Report,
+    check_audio_mute_restart,
+    check_orchestration_error,
+)
 
 
 class AudioMuteReportTests(unittest.TestCase):
@@ -58,6 +64,20 @@ class AudioMuteReportTests(unittest.TestCase):
         self.assertGreater(
             report.checks[0]["details"]["receiver_silence"]["nonzero_count"], 0
         )
+
+    def test_orchestration_error_forces_report_failure(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            run_dir = Path(temp_dir)
+            (run_dir / "orchestration-error.txt").write_text(
+                "netem cleanup failed: ssh exited 255\n", encoding="utf-8"
+            )
+            report = Report()
+
+            check_orchestration_error(report, run_dir)
+
+            self.assertEqual("FAIL", report.result)
+            self.assertEqual("orchestration", report.checks[0]["name"])
+            self.assertIn("netem cleanup failed", report.checks[0]["details"]["error"])
 
 
 if __name__ == "__main__":

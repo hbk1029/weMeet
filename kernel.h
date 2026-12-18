@@ -1,13 +1,14 @@
-﻿#ifndef KERNEL_H
+#ifndef KERNEL_H
 #define KERNEL_H
 #include"login_dialog.h"
 #include"friend_list.h"
 #include"friend_item.h"
 #include"./network/def.h"
-#include"./network/tcp_mediator.h"
-#include"./network/udp_mediator.h"
-#include"./network/rtcp_manager.h"
-#include"./network/rtp_retrans.h"
+#include"./network/tcp_client.h"
+#include"./network/udp_client.h"
+#include"./network/rtp/rtp_client.h"
+#include"./network/rtcp/rtcp_manager.h"
+#include"./network/rtp/rtp_retrans.h"
 #include<memory>
 #include<QObject>
 #include<QTimer>
@@ -103,8 +104,9 @@ signals:
     void sig_rtcReconnectEvent(QString state, int attempt, QString reason);
 #endif
 private:
-    std::unique_ptr<TcpMediator> m_pTcpMediator;
-    std::unique_ptr<UdpMediator> m_pUdpMediator;  // RTP 媒体传输
+    std::unique_ptr<TcpClient> m_pTcpClient;
+    std::unique_ptr<UdpClient> m_pUdpClient;
+    std::unique_ptr<RtpClient> m_pRtpClient;  // RTP 媒体传输
 
     //RTCP自适应码率
     std::unique_ptr<RtcpManager> m_pRtcpManager;
@@ -149,11 +151,6 @@ private:
     int m_rtcpTickCount = 0;  // RTCP 定时器计数
     int m_cameraRecvCount = 0;  // dealMeetingVideoNotify 空帧信令计数
     int m_cameraSkipCount = 0;  // dealMeetingVideoNotify 非空帧丢弃计数
-    unsigned short m_audioSeq = 0;   // RTP 音频序列号（跨会议重置）
-    unsigned short m_cameraSeqLow = 0;   // RTP 摄像头低层序列号
-    unsigned short m_cameraSeqHigh = 0;  // RTP 摄像头高层序列号
-    unsigned short m_screenSeqLow = 0;   // RTP 屏幕共享低层序列号
-    unsigned short m_screenSeqHigh = 0;  // RTP 屏幕共享高层序列号
 
     // 心跳
     QTimer* m_pHeartbeatTimer = nullptr;
@@ -186,8 +183,6 @@ private:
     void uninitRtcp();           // 退出/结束会议时清理 RTCP
     void ensureUdpReady();
     void sendJoinMeetingRequest(int meetingCode);
-    bool sendRtpPacket(const QByteArray& data, unsigned char pt,
-                       unsigned short& seq, unsigned int ts, unsigned int ssrc);
 #ifdef FEATURE_RTC_TEST_TELEMETRY
     QString rtcLocalStreamType(quint32 ssrc) const;
     void rtcRegisterRemoteStream(quint32 ssrc, const QString& streamType, int remoteUserId);

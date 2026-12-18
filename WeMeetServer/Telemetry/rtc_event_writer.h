@@ -17,7 +17,16 @@ struct Event {
     std::string direction = "process";
     int roomId = 0;
     int userId = 0;
+    int subscriberId = 0;
     uint32_t ssrc = 0;
+    int64_t windowDurationMs = -1;
+    int64_t packetsReceived = -1;
+    int64_t bytesReceived = -1;
+    int64_t packetsForwarded = -1;
+    int64_t bytesForwarded = -1;
+    int64_t sendErrors = -1;
+    int64_t socketRcvbufBytes = -1;
+    int64_t socketSndbufBytes = -1;
 };
 
 class EventWriter {

@@ -6,6 +6,9 @@
 #ifdef FEATURE_RTC_QOS_TELEMETRY
 #include "../telemetry/rtc_qos_collector.h"
 #endif
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+#include "../stats_collector.h"
+#endif
 
 extern "C" {
 #include <SDL.h>
@@ -128,6 +131,8 @@ void AudioPlayback::stop()
     m_isBuffer.store(false);
     QMutexLocker lock(&m_mutex);
     m_queue.clear();
+    m_playedMs.clear();
+    m_currentPlaybackMs.store(0, std::memory_order_release);
 }
 
 #ifdef FEATURE_TEST_AUTOMATION
@@ -144,11 +149,26 @@ void AudioPlayback::syntheticPlaybackTick()
     int remainingFrames = 0;
     {
         QMutexLocker lock(&m_mutex);
-        if (!m_queue.isEmpty()) frame = m_queue.dequeue();
+        if (!m_queue.isEmpty()) {
+            frame = m_queue.dequeue();
+            if (!frame.pcm.isEmpty())
+                m_playedMs[frame.ssrc] = {frame.captureMs, std::chrono::steady_clock::now()};
+        }
         remainingFrames = m_queue.size();
     }
-    if (frame.pcm.isEmpty()) return;
+    if (frame.pcm.isEmpty()) {
+        // An underrun ends the buffered state. Requiring QUEUE_MIN frames on
+        // recovery prevents the post-mute path from running with a different
+        // playout delay than the initial path.
+        m_isBuffer.store(false);
+        return;
+    }
     m_currentPlaybackMs.store(frame.captureMs, std::memory_order_release);
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    if (StatsCollector::isEnabled())
+        StatsCollector::instance()->recordPresentedAudioFrame(
+            frame.pcm, frame.captureMs, frame.ssrc);
+#endif
 #ifdef FEATURE_RTC_QOS_TELEMETRY
     RtcQosCollector::instance()->recordFrameRendered(frame.ssrc);
     RtcQosCollector::instance()->setAudioFifoMs(frame.ssrc, remainingFrames * 20);
@@ -216,6 +236,8 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
         QMutexLocker lock(&self->m_mutex);
         if (!self->m_queue.isEmpty()) {
             frame = self->m_queue.dequeue();
+            if (!frame.pcm.isEmpty())
+                self->m_playedMs[frame.ssrc] = {frame.captureMs, std::chrono::steady_clock::now()};
         }
 #ifdef FEATURE_RTC_QOS_TELEMETRY
         remainingFrames = self->m_queue.size();
@@ -223,7 +245,10 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
     }
 
     // 帧为空则输出静音
-    if (frame.pcm.isEmpty()) return;
+    if (frame.pcm.isEmpty()) {
+        self->m_isBuffer.store(false);
+        return;
+    }
 
     // 将播放帧送入 AEC 做回声消除参考
     if (self->m_pAudioDsp) {
@@ -233,6 +258,11 @@ void AudioPlayback::playbackCallback(void *userdata, Uint8 *stream, int len)
 
     // 更新当前播放时间戳（供 Syncer 获取播放位置）
     self->m_currentPlaybackMs.store(frame.captureMs, std::memory_order_release);
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    if (StatsCollector::isEnabled())
+        StatsCollector::instance()->recordPresentedAudioFrame(
+            frame.pcm, frame.captureMs, frame.ssrc);
+#endif
 #ifdef FEATURE_RTC_QOS_TELEMETRY
     RtcQosCollector::instance()->recordFrameRendered(frame.ssrc);
     RtcQosCollector::instance()->setAudioFifoMs(frame.ssrc, remainingFrames * 20);
@@ -306,4 +336,28 @@ qint64 AudioPlayback::bufferTimeMs() const
 {
     QMutexLocker lock(&m_mutex);
     return m_queue.size() * 20;
+}
+
+qint64 AudioPlayback::playbackTimeMs(unsigned int ssrc) const
+{
+    QMutexLocker lock(&m_mutex);
+    const auto it = m_playedMs.constFind(ssrc);
+    if (it == m_playedMs.constEnd()) return 0;
+    const auto ageMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - it->playedAt).count();
+    // A muted/stalled sender has no live audio clock to synchronize against.
+    return ageMs <= CLOCK_FRESHNESS_MS ? it->captureMs : 0;
+}
+
+void AudioPlayback::removeStream(unsigned int ssrc)
+{
+    auto it = m_remoteStreams.find(ssrc);
+    if (it != m_remoteStreams.end()) {
+        delete it->decoder;
+        m_remoteStreams.erase(it);
+    }
+    QMutexLocker lock(&m_mutex);
+    m_playedMs.remove(ssrc);
+    for (int i = m_queue.size() - 1; i >= 0; --i)
+        if (m_queue.at(i).ssrc == ssrc) m_queue.removeAt(i);
 }

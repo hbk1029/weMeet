@@ -1,0 +1,12 @@
+{
+  "name": "headless_room_8_users_2_video",
+  "users": 8,
+  "publishers": 8,
+  "video_publishers": 2,
+  "duration_seconds": 1800,
+  "audio_pps": 50,
+  "camera_fps": 10,
+  "screen_fps": 5,
+  "camera_payload_bytes": 600,
+  "screen_payload_bytes": 900
+}

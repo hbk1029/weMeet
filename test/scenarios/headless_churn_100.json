@@ -1,0 +1,7 @@
+{
+  "name": "headless_churn_100",
+  "users": 8,
+  "lifecycle_mode": "graceful_churn",
+  "cycles": 100,
+  "cycle_interval_ms": 50
+}

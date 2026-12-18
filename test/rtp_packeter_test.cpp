@@ -1,6 +1,6 @@
-#include "../network/rtp_packeter.h"
-#include "../network/rtcp_manager.h"
-#include "../video/syncer.h"
+#include "../network/rtp/rtp_packeter.h"
+#include "../network/rtcp/rtcp_manager.h"
+#include "../sync/av_sync.h"
 
 #include <cassert>
 #include <QtEndian>
@@ -171,24 +171,24 @@ int main()
     assert(timeline.senderToTimelineMs(1002, 1500)
            == timeline.senderToTimelineMs(1001, 1500));
     qint64 alignedAudioClock = 1500;
-    AVSyncer timelineSyncer;
-    timelineSyncer.setAudioClock([&alignedAudioClock]() { return alignedAudioClock; });
+    AVSync timelineSyncer;
+    timelineSyncer.setAudioClock([&alignedAudioClock](unsigned int) { return alignedAudioClock; });
     timelineSyncer.setRtcpManager(&timeline);
-    assert(timelineSyncer.decide(1002, 1001, 1500, false) == AVSyncer::Render);
+    assert(timelineSyncer.decide(1002, 1001, 1500, false) == AVSync::Render);
 
     // A stable out-of-window offset cannot freeze video indefinitely. After a
     // bounded correction interval the synchronizer keeps rendering until the
     // clocks return to the normal window.
-    AVSyncer syncer;
+    AVSync syncer;
     qint64 audioClock = 1000;
-    syncer.setAudioClock([&audioClock]() { return audioClock; });
-    AVSyncer::Action action = AVSyncer::Render;
+    syncer.setAudioClock([&audioClock](unsigned int) { return audioClock; });
+    AVSync::Action action = AVSync::Render;
     for (qint64 videoClock = 1300; videoClock <= 1900; videoClock += 40) {
         action = syncer.decide(2002, 0, videoClock, false);
         audioClock += 40;
     }
-    assert(action == AVSyncer::Render);
+    assert(action == AVSync::Render);
     audioClock = 2000;
-    assert(syncer.decide(2002, 0, 2300, false) == AVSyncer::Render);
+    assert(syncer.decide(2002, 0, 2300, false) == AVSync::Render);
     return 0;
 }

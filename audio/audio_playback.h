@@ -10,6 +10,7 @@
 #include<QTimer>
 #endif
 #include<atomic>
+#include<chrono>
 
 extern "C" {
 #include<SDL_audio.h>
@@ -58,6 +59,9 @@ public:
     // 播放时钟 getter：供 Syncer 获取播放位置和缓冲深度
     qint64 currentPlaybackTimeMs() const { return m_currentPlaybackMs.load(std::memory_order_acquire); }
     qint64 bufferTimeMs() const;
+    qint64 playbackTimeMs(unsigned int ssrc) const;
+    void removeStream(unsigned int ssrc);
+    static constexpr int CLOCK_FRESHNESS_MS = 100;
 
 signals:
     // 远端 Opus 解码为 PCM 后发出，供录制混音和 StatsCollector 统计
@@ -75,6 +79,11 @@ private:
     bool m_running;
     mutable QMutex m_mutex;
     QQueue<AudioFrame> m_queue;
+    struct PlaybackProgress {
+        qint64 captureMs;
+        std::chrono::steady_clock::time_point playedAt;
+    };
+    QMap<unsigned int, PlaybackProgress> m_playedMs;
     std::atomic<bool> m_isBuffer;
     AudioDsp* m_pAudioDsp;
     std::atomic<qint64> m_currentPlaybackMs{0};

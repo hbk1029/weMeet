@@ -23,7 +23,7 @@
 #include "video/video_decoder.h"
 #include "video/screen_capture.h"
 #include "video/simulcast_encoder.h"
-#include "video/syncer.h"
+#include "sync/av_sync.h"
 
 namespace Ui {
 class MeetingDialog;
@@ -37,10 +37,6 @@ struct MemberDecoderInfo {
     OpenGLRenderer* pRenderer = nullptr;
     QWidget*        pCard     = nullptr;
     QLabel*         pNameLabel = nullptr;
-    YuvFrame        heldImg;          // AV 同步暂存帧（YUV 直出，零转换给渲染器）
-    int             heldW    = 0;     // 暂存帧宽度
-    int             heldH    = 0;     // 暂存帧高度
-    qint64          heldMs   = 0;     // 暂存帧 captureMs
 #ifdef FEATURE_LAST_N
     bool            isFrozen  = false; // Last-N 冻结态：解码器已销毁，卡片保留静态快照
 #endif
@@ -77,7 +73,7 @@ public:
 #endif
     // 音视频同步：设置会话时钟 + 采集时间戳访问
     void setSessionClock(QElapsedTimer* pClock);
-    void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; m_avSyncer.setRtcpManager(pRtcp); }
+    void setRtcpManager(class RtcpManager* pRtcp) { m_pRtcpManager = pRtcp; m_avSync.setRtcpManager(pRtcp); }
     void setRemoteAudioSsrc(int userId, unsigned int ssrc)  { m_userAudioSsrc[userId] = ssrc; }
     void setRemoteScreenSsrc(int userId, unsigned int ssrc) { m_userScreenSsrc[userId] = ssrc; }
     void onRemoteScreenData(int userId);  // 远端屏幕数据到达时记录共享者（屏幕共享互斥）
@@ -205,6 +201,7 @@ private:
     // 初始化拆分
     void initAudioPipe();
     void initCameraPipe();
+    void connectCameraDecoder(int userId, VideoDecoder* decoder);
     void initMeetingLayout();
 
     Ui::MeetingDialog *ui;
@@ -265,7 +262,7 @@ private:
     std::map<int, unsigned int> m_userScreenSsrc;  // userId → screen SSRC
     std::atomic<qint64> m_cameraCaptureMs{0};
     std::atomic<qint64> m_screenCaptureMs{0};
-    AVSyncer m_avSyncer;                          // 音视频同步决策器（per-stream 音频主时钟追帧）
+    AVSync m_avSync;                          // 音视频同步决策器（per-stream 音频主时钟追帧）
     // 录制
     std::unique_ptr<MediaRecorder> m_pMediaRecorder;
     QTimer* m_pRecordTimer;       // 时长标签更新（1s）
@@ -281,10 +278,6 @@ private:
 #endif
     int m_recordSec;
     QImage m_screenFrame;         // 屏幕快照（录制合成用 QImage）
-    YuvFrame m_screenFrameHolder; // 音画同步：屏幕共享暂存帧（YUV 直出）
-    int m_screenHolderW = 0;     // 暂存帧宽度
-    int m_screenHolderH = 0;     // 暂存帧高度
-    qint64 m_screenHolderMs = 0; // 暂存帧 captureMs
     QImage m_localFrame;          // 本地摄像头快照
     std::map<int, QImage> m_remoteFrames;  // 远端摄像头快照
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2

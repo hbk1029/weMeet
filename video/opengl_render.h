@@ -5,11 +5,7 @@
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
 #include <QByteArray>
-// YUV420P 裸数据结构体：Y 层完整分辨率，U/V 层各半分辨率
-struct YuvFrame {
-    QByteArray y, u, v;
-};
-Q_DECLARE_METATYPE(YuvFrame)
+#include "video_frame.h"
 
 // GPU 纹理渲染器：YUV 数据上传到显卡 → shader 转成 RGB → 显示
 class OpenGLRenderer : public QOpenGLWidget, protected QOpenGLFunctions
@@ -18,6 +14,10 @@ class OpenGLRenderer : public QOpenGLWidget, protected QOpenGLFunctions
 public:
     explicit OpenGLRenderer(QWidget *parent = nullptr);
     ~OpenGLRenderer();
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    // Test-only presentation evidence. 0=none/local preview, 1=camera, 2=screen.
+    void setQualityStreamType(int streamType) { m_qualityStreamType = streamType; }
+#endif
 
 public slots:
     // captureMs: 采集端会话时钟（ms），-1 表示无时间戳（本地预览）
@@ -60,4 +60,7 @@ private:
     qint64 m_mainCaptureMs = -1;
     unsigned int m_mainSsrc = 0;
     bool m_pendingTelemetryFrame = false;
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    int m_qualityStreamType = 0;
+#endif
 };

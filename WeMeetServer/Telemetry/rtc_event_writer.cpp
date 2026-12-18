@@ -50,6 +50,12 @@ void appendNullableString(std::ostringstream& out, const std::string& value)
     else out << '"' << escapeJson(value) << '"';
 }
 
+void appendOptionalNumber(std::ostringstream& out, int64_t value)
+{
+    if (value < 0) out << "null";
+    else out << value;
+}
+
 }  // namespace
 
 EventWriter& EventWriter::instance()
@@ -122,6 +128,9 @@ std::string EventWriter::serialize(const Event& event) const
     appendNullableNumber(out, static_cast<uint64_t>(event.roomId > 0 ? event.roomId : 0));
     out << ",\"user_id\":";
     appendNullableNumber(out, static_cast<uint64_t>(event.userId > 0 ? event.userId : 0));
+    out << ",\"subscriber_id\":";
+    appendNullableNumber(out,
+        static_cast<uint64_t>(event.subscriberId > 0 ? event.subscriberId : 0));
     out << ",\"ssrc\":";
     appendNullableNumber(out, event.ssrc);
     out << ",\"stream_type\":";
@@ -138,7 +147,23 @@ std::string EventWriter::serialize(const Event& event) const
         << "\"app_version\":\"" << escapeJson(WeMeetVersion::AppVersion) << "\","
         << "\"git_commit\":\"" << escapeJson(WeMeetVersion::GitCommit) << "\","
         << "\"protocol_version\":" << WeMeetVersion::ProtocolVersion
-        << '}';
+        << ",\"window_duration_ms\":";
+    appendOptionalNumber(out, event.windowDurationMs);
+    out << ",\"packets_received\":";
+    appendOptionalNumber(out, event.packetsReceived);
+    out << ",\"bytes_received\":";
+    appendOptionalNumber(out, event.bytesReceived);
+    out << ",\"packets_forwarded\":";
+    appendOptionalNumber(out, event.packetsForwarded);
+    out << ",\"bytes_forwarded\":";
+    appendOptionalNumber(out, event.bytesForwarded);
+    out << ",\"send_errors\":";
+    appendOptionalNumber(out, event.sendErrors);
+    out << ",\"socket_rcvbuf_bytes\":";
+    appendOptionalNumber(out, event.socketRcvbufBytes);
+    out << ",\"socket_sndbuf_bytes\":";
+    appendOptionalNumber(out, event.socketSndbufBytes);
+    out << '}';
     return out.str();
 }
 

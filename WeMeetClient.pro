@@ -26,6 +26,10 @@ DEFINES += FEATURE_RTC_CAPTURE_PIPELINE_V2
 # removed independently to restore the frozen P0 behaviour.
 DEFINES += FEATURE_RTC_REORDER_BUFFER
 DEFINES += FEATURE_RTCP_TIMING_FIXES
+# Keep two remote video frames in the renderer so the 100 ms audio playout
+# prebuffer does not make video lead speech. Remove this define to restore the
+# immediate-presentation path.
+DEFINES += FEATURE_RTC_AV_PRESENTATION_DELAY
 win32:LIBS += -lgdi32 -luser32
 
 # Test-only process controller. Normal Debug/Release builds do not contain it.
@@ -96,13 +100,15 @@ SOURCES += \
     video/video_encoder.cpp \
     video/screen_capture.cpp \
     video/simulcast_encoder.cpp \
-    video/media_recorder.cpp \
-    Mediator/net_mediator.cpp \
-    network/tcp_mediator.cpp \
-    network/udp_mediator.cpp \
-    network/rtp_packeter.cpp \
-    network/rtcp_manager.cpp \
-    network/rtp_retrans.cpp \
+    recording/media_recorder.cpp \
+    network/tcp_client.cpp \
+    network/udp_client.cpp \
+    sync/av_sync.cpp \
+    network/rtp/rtp_client.cpp \
+    network/rtp/rtp_pacer.cpp \
+    network/rtp/rtp_packeter.cpp \
+    network/rtcp/rtcp_manager.cpp \
+    network/rtp/rtp_retrans.cpp \
     add_friend_dialog.cpp \
     friend_request_list_dialog.cpp \
     friend_item.cpp \
@@ -118,12 +124,15 @@ SOURCES += \
 
 HEADERS += \
     tracelog.h \
-    Mediator/net_mediator.h \
-    network/tcp_mediator.h \
-    network/udp_mediator.h \
-    network/rtp_packeter.h \
-    network/rtcp_manager.h \
-    network/rtp_retrans.h \
+    network/tcp_client.h \
+    network/udp_client.h \
+    network/rtp/rtp_client.h \
+    network/rtp/rtp_pacer.h \
+    sync/av_sync.h \
+    video/video_frame.h \
+    network/rtp/rtp_packeter.h \
+    network/rtcp/rtcp_manager.h \
+    network/rtp/rtp_retrans.h \
     network/def.h \
     add_friend_dialog.h \
     friend_request_list_dialog.h \
@@ -147,7 +156,7 @@ HEADERS += \
     video/video_encoder.h \
     video/screen_capture.h \
     video/simulcast_encoder.h \
-    video/media_recorder.h \
+    recording/media_recorder.h \
     stats_collector.h
 
 FORMS += \
@@ -167,3 +176,6 @@ else: unix:!android: target.path = /opt/$${TARGET}/bin
 
 RESOURCES += \
     res.qrc
+
+# Use the matched sender audio clock; disable to compare with legacy global playback clock.
+DEFINES += FEATURE_RTC_PER_STREAM_SYNC

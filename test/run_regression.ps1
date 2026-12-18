@@ -39,35 +39,6 @@ function Invoke-NativeCheck {
     }
 }
 
-function Invoke-RtpPacketerTest {
-    $qtRoot = if ($env:WEMEET_QT_ROOT) { $env:WEMEET_QT_ROOT } else { "D:\SDKs\Qt\5.15.2\mingw81_32" }
-    $mingwRoot = if ($env:WEMEET_MINGW_ROOT) { $env:WEMEET_MINGW_ROOT } else { "D:\SDKs\Qt\Tools\mingw810_32" }
-    $qmake = Join-Path $qtRoot "bin\qmake.exe"
-    $make = Join-Path $mingwRoot "bin\mingw32-make.exe"
-    foreach ($tool in @($qmake, $make)) {
-        if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Required tool not found: $tool" }
-    }
-    $buildDir = Join-Path $repoRoot "build\rtp-packeter-test"
-    New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-    $oldPath = $env:Path
-    $env:Path = "$(Join-Path $qtRoot 'bin');$(Join-Path $mingwRoot 'bin');$oldPath"
-    Push-Location $buildDir
-    try {
-        & $qmake (Join-Path $repoRoot "test\rtp_packeter_test.pro") -spec win32-g++
-        if ($LASTEXITCODE -ne 0) { throw "qmake failed with exit code $LASTEXITCODE" }
-        & $make -j4
-        if ($LASTEXITCODE -ne 0) { throw "RTP test build failed with exit code $LASTEXITCODE" }
-        $exe = Get-ChildItem -Path $buildDir -Recurse -Filter rtp_packeter_test.exe | Select-Object -First 1
-        if (-not $exe) { throw "rtp_packeter_test.exe not found" }
-        & $exe.FullName
-        if ($LASTEXITCODE -ne 0) { throw "RTP test failed with exit code $LASTEXITCODE" }
-    }
-    finally {
-        Pop-Location
-        $env:Path = $oldPath
-    }
-}
-
 function Invoke-AudioDspTest {
     $qtRoot = if ($env:WEMEET_QT_ROOT) { $env:WEMEET_QT_ROOT } else { "D:\SDKs\Qt\5.15.2\mingw81_32" }
     $mingwRoot = if ($env:WEMEET_MINGW_ROOT) { $env:WEMEET_MINGW_ROOT } else { "D:\SDKs\Qt\Tools\mingw810_32" }
@@ -121,14 +92,21 @@ function Invoke-AudioDspTest {
 }
 
 function Invoke-FastTier {
-    Invoke-NativeCheck "media analysis unit tests" { python -m unittest test.test_media_report test.test_media_quality test.test_assert_media_smoke test.test_acoustic_loop test.test_rtc_metrics test.test_build_report test.test_weemeet_proto }
+    Invoke-NativeCheck "media analysis unit tests" { python -m unittest test.test_media_report test.test_media_quality test.test_media_dump test.test_audio_quality test.test_av_sync test.test_headless_runner test.test_headless_transport test.test_server_forward test.test_assert_media_smoke test.test_acoustic_loop test.test_rtc_metrics test.test_build_report test.test_weemeet_proto }
     Invoke-NativeCheck "protocol layout tests" { python test/test_protocol_layout.py }
     try {
-        Invoke-RtpPacketerTest
+        & (Join-Path $PSScriptRoot "run_cpp_test.ps1") -Name rtp_packeter_test
         Add-Result "RTP/RTCP C++ test" "PASS" "rtp_packeter_test.exe exit=0"
     }
     catch {
         Add-Result "RTP/RTCP C++ test" "FAIL" $_.Exception.Message
+    }
+    try {
+        & (Join-Path $PSScriptRoot "run_cpp_test.ps1") -Name pipeline_test
+        Add-Result "Media pipeline C++ test" "PASS" "UDP loopback, pacing, sync and per-stream audio clock"
+    }
+    catch {
+        Add-Result "Media pipeline C++ test" "FAIL" $_.Exception.Message
     }
     try {
         $aecMetrics = Invoke-AudioDspTest

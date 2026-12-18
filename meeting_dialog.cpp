@@ -1,8 +1,9 @@
+#include <QPointer>
 #include "meeting_dialog.h"
 #include "ui_meeting_dialog.h"
 #include "recording_files_dialog.h"
 #include "network/def.h"
-#include "network/rtcp_manager.h"
+#include "network/rtcp/rtcp_manager.h"
 #include "tracelog.h"
 #include "qt_utils.h"
 #include "stats_collector.h"
@@ -27,7 +28,7 @@
 #include <QFont>
 #include <QPen>
 #include <functional>
-#include "video/media_recorder.h"
+#include "recording/media_recorder.h"
 
 using namespace std;
 
@@ -480,18 +481,33 @@ void MeetingDialog::initAutomationSyntheticSources()
 void MeetingDialog::produceSyntheticAudioFrame()
 {
     if (m_isSelfOff || !m_pAudioEncoder) return;
+    const qint64 captureMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
     QByteArray pcm(AudioCapture::FRAME_BYTES, Qt::Uninitialized);
     auto* samples = reinterpret_cast<qint16*>(pcm.data());
     constexpr double kTwoPi = 6.28318530717958647692;
     constexpr double kFrequency = 440.0;
-    constexpr double kAmplitude = 6000.0;
+    constexpr double kAmplitude = 4200.0;
+    constexpr double kCueFrequency = 1000.0;
+    constexpr double kCueAmplitude = 2600.0;
+    constexpr qint64 kCuePeriodMs = 2000;
+    constexpr qint64 kCueDurationMs = 160;
     const double phaseStep = kTwoPi * kFrequency / AudioCapture::SAMPLE_RATE;
+    const bool cueActive = captureMs % kCuePeriodMs < kCueDurationMs;
     for (int i = 0; i < AudioCapture::SAMPLES; ++i) {
-        samples[i] = static_cast<qint16>(std::sin(m_syntheticAudioPhase) * kAmplitude);
+        double value = std::sin(m_syntheticAudioPhase) * kAmplitude;
+        if (cueActive) {
+            const double cueSeconds = (captureMs / 1000.0)
+                    + (static_cast<double>(i) / AudioCapture::SAMPLE_RATE);
+            value += std::sin(kTwoPi * kCueFrequency * cueSeconds) * kCueAmplitude;
+        }
+        samples[i] = static_cast<qint16>(value);
         m_syntheticAudioPhase += phaseStep;
         if (m_syntheticAudioPhase >= kTwoPi) m_syntheticAudioPhase -= kTwoPi;
     }
-    const qint64 captureMs = m_pSessionClock ? m_pSessionClock->elapsed() : 0;
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    if (StatsCollector::isEnabled())
+        StatsCollector::instance()->recordReferenceAudioFrame(pcm, captureMs);
+#endif
     m_pAudioEncoder->encode(pcm, captureMs);
     mixAudioFrames(pcm);
 }
@@ -499,6 +515,8 @@ void MeetingDialog::produceSyntheticAudioFrame()
 void MeetingDialog::produceSyntheticCameraFrame()
 {
     if (!m_isCameraOn || !m_pCameraEncoder) return;
+    const qint64 captureMs = m_pSessionClock ? m_pSessionClock->elapsed()
+                                              : m_syntheticCameraFrame * 40LL;
     QImage image(CameraCapture::IMAGE_WIDTH, CameraCapture::IMAGE_HEIGHT,
                  QImage::Format_RGB888);
     image.fill(QColor(28, 38, 68));
@@ -515,9 +533,6 @@ void MeetingDialog::produceSyntheticCameraFrame()
                      Qt::AlignLeft | Qt::AlignVCenter,
                      QStringLiteral("CAM %1").arg(m_syntheticCameraFrame));
     painter.end();
-
-    const qint64 captureMs = m_pSessionClock ? m_pSessionClock->elapsed()
-                                              : m_syntheticCameraFrame * 40LL;
     m_cameraCaptureMs.store(captureMs, std::memory_order_release);
     m_localFrame = image.copy();
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
@@ -535,6 +550,8 @@ void MeetingDialog::produceSyntheticCameraFrame()
 void MeetingDialog::produceSyntheticScreenFrame()
 {
     if (!m_isScreenOn || !m_pScreenEncoder) return;
+    const qint64 captureMs = m_pSessionClock ? m_pSessionClock->elapsed()
+                                              : m_syntheticScreenFrame * 40LL;
     QImage image(ScreenCapture::SCREEN_WIDTH, ScreenCapture::SCREEN_HEIGHT,
                  QImage::Format_RGB888);
     image.fill(QColor(245, 247, 250));
@@ -556,10 +573,15 @@ void MeetingDialog::produceSyntheticScreenFrame()
     painter.drawText(QRect(28, 12, image.width() - 56, 48),
                      Qt::AlignLeft | Qt::AlignVCenter,
                      QStringLiteral("SCREEN %1").arg(m_syntheticScreenFrame));
+    if (captureMs % 2000 < 160) {
+        // Keep the synchronization cue localised. A full-frame border caused
+        // simultaneous scene-change bursts on both simulcast streams and made
+        // the test source itself capable of inducing receiver stalls.
+        const QRect cueRect(image.width() - 136, 88, 112, 112);
+        painter.fillRect(cueRect, Qt::black);
+        painter.fillRect(cueRect.adjusted(16, 16, -16, -16), Qt::white);
+    }
     painter.end();
-
-    const qint64 captureMs = m_pSessionClock ? m_pSessionClock->elapsed()
-                                              : m_syntheticScreenFrame * 40LL;
     m_screenCaptureMs.store(captureMs, std::memory_order_release);
     m_screenFrame = image.copy();
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
@@ -586,7 +608,7 @@ void MeetingDialog::on_pb_playRecording_clicked()
 int MeetingDialog::findUserIdBySsrc(unsigned int ssrc) const
 {
     for (auto it = m_userAudioSsrc.begin(); it != m_userAudioSsrc.end(); ++it) {
-        if (it->second == ssrc) return it->first;
+        if (ssrc >= it->second && ssrc - it->second <= 4) return it->first;
     }
     return 0;
 }
@@ -707,6 +729,9 @@ void MeetingDialog::addMember(int userId, QString userName, bool isCreator)
 
 void MeetingDialog::removeMember(int userId)
 {
+    auto audio = m_userAudioSsrc.find(userId);
+    if (audio != m_userAudioSsrc.end() && m_pAudioPlayer)
+        m_pAudioPlayer->removeStream(audio->second);
     if (m_mapUserIdToItem.count(userId) == 0) return;
     QListWidgetItem* item = m_mapUserIdToItem[userId];
     int row = ui->lw_memberList->row(item);
@@ -794,6 +819,7 @@ void MeetingDialog::clearRemoteCameraVideo(int userId)
 
 void MeetingDialog::clearRemoteScreenVideo()
 {
+    m_avSync.clearTrack(1);
     TRACE("VIDEO clearRemoteScreenVideo begin");
 
     // 重置解码器（直接调用，同线程无需 BlockingQueuedConnection）
@@ -1052,6 +1078,7 @@ void MeetingDialog::setMeetingInfo(int meetingId, bool isCreator)
 // rejoin 轻量刷新：只清成员列表/聊天/计时器，不动采集管线
 void MeetingDialog::refreshForRejoin(int meetingId, bool isCreator)
 {
+    m_avSync.clear();
     m_meetingId = meetingId;
     m_isCreator = isCreator;
     ui->lb_meetingId->setText(QString::number(meetingId));
@@ -1065,6 +1092,8 @@ void MeetingDialog::refreshForRejoin(int meetingId, bool isCreator)
     m_mutedUserIds.clear();
     m_isHostOff = false;
     // 清远端 SSRC 映射（MEMBER_INFO 中 registerRemoteSsrc 重新注册）
+    if (m_pAudioPlayer)
+        for (const auto& stream : m_userAudioSsrc) m_pAudioPlayer->removeStream(stream.second);
     m_userAudioSsrc.clear();
     m_userScreenSsrc.clear();
     // 清屏幕共享互斥状态（MEMBER_INFO 中 onRemoteScreenData 重新设置）
@@ -1148,6 +1177,10 @@ void MeetingDialog::initAudioPipe()
         if (m_pAudioDsp) {
             m_pAudioDsp->processCapture(reinterpret_cast<spx_int16_t*>(frame.data()));
         }
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+        if (StatsCollector::isEnabled())
+            StatsCollector::instance()->recordReferenceAudioFrame(frame, captureMs);
+#endif
         m_pAudioEncoder->encode(frame, captureMs);
         mixAudioFrames(frame);
     });
@@ -1200,6 +1233,9 @@ void MeetingDialog::initCameraPipe()
         m_pScreenCapture = make_unique<ScreenCapture>(nullptr);
     }
     m_pMainRenderer = make_unique<OpenGLRenderer>(ui->wdg_videoArea);
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    m_pMainRenderer->setQualityStreamType(2);
+#endif
     m_pScreenDecoder = make_unique<VideoDecoder>(nullptr);
     m_pScreenDecoder->init(640, 360);  // 与 Simulcast 屏幕低层分辨率一致
     m_hasRemoteScreen = false;
@@ -1231,36 +1267,13 @@ void MeetingDialog::initCameraPipe()
                 "  font-family: Microsoft YaHei; border: none; padding: 8px 16px; }");
         }
 
-        int screenUserId = 0;
-        for (const auto& kv : m_userScreenSsrc) { screenUserId = kv.first; break; }
-        if (screenUserId > 0 && m_pRtcpManager) {
-            auto ssrcIt = m_userAudioSsrc.find(screenUserId);
-            if (ssrcIt != m_userAudioSsrc.end()) {
-                unsigned int audioSsrc = ssrcIt->second;
-#ifdef FEATURE_RTCP_TIMING_FIXES
-                AVSyncer::Action act = m_avSyncer.decide(ssrc, audioSsrc, captureMs, true);
-#else
-                AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, true);
-#endif
-                if (act == AVSyncer::Enqueue) {
-                    m_screenFrameHolder = yuv;
-                    m_screenHolderW     = w;
-                    m_screenHolderH     = h;
-                    m_screenHolderMs    = captureMs;
-                    return;
-                }
-                if (act == AVSyncer::Drop) {
-                    if (m_screenHolderMs > 0 && !m_screenFrameHolder.y.isEmpty()) {
-                        m_pMainRenderer->slot_setFrame(
-                            m_screenFrameHolder, m_screenHolderW, m_screenHolderH,
-                            m_screenHolderMs, ssrc);
-                        m_screenHolderMs = 0;
-                    }
-                    return;
-                }
-                m_screenHolderMs = 0;
-            }
-        }
+        const int screenUserId = findUserIdBySsrc(ssrc);
+        const auto audio = m_userAudioSsrc.find(screenUserId);
+        VideoFrame frame{yuv, w, h, captureMs, ssrc};
+        if (!m_avSync.selectFrame(1, audio == m_userAudioSsrc.end() ? 0 : audio->second,
+                                 true, frame)) return;
+        yuv = frame.pixels; w = frame.width; h = frame.height;
+        captureMs = frame.captureMs; ssrc = frame.ssrc;
 
         m_pMainRenderer->slot_setFrame(yuv, w, h, captureMs, ssrc);
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
@@ -1464,12 +1477,19 @@ void MeetingDialog::initMeetingLayout()
 
     m_pTimer->start(1000);
 
-    m_avSyncer.setAudioClock([this]() { return audioPlaybackTimeMs(); });
-    m_avSyncer.setBufferTime([this]() {
+    m_avSync.setAudioClock([this](unsigned int audioSsrc) {
+#ifdef FEATURE_RTC_PER_STREAM_SYNC
+        return m_pAudioPlayer ? m_pAudioPlayer->playbackTimeMs(audioSsrc) : 0;
+#else
+        Q_UNUSED(audioSsrc);
+        return audioPlaybackTimeMs();
+#endif
+    });
+    m_avSync.setBufferTime([this]() {
         return m_pAudioPlayer ? m_pAudioPlayer->bufferTimeMs() : 0;
     });
-    m_avSyncer.setRtcpManager(m_pRtcpManager);
-    m_avSyncer.setIdrCallback([this](unsigned int videoSsrc, bool isScreen) {
+    m_avSync.setRtcpManager(m_pRtcpManager);
+    m_avSync.setIdrCallback([this](unsigned int videoSsrc, bool isScreen) {
         // 连续丢帧 → 反向查 userId → 请求远端发送 IDR（非本地编码器）
         for (const auto& kv : m_userAudioSsrc) {
 #ifdef FEATURE_RTCP_TIMING_FIXES
@@ -1494,6 +1514,44 @@ void MeetingDialog::initMeetingLayout()
 }
 
 // ---- 多人摄像头：按 userId 创建/销毁解码器+卡片 ----
+
+void MeetingDialog::connectCameraDecoder(int userId, VideoDecoder* decoder)
+{
+    connect(decoder, &VideoDecoder::sig_decodedData, this,
+            [this, userId, source = QPointer<VideoDecoder>(decoder)](YuvFrame yuv, int w, int h, qint64 captureMs,
+                           unsigned int ssrc) {
+        auto dit = m_userDecoders.find(userId);
+        if (!source || dit == m_userDecoders.end() || dit->second.pDecoder != source
+                || !dit->second.pRenderer) return;
+
+        VideoFrame frame{yuv, w, h, captureMs, ssrc};
+        const auto audio = m_userAudioSsrc.find(userId);
+        if (!m_avSync.selectFrame(quint64(userId) << 1,
+                audio == m_userAudioSsrc.end() ? 0 : audio->second, false, frame)) return;
+        yuv = frame.pixels; w = frame.width; h = frame.height;
+        captureMs = frame.captureMs; ssrc = frame.ssrc;
+
+        dit->second.pRenderer->slot_setFrame(yuv, w, h, captureMs, ssrc);
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+        const qint64 snapshotPeriod =
+            (m_pMediaRecorder && m_pMediaRecorder->isRecording()) ? 100 : 500;
+        qint64& lastSnapshot = m_lastRemoteSnapshotMs[userId];
+        if (lastSnapshot == 0 || captureMs - lastSnapshot >= snapshotPeriod) {
+            m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
+            lastSnapshot = captureMs;
+        }
+#else
+        m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
+#endif
+    });
+
+    // 6. StatsCollector
+    if (StatsCollector::isEnabled()) {
+        connect(decoder, &VideoDecoder::sig_decodedData,
+                StatsCollector::instance(), &StatsCollector::countCameraFrame);
+    }
+
+}
 
 VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userName)
 {
@@ -1524,6 +1582,9 @@ VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userN
 
     // 3. 渲染器 stretch=1，占据 132×99（严格 4:3）
     info.pRenderer = new OpenGLRenderer(info.pCard);
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    info.pRenderer->setQualityStreamType(1);
+#endif
     cardLayout->addWidget(info.pRenderer, 1);
 
     // 4. 用户名标签（固定 20px）
@@ -1535,58 +1596,7 @@ VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userN
     cardLayout->addWidget(info.pNameLabel);
 
     // 5. 连接解码帧 → 音画同步决策 → 渲染
-    connect(info.pDecoder, &VideoDecoder::sig_decodedData, this,
-            [this, userId](YuvFrame yuv, int w, int h, qint64 captureMs,
-                           unsigned int ssrc) {
-        auto dit = m_userDecoders.find(userId);
-        if (dit == m_userDecoders.end() || !dit->second.pRenderer) return;
-
-        auto ssrcIt = m_userAudioSsrc.find(userId);
-        if (ssrcIt != m_userAudioSsrc.end() && m_pRtcpManager) {
-            unsigned int audioSsrc = ssrcIt->second;
-#ifdef FEATURE_RTCP_TIMING_FIXES
-            AVSyncer::Action act = m_avSyncer.decide(ssrc, audioSsrc, captureMs, false);
-#else
-            AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, false);
-#endif
-            if (act == AVSyncer::Enqueue) {
-                dit->second.heldImg = yuv;
-                dit->second.heldW   = w;
-                dit->second.heldH   = h;
-                dit->second.heldMs  = captureMs;
-                return;
-            }
-            if (act == AVSyncer::Drop) {
-                if (dit->second.heldMs > 0 && !dit->second.heldImg.y.isEmpty()) {
-                    dit->second.pRenderer->slot_setFrame(
-                        dit->second.heldImg, dit->second.heldW, dit->second.heldH,
-                        dit->second.heldMs, ssrc);
-                    dit->second.heldMs = 0;
-                }
-                return;
-            }
-            dit->second.heldMs = 0;
-        }
-
-        dit->second.pRenderer->slot_setFrame(yuv, w, h, captureMs, ssrc);
-#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
-        const qint64 snapshotPeriod =
-            (m_pMediaRecorder && m_pMediaRecorder->isRecording()) ? 100 : 500;
-        qint64& lastSnapshot = m_lastRemoteSnapshotMs[userId];
-        if (lastSnapshot == 0 || captureMs - lastSnapshot >= snapshotPeriod) {
-            m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
-            lastSnapshot = captureMs;
-        }
-#else
-        m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
-#endif
-    });
-
-    // 6. StatsCollector
-    if (StatsCollector::isEnabled()) {
-        connect(info.pDecoder, &VideoDecoder::sig_decodedData,
-                StatsCollector::instance(), &StatsCollector::countCameraFrame);
-    }
+    connectCameraDecoder(userId, info.pDecoder);
 
     // 7. 插入卡片 + 存 map
     addCardToLayout(info.pCard);
@@ -1598,6 +1608,7 @@ VideoDecoder* MeetingDialog::getOrCreateDecoder(int userId, const QString& userN
 
 void MeetingDialog::destroyDecoder(int userId)
 {
+    m_avSync.clearTrack(quint64(userId) << 1);
     auto it = m_userDecoders.find(userId);
     if (it == m_userDecoders.end()) return;
 
@@ -1625,6 +1636,7 @@ void MeetingDialog::destroyDecoder(int userId)
 void MeetingDialog::destroyAllDecoders()
 {
     for (auto& pair : m_userDecoders) {
+        m_avSync.clearTrack(quint64(pair.first) << 1);
         if (pair.second.pDecoder) {
             pair.second.pDecoder->destroy();
             delete pair.second.pDecoder;
@@ -1645,6 +1657,7 @@ void MeetingDialog::destroyAllDecoders()
 
 void MeetingDialog::shutdownMedia()
 {
+    m_avSync.clear();
 #ifdef FEATURE_TEST_AUTOMATION
     if (m_pSyntheticAudioTimer) m_pSyntheticAudioTimer->stop();
     if (m_pSyntheticCameraTimer) m_pSyntheticCameraTimer->stop();
@@ -1701,7 +1714,7 @@ void MeetingDialog::shutdownMedia()
 
     // 5. 断开 RTCP 引用
     m_pRtcpManager = nullptr;
-    m_avSyncer.setRtcpManager(nullptr);
+    m_avSync.setRtcpManager(nullptr);
 
     // 6. 释放 Qt 父子树持有的渲染器
     if (m_pMainRenderer) m_pMainRenderer.release();
@@ -1958,6 +1971,7 @@ void MeetingDialog::applyLastN()
 
 void MeetingDialog::freezeDecoder(int userId)
 {
+    m_avSync.clearTrack(quint64(userId) << 1);
     auto it = m_userDecoders.find(userId);
     if (it == m_userDecoders.end()) return;
     if (it->second.isFrozen) return;   // 已冻结，跳过
@@ -2005,58 +2019,7 @@ void MeetingDialog::unfreezeDecoderIfNeeded(int userId)
     it->second.pDecoder->init(640, 480);
 
     // 2. 重连信号：解码帧 → 音画同步决策 → 渲染 + 快照
-    connect(it->second.pDecoder, &VideoDecoder::sig_decodedData, this,
-            [this, userId](YuvFrame yuv, int w, int h, qint64 captureMs,
-                           unsigned int ssrc) {
-        auto dit = m_userDecoders.find(userId);
-        if (dit == m_userDecoders.end() || !dit->second.pRenderer) return;
-
-        auto ssrcIt = m_userAudioSsrc.find(userId);
-        if (ssrcIt != m_userAudioSsrc.end() && m_pRtcpManager) {
-            unsigned int audioSsrc = ssrcIt->second;
-#ifdef FEATURE_RTCP_TIMING_FIXES
-            AVSyncer::Action act = m_avSyncer.decide(ssrc, audioSsrc, captureMs, false);
-#else
-            AVSyncer::Action act = m_avSyncer.decide(audioSsrc, audioSsrc, captureMs, false);
-#endif
-            if (act == AVSyncer::Enqueue) {
-                dit->second.heldImg = yuv;
-                dit->second.heldW   = w;
-                dit->second.heldH   = h;
-                dit->second.heldMs  = captureMs;
-                return;
-            }
-            if (act == AVSyncer::Drop) {
-                if (dit->second.heldMs > 0 && !dit->second.heldImg.y.isEmpty()) {
-                    dit->second.pRenderer->slot_setFrame(
-                        dit->second.heldImg, dit->second.heldW, dit->second.heldH,
-                        dit->second.heldMs, ssrc);
-                    dit->second.heldMs = 0;
-                }
-                return;
-            }
-            dit->second.heldMs = 0;
-        }
-
-        dit->second.pRenderer->slot_setFrame(yuv, w, h, captureMs, ssrc);
-#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
-        const qint64 snapshotPeriod =
-            (m_pMediaRecorder && m_pMediaRecorder->isRecording()) ? 100 : 500;
-        qint64& lastSnapshot = m_lastRemoteSnapshotMs[userId];
-        if (lastSnapshot == 0 || captureMs - lastSnapshot >= snapshotPeriod) {
-            m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
-            lastSnapshot = captureMs;
-        }
-#else
-        m_remoteFrames[userId] = OpenGLRenderer::yuvToQImage(yuv, w, h);
-#endif
-    });
-
-    // 3. StatsCollector 重连
-    if (StatsCollector::isEnabled()) {
-        connect(it->second.pDecoder, &VideoDecoder::sig_decodedData,
-                StatsCollector::instance(), &StatsCollector::countCameraFrame);
-    }
+    connectCameraDecoder(userId, it->second.pDecoder);
 
     // 4. 重建解码器后请求远端发送 IDR 关键帧，确保首帧即可解码
     Q_EMIT sig_requestRemoteIdr(userId, 0);

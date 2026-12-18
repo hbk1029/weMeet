@@ -23,6 +23,9 @@ try:
         validate_operation_lifecycles,
     )
     from .media_quality import analyze_stream
+    from .analyzer.media_dump import build_summary as build_media_dump_summary
+    from .analyzer.quality_report import build_quality_report
+    from .analyzer.av_sync import analyze_av_sync
 except ImportError:  # Direct script execution from test/run_media_smoke.ps1.
     from media_report import (
         first_nonzero_after,
@@ -36,6 +39,9 @@ except ImportError:  # Direct script execution from test/run_media_smoke.ps1.
         validate_operation_lifecycles,
     )
     from media_quality import analyze_stream
+    from analyzer.media_dump import build_summary as build_media_dump_summary
+    from analyzer.quality_report import build_quality_report
+    from analyzer.av_sync import analyze_av_sync
 
 
 class Report:
@@ -53,6 +59,15 @@ class Report:
         if "SKIP" in statuses:
             return "SKIP"
         return "PASS"
+
+
+def check_orchestration_error(report: Report, run_dir: Path) -> None:
+    error_path = run_dir / "orchestration-error.txt"
+    if not error_path.is_file():
+        return
+    error = error_path.read_text(encoding="utf-8-sig").strip()
+    if error:
+        report.add("orchestration", "FAIL", {"error": error})
 
 
 def events_by_name(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -357,6 +372,7 @@ def main() -> int:
     args = parser.parse_args()
 
     report = Report()
+    check_orchestration_error(report, args.run_dir)
     try:
         host_events = load_jsonl(args.run_dir / "host" / "events.jsonl")
         guest_events = load_jsonl(args.run_dir / "guest" / "events.jsonl")
@@ -364,7 +380,9 @@ def main() -> int:
         guest_stats = load_jsonl(args.run_dir / "guest" / "stats.jsonl")
 
         reconnect_scenario = args.expected_scenario == "synthetic_reconnect"
-        long_scenario = args.expected_scenario == "rtc_baseline_10m"
+        long_scenario = args.expected_scenario in {
+            "rtc_baseline_10m", "rtc_soak_30m", "rtc_soak_60m"
+        }
         scenario_path = Path(__file__).parent / "scenarios" / f"{args.expected_scenario}.json"
         scenario_config = (
             json.loads(scenario_path.read_text(encoding="utf-8"))
@@ -458,6 +476,65 @@ def main() -> int:
 
         quality_scenario = args.expected_scenario in {"synthetic_baseline", "media_baseline"}
         if quality_scenario:
+            dump_summary = build_media_dump_summary(
+                args.run_dir / "host", args.run_dir / "guest"
+            )
+            (args.run_dir / "media-dump-summary.json").write_text(
+                json.dumps(dump_summary, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            dump_details = {
+                "schema_version": dump_summary["schema_version"],
+                "status": dump_summary["status"],
+                "reference_frames": {
+                    stream: dump_summary["reference"][stream].get("frame_count")
+                    for stream in ("audio", "camera", "screen")
+                },
+                "receiver_frames": {
+                    stream: dump_summary["receiver"][stream].get("frame_count")
+                    for stream in ("audio", "camera", "screen")
+                },
+            }
+            report.add(
+                "standard media sender/receiver evidence",
+                "PASS" if dump_summary["status"] == "complete" else "FAIL",
+                dump_details,
+            )
+            quality_v1 = build_quality_report(
+                args.run_dir / "host", args.run_dir / "guest"
+            )
+            (args.run_dir / "objective-quality-v1.json").write_text(
+                json.dumps(quality_v1, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            audio_quality = quality_v1["metrics"]["audio"]
+            report.add(
+                "audio objective quality",
+                "PASS"
+                if audio_quality.get("status") == "evaluated"
+                and audio_quality.get("pass")
+                else "FAIL",
+                audio_quality,
+            )
+            if args.expected_scenario == "synthetic_baseline":
+                sync_thresholds = scenario_config.get("av_sync_thresholds", {})
+                av_sync = analyze_av_sync(
+                    args.run_dir / "guest",
+                    minimum_cues=int(sync_thresholds.get("minimum_cues", 5)),
+                    lower_bound_ms=float(sync_thresholds.get("minimum_ms", -125.0)),
+                    upper_bound_ms=float(sync_thresholds.get("maximum_ms", 45.0)),
+                )
+                (args.run_dir / "av-sync-v1.json").write_text(
+                    json.dumps(av_sync, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                report.add(
+                    "receiver presentation A/V sync",
+                    "PASS"
+                    if av_sync.get("status") == "evaluated" and av_sync.get("pass")
+                    else "FAIL",
+                    av_sync,
+                )
             quality_thresholds = scenario_config.get("quality_thresholds", {})
             quality_payload: dict[str, Any] = {}
             for stream in ("camera", "screen"):

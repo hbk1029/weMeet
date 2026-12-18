@@ -41,7 +41,7 @@ def load_pngs(png_path, tsv_path):
     with open(tsv_path, 'r') as f:
         for line in f:
             line = line.strip()
-            if not line:
+            if not line or line.startswith("capture_ms"):
                 continue
             parts = line.split('\t')
             capture_ms = int(parts[0])

@@ -4,6 +4,9 @@
 #ifdef FEATURE_RTC_QOS_TELEMETRY
 #include "../telemetry/rtc_qos_collector.h"
 #endif
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+#include "../stats_collector.h"
+#endif
 
 OpenGLRenderer::OpenGLRenderer(QWidget *parent)
     : QOpenGLWidget(parent)
@@ -145,6 +148,17 @@ void OpenGLRenderer::paintGL()
     glClear(GL_COLOR_BUFFER_BIT);
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
     if (m_hasPendingFrame) {
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+        if (StatsCollector::isEnabled() && m_pendingSsrc > 0) {
+            if (m_qualityStreamType == 1) {
+                StatsCollector::instance()->recordPresentedCameraFrame(
+                    m_pendingFrame, m_pendingW, m_pendingH, m_pendingCaptureMs);
+            } else if (m_qualityStreamType == 2) {
+                StatsCollector::instance()->recordPresentedScreenFrame(
+                    m_pendingFrame, m_pendingW, m_pendingH, m_pendingCaptureMs);
+            }
+        }
+#endif
         uploadMain(m_pendingFrame, m_pendingW, m_pendingH);
         m_mainCaptureMs = m_pendingCaptureMs;
         m_mainSsrc = m_pendingSsrc;

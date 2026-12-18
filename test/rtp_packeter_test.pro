@@ -10,9 +10,10 @@ DEFINES += FEATURE_RTCP_TIMING_FIXES
 TARGET = rtp_packeter_test
 SOURCES += \
     rtp_packeter_test.cpp \
-    ../network/rtp_packeter.cpp \
-    ../network/rtcp_manager.cpp
+    ../sync/av_sync.cpp \
+    ../network/rtp/rtp_packeter.cpp \
+    ../network/rtcp/rtcp_manager.cpp
 HEADERS += \
-    ../network/rtp_packeter.h \
-    ../network/rtcp_manager.h \
-    ../video/syncer.h
+    ../network/rtp/rtp_packeter.h \
+    ../network/rtcp/rtcp_manager.h \
+    ../sync/av_sync.h

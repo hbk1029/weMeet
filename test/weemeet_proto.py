@@ -67,6 +67,9 @@ MEETING_MUTE_NOTIFY = BASE + 35
 FORCE_LOGOUT_NOTIFY = BASE + 36
 MEETING_IDR_REQUEST = BASE + 37
 MEETING_NACK_RQ = BASE + 38
+MEETING_SUBSCRIBE_RQ = BASE + 39
+HEARTBEAT_PING = BASE + 40
+HEARTBEAT_PONG = BASE + 41
 
 # Result codes
 LOGIN_SUCCESS = 0
@@ -100,6 +103,9 @@ SIZES = {
     MEETING_CHAT_NOTIFY: 8236,
     MEETING_AUDIO_RQ: 4116,
     MEETING_VIDEO_RQ: 524312,
+    MEETING_SUBSCRIBE_RQ: 56,
+    HEARTBEAT_PING: 12,
+    HEARTBEAT_PONG: 12,
 }
 
 
@@ -249,6 +255,23 @@ def pack_meeting_end_rq(user_id, meeting_id):
     struct.pack_into("<i", buf, 4, user_id)
     struct.pack_into("<i", buf, 8, meeting_id)
     return bytes(buf)
+
+
+def pack_meeting_subscribe_rq(user_id, meeting_id, publisher_ids):
+    """Subscribe to at most ten publishers: 56-byte native C++ layout."""
+    targets = list(publisher_ids)
+    if len(targets) > 10:
+        raise ValueError("publisher_ids exceeds protocol limit 10")
+    buf = bytearray(56)
+    struct.pack_into("<iii", buf, 0, MEETING_SUBSCRIBE_RQ, user_id, meeting_id)
+    struct.pack_into("<i", buf, 12, len(targets))
+    for index, publisher_id in enumerate(targets):
+        struct.pack_into("<i", buf, 16 + index * 4, int(publisher_id))
+    return bytes(buf)
+
+
+def pack_heartbeat_ping(user_id, meeting_id):
+    return struct.pack("<iii", HEARTBEAT_PING, user_id, meeting_id)
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-#include "tcp_mediator.h"
+#include "tcp_client.h"
 #include <QDebug>
 #include <QNetworkProxy>
 #include <cstring>
@@ -6,26 +6,26 @@
 static constexpr int MAX_PACKET_SIZE = 64 * 1024 * 1024;  // 64MB 包体上限（防 DoS）
 
 // 构造：以 parent 管理 QTcpSocket 生命周期，连接信号
-TcpMediator::TcpMediator(QObject* parent)
-    : NetMediator()
+TcpClient::TcpClient(QObject* parent)
+    : QObject(parent)
 {
     m_socket = new QTcpSocket(this);
     m_socket->setProxy(QNetworkProxy::NoProxy);  // 绕过系统代理（WinSock2 无代理，保持兼容）
 
     connect(m_socket, &QTcpSocket::readyRead,
-            this, &TcpMediator::onReadyRead);
+            this, &TcpClient::onReadyRead);
     connect(m_socket, &QTcpSocket::disconnected,
-            this, &TcpMediator::slot_disconnected);
+            this, &TcpClient::slot_disconnected);
 }
 
-TcpMediator::~TcpMediator() {
+TcpClient::~TcpClient() {
     // 析构前断开所有信号，防止 closeNet 触发 sig_disconnected → Kernel 重连
     disconnect(m_socket, nullptr, this, nullptr);
     closeNet();
 }
 
 // 打开网络：连接服务端，重置缓冲区状态
-bool TcpMediator::openNet() {
+bool TcpClient::openNet() {
     m_recvBuf.clear();
     m_expectedLen = 0;
     m_socket->connectToHost(m_serverIP, m_serverPort);
@@ -33,12 +33,12 @@ bool TcpMediator::openNet() {
 }
 
 // 关闭网络：断开连接
-void TcpMediator::closeNet() {
+void TcpClient::closeNet() {
     m_socket->disconnectFromHost();
 }
 
-// 发送数据：4B 大端长度头 + 数据体，循环写防止部分写入
-bool TcpMediator::sendData(const char* data, int len) {
+// 发送数据：4B 原生字节序长度头 + 数据体，循环写防止部分写入
+bool TcpClient::sendData(const char* data, int len) {
     unsigned char header[4];
     memcpy(header, &len, 4);  // 原生字节序，匹配服务端 memcpy(&pack_len, ..., sizeof(int))
 
@@ -54,27 +54,22 @@ bool TcpMediator::sendData(const char* data, int len) {
     return true;
 }
 
-// 转发数据：发射基类 sig_dealData 信号
-void TcpMediator::transmitData(const char* data, int len) {
-    Q_EMIT sig_dealData(data, len);
-}
-
 // 连接状态查询
-bool TcpMediator::isConnected() const {
+bool TcpClient::isConnected() const {
     return m_socket && m_socket->state() == QAbstractSocket::ConnectedState;
 }
 
-void TcpMediator::slot_disconnected() {
+void TcpClient::slot_disconnected() {
     Q_EMIT sig_disconnected();
 }
 
 // 可读槽：TCP 粘包处理——按 4B 头 + 变长体循环拆包
-void TcpMediator::onReadyRead() {
+void TcpClient::onReadyRead() {
     m_recvBuf.append(m_socket->readAll());
 
     // 缓冲区上限保护：超 64MB 断开连接防 DoS
     if (m_recvBuf.size() > MAX_PACKET_SIZE * 2) {
-        qDebug() << "[TcpMediator] 接收缓冲溢出(>" << MAX_PACKET_SIZE * 2
+        qDebug() << "[TcpClient] 接收缓冲溢出(>" << MAX_PACKET_SIZE * 2
                  << "bytes), 断开连接";
         m_socket->abort();
         return;
@@ -91,7 +86,7 @@ void TcpMediator::onReadyRead() {
 
             // 包长度校验：负数或超大值断开连接防 DoS
             if (m_expectedLen < 0 || m_expectedLen > MAX_PACKET_SIZE) {
-                qDebug() << "[TcpMediator] 非法包长度:" << m_expectedLen
+                qDebug() << "[TcpClient] 非法包长度:" << m_expectedLen
                          << ", 断开连接";
                 m_socket->abort();
                 return;
@@ -108,7 +103,7 @@ void TcpMediator::onReadyRead() {
         m_recvBuf.remove(0, m_expectedLen);
         m_expectedLen = 0;
 
-        transmitData(body.constData(), body.size());
+        Q_EMIT sig_dealData(body.constData(), body.size());
     }
 }
 

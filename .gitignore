@@ -83,4 +83,8 @@ WeMeetServer/*.pro.user*
 .qmake.stash
 .clangd
 __pycache__/
+*.py[cod]
+# macOS 本机元数据
+.DS_Store
+._*
 audio/speexdsp-src/

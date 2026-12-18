@@ -58,6 +58,18 @@ class MeetingProtocolLayoutTest(unittest.TestCase):
         self.assertEqual(parsed["ssrcScreenLow"], 34)
         self.assertEqual(parsed["ssrcScreenHigh"], 35)
 
+    def test_subscribe_request_matches_native_layout(self):
+        packet = proto.pack_meeting_subscribe_rq(8, 99, [11, 12, 13])
+        self.assertEqual(len(packet), proto.SIZES[proto.MEETING_SUBSCRIBE_RQ])
+        self.assertEqual(struct.unpack_from("<4i", packet, 0),
+                         (proto.MEETING_SUBSCRIBE_RQ, 8, 99, 3))
+        self.assertEqual(struct.unpack_from("<3i", packet, 16), (11, 12, 13))
+        self.assertEqual(packet[28:], bytes(28))
+        full_packet = proto.pack_meeting_subscribe_rq(8, 99, range(10))
+        self.assertEqual(len(full_packet), 56)
+        with self.assertRaises(ValueError):
+            proto.pack_meeting_subscribe_rq(8, 99, range(11))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,10 +60,16 @@ void StatsCollector::countSentAudio(const QByteArray& data, qint64 /*captureMs*/
     m_audioSent.bytes += data.size();
 }
 
-void StatsCollector::countReceivedAudio(const QByteArray& data, unsigned int /*ssrc*/, qint64 /*captureMs*/)
+void StatsCollector::countReceivedAudio(const QByteArray& data, unsigned int ssrc, qint64 captureMs)
 {
     m_audioRecv.packets++;
     m_audioRecv.bytes += data.size();
+#ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
+    recordQualityAudioFrame(m_degAudio, data, captureMs, ssrc);
+#else
+    Q_UNUSED(ssrc);
+    Q_UNUSED(captureMs);
+#endif
 }
 
 void StatsCollector::countSentVideo(const QByteArray& data, int videoSource)
@@ -129,9 +135,27 @@ bool StatsCollector::openQualitySink(QualityVideoSink& sink, const QString& stem
     }
     sink.indexStream.setDevice(&sink.indexFile);
     sink.timelineStream.setDevice(&sink.timelineFile);
-    sink.indexStream << "capture_ms\toffset\tsize\twidth\theight\tarrival_ms\n";
-    sink.timelineStream << "capture_ms\tarrival_ms\twidth\theight\n";
+    sink.indexStream << "capture_ms\toffset\tsize\twidth\theight\tarrival_ms\tframe_id\n";
+    sink.timelineStream << "capture_ms\tarrival_ms\twidth\theight\tframe_id\n";
     sink.lastSampleBucket = -1;
+    sink.nextFrameId = 0;
+    return true;
+}
+
+bool StatsCollector::openQualityAudioSink(QualityAudioSink& sink, const QString& stem)
+{
+    const QDir dir(m_qualityArtifactDir);
+    sink.pcmFile.setFileName(dir.filePath(stem + QStringLiteral(".pcm")));
+    sink.indexFile.setFileName(dir.filePath(stem + QStringLiteral(".tsv")));
+    if (!sink.pcmFile.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            || !sink.indexFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+        qWarning() << "[StatsCollector] 无法创建音频质量采样文件:" << stem;
+        return false;
+    }
+    sink.indexFile.write(
+        "capture_ms\toffset\tsize\tsample_rate\tchannels\tsamples"
+        "\tarrival_ms\tframe_id\tssrc\n");
+    sink.nextFrameId = 0;
     return true;
 }
 
@@ -143,10 +167,15 @@ void StatsCollector::openQualityArtifacts()
         return;
     }
     m_qualityClock.start();
+    openQualityAudioSink(m_refAudio, QStringLiteral("ref_audio"));
+    openQualityAudioSink(m_degAudio, QStringLiteral("deg_audio"));
+    openQualityAudioSink(m_playAudio, QStringLiteral("play_audio"));
     openQualitySink(m_refCamera, QStringLiteral("ref_camera"));
     openQualitySink(m_refScreen, QStringLiteral("ref_screen"));
     openQualitySink(m_degCamera, QStringLiteral("deg_camera"));
     openQualitySink(m_degScreen, QStringLiteral("deg_screen"));
+    openQualitySink(m_presentCamera, QStringLiteral("present_camera"));
+    openQualitySink(m_presentScreen, QStringLiteral("present_screen"));
 
     m_qualityEncodeThread = new QThread();
     m_qualityEncodeWorker = new QObject();
@@ -154,10 +183,21 @@ void StatsCollector::openQualityArtifacts()
     connect(m_qualityEncodeThread, &QThread::finished,
             m_qualityEncodeWorker, &QObject::deleteLater);
     m_qualityEncodeThread->start();
+    {
+        QMutexLocker lock(&m_qualityResultMutex);
+        m_qualityAudioAccepting = true;
+    }
 }
 
 void StatsCollector::closeQualityArtifacts()
 {
+    // SDL's playback callback can submit presentation samples concurrently.
+    // Close the admission gate before draining so no sample can be queued
+    // between the final flush and file closure.
+    {
+        QMutexLocker lock(&m_qualityResultMutex);
+        m_qualityAudioAccepting = false;
+    }
     // FIFO barrier: when this no-op runs, every queued conversion/PNG job has
     // produced its result. Append those results before closing the files.
     if (m_qualityEncodeWorker && m_qualityEncodeThread
@@ -166,6 +206,16 @@ void StatsCollector::closeQualityArtifacts()
                                   Qt::BlockingQueuedConnection);
     }
     flushEncodedQualitySamples();
+    flushQualityAudioSamples();
+
+    QualityAudioSink* audioSinks[] = {&m_refAudio, &m_degAudio, &m_playAudio};
+    for (QualityAudioSink* sink : audioSinks) {
+        if (sink->indexFile.isOpen()) {
+            sink->indexFile.close();
+        }
+        if (sink->pcmFile.isOpen()) sink->pcmFile.close();
+        sink->nextFrameId = 0;
+    }
 
     if (m_qualityEncodeThread) {
         m_qualityEncodeThread->quit();
@@ -175,7 +225,8 @@ void StatsCollector::closeQualityArtifacts()
         m_qualityEncodeWorker = nullptr;
     }
 
-    QualityVideoSink* sinks[] = {&m_refCamera, &m_refScreen, &m_degCamera, &m_degScreen};
+    QualityVideoSink* sinks[] = {&m_refCamera, &m_refScreen, &m_degCamera, &m_degScreen,
+                                 &m_presentCamera, &m_presentScreen};
     for (QualityVideoSink* sink : sinks) {
         if (sink->indexFile.isOpen()) {
             sink->indexStream.flush();
@@ -187,6 +238,66 @@ void StatsCollector::closeQualityArtifacts()
         }
         if (sink->imageFile.isOpen()) sink->imageFile.close();
         sink->lastSampleBucket = -1;
+        sink->nextFrameId = 0;
+    }
+}
+
+void StatsCollector::recordQualityAudioFrame(QualityAudioSink& sink,
+                                             const QByteArray& pcm,
+                                             qint64 captureMs,
+                                             unsigned int ssrc)
+{
+    if (pcm.isEmpty() || captureMs < 0) return;
+    QualityAudioSample sample;
+    sample.sink = &sink;
+    sample.pcm = pcm;
+    sample.captureMs = captureMs;
+    sample.arrivalMs = m_qualityClock.isValid() ? m_qualityClock.elapsed() : -1;
+    sample.ssrc = ssrc;
+    QMutexLocker lock(&m_qualityResultMutex);
+    if (!m_qualityAudioAccepting
+            || !sink.pcmFile.isOpen() || !sink.indexFile.isOpen()) return;
+    // More than 80 seconds of 20 ms frames means the writer is no longer
+    // keeping up. Keep the queue bounded; missing evidence will fail T4.
+    if (m_qualityAudioSamples.size() >= 4096) {
+        qWarning() << "[StatsCollector] PCM 质量采样队列已满";
+        return;
+    }
+    sample.frameId = sink.nextFrameId++;
+    m_qualityAudioSamples.enqueue(std::move(sample));
+}
+
+void StatsCollector::flushQualityAudioSamples()
+{
+    QQueue<QualityAudioSample> ready;
+    {
+        QMutexLocker lock(&m_qualityResultMutex);
+        ready.swap(m_qualityAudioSamples);
+    }
+
+    QualityAudioSink* sinks[] = {&m_refAudio, &m_degAudio, &m_playAudio};
+    for (QualityAudioSink* sink : sinks) {
+        if (!sink->pcmFile.isOpen() || !sink->indexFile.isOpen()) continue;
+        QByteArray pcmBatch;
+        QByteArray indexBatch;
+        const qint64 baseOffset = sink->pcmFile.pos();
+        for (const QualityAudioSample& sample : ready) {
+            if (sample.sink != sink) continue;
+            const qint64 offset = baseOffset + pcmBatch.size();
+            const int sampleCount = sample.pcm.size() / static_cast<int>(sizeof(qint16));
+            pcmBatch.append(sample.pcm);
+            indexBatch.append(QByteArray::number(sample.captureMs)).append('\t')
+                .append(QByteArray::number(offset)).append('\t')
+                .append(QByteArray::number(sample.pcm.size())).append("\t48000\t1\t")
+                .append(QByteArray::number(sampleCount)).append('\t')
+                .append(QByteArray::number(sample.arrivalMs)).append('\t')
+                .append(QByteArray::number(sample.frameId)).append('\t')
+                .append(QByteArray::number(sample.ssrc)).append('\n');
+        }
+        if (!pcmBatch.isEmpty() && sink->pcmFile.write(pcmBatch) != pcmBatch.size())
+            qWarning() << "[StatsCollector] PCM 质量采样批量写入失败";
+        if (!indexBatch.isEmpty() && sink->indexFile.write(indexBatch) != indexBatch.size())
+            qWarning() << "[StatsCollector] PCM 质量索引批量写入失败";
     }
 }
 
@@ -195,14 +306,15 @@ void StatsCollector::recordQualityFrame(QualityVideoSink& sink, const QImage& fr
 {
     if (!sink.timelineFile.isOpen() || frame.isNull() || captureMs < 0) return;
     const qint64 arrivalMs = m_qualityClock.isValid() ? m_qualityClock.elapsed() : -1;
+    const quint64 frameId = sink.nextFrameId++;
     sink.timelineStream << captureMs << '\t' << arrivalMs << '\t'
-                        << width << '\t' << height << '\n';
+                        << width << '\t' << height << '\t' << frameId << '\n';
 
     const qint64 bucket = captureMs / kQualitySamplePeriodMs;
     if (bucket == sink.lastSampleBucket || !sink.imageFile.isOpen()) return;
     sink.lastSampleBucket = bucket;
 
-    enqueueQualitySample(sink, frame, width, height, captureMs, arrivalMs);
+    enqueueQualitySample(sink, frame, width, height, captureMs, arrivalMs, frameId);
 }
 
 void StatsCollector::recordDecodedQualityFrame(QualityVideoSink& sink, const YuvFrame& frame,
@@ -210,13 +322,14 @@ void StatsCollector::recordDecodedQualityFrame(QualityVideoSink& sink, const Yuv
 {
     if (!sink.timelineFile.isOpen() || captureMs < 0) return;
     const qint64 arrivalMs = m_qualityClock.isValid() ? m_qualityClock.elapsed() : -1;
+    const quint64 frameId = sink.nextFrameId++;
     sink.timelineStream << captureMs << '\t' << arrivalMs << '\t'
-                        << width << '\t' << height << '\n';
+                        << width << '\t' << height << '\t' << frameId << '\n';
 
     const qint64 bucket = captureMs / kQualitySamplePeriodMs;
     if (bucket == sink.lastSampleBucket || !sink.imageFile.isOpen()) return;
     sink.lastSampleBucket = bucket;
-    enqueueDecodedQualitySample(sink, frame, width, height, captureMs, arrivalMs);
+    enqueueDecodedQualitySample(sink, frame, width, height, captureMs, arrivalMs, frameId);
 }
 
 namespace {
@@ -233,18 +346,19 @@ bool encodeQualityPng(const QImage& frame, QByteArray& png)
 
 void StatsCollector::enqueueQualitySample(QualityVideoSink& sink, const QImage& frame,
                                           int width, int height, qint64 captureMs,
-                                          qint64 arrivalMs)
+                                          qint64 arrivalMs, quint64 frameId)
 {
     if (!m_qualityEncodeWorker || frame.isNull()) return;
     QualityVideoSink* sinkPtr = &sink;
     QMetaObject::invokeMethod(m_qualityEncodeWorker,
-        [this, sinkPtr, frame, width, height, captureMs, arrivalMs]() {
+        [this, sinkPtr, frame, width, height, captureMs, arrivalMs, frameId]() {
             EncodedQualitySample sample;
             sample.sink = sinkPtr;
             sample.width = width;
             sample.height = height;
             sample.captureMs = captureMs;
             sample.arrivalMs = arrivalMs;
+            sample.frameId = frameId;
             if (!encodeQualityPng(frame, sample.png)) {
                 qWarning() << "[StatsCollector] PNG 质量采样编码失败";
                 return;
@@ -257,18 +371,20 @@ void StatsCollector::enqueueQualitySample(QualityVideoSink& sink, const QImage& 
 void StatsCollector::enqueueDecodedQualitySample(QualityVideoSink& sink,
                                                  const YuvFrame& frame,
                                                  int width, int height,
-                                                 qint64 captureMs, qint64 arrivalMs)
+                                                 qint64 captureMs, qint64 arrivalMs,
+                                                 quint64 frameId)
 {
     if (!m_qualityEncodeWorker) return;
     QualityVideoSink* sinkPtr = &sink;
     QMetaObject::invokeMethod(m_qualityEncodeWorker,
-        [this, sinkPtr, frame, width, height, captureMs, arrivalMs]() {
+        [this, sinkPtr, frame, width, height, captureMs, arrivalMs, frameId]() {
             EncodedQualitySample sample;
             sample.sink = sinkPtr;
             sample.width = width;
             sample.height = height;
             sample.captureMs = captureMs;
             sample.arrivalMs = arrivalMs;
+            sample.frameId = frameId;
             const QImage image = OpenGLRenderer::yuvToQImage(frame, width, height);
             if (!encodeQualityPng(image, sample.png)) {
                 qWarning() << "[StatsCollector] PNG 质量采样编码失败";
@@ -300,7 +416,19 @@ void StatsCollector::writeEncodedQualitySample(EncodedQualitySample sample)
     }
     sink.indexStream << sample.captureMs << '\t' << offset << '\t'
                      << sample.png.size() << '\t' << sample.width << '\t'
-                     << sample.height << '\t' << sample.arrivalMs << '\n';
+                     << sample.height << '\t' << sample.arrivalMs << '\t'
+                     << sample.frameId << '\n';
+}
+
+void StatsCollector::recordReferenceAudioFrame(const QByteArray& pcm, qint64 captureMs)
+{
+    recordQualityAudioFrame(m_refAudio, pcm, captureMs, 0);
+}
+
+void StatsCollector::recordPresentedAudioFrame(const QByteArray& pcm, qint64 captureMs,
+                                               unsigned int ssrc)
+{
+    recordQualityAudioFrame(m_playAudio, pcm, captureMs, ssrc);
 }
 
 void StatsCollector::recordReferenceCameraFrame(const QImage& frame, qint64 captureMs)
@@ -313,6 +441,18 @@ void StatsCollector::recordReferenceScreenFrame(const QImage& frame, qint64 capt
     recordQualityFrame(m_refScreen, frame, frame.width(), frame.height(), captureMs);
 }
 
+void StatsCollector::recordPresentedCameraFrame(const YuvFrame& frame, int width, int height,
+                                                qint64 captureMs)
+{
+    recordDecodedQualityFrame(m_presentCamera, frame, width, height, captureMs);
+}
+
+void StatsCollector::recordPresentedScreenFrame(const YuvFrame& frame, int width, int height,
+                                                qint64 captureMs)
+{
+    recordDecodedQualityFrame(m_presentScreen, frame, width, height, captureMs);
+}
+
 #endif
 
 // ──── 定时输出 ────
@@ -321,6 +461,7 @@ void StatsCollector::tick()
 {
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
     flushEncodedQualitySamples();
+    flushQualityAudioSamples();
 #endif
     double elapsed = m_clock.elapsed() / 1000.0;
 

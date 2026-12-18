@@ -5,11 +5,17 @@ param(
     [string]$Profile = "dev",
     [ValidateSet("Hardware", "Synthetic")]
     [string]$Mode = "Hardware",
-    [ValidateSet("", "media_baseline", "synthetic_baseline", "synthetic_reconnect", "rtc_baseline_10m")]
+    [ValidateSet("", "media_baseline", "synthetic_baseline", "synthetic_reconnect", "rtc_baseline_10m", "rtc_soak_30m", "rtc_soak_60m")]
     [string]$ScenarioName = "",
     [string]$VmHost = "192.168.0.103",
     [string]$VmUser = "hbk",
     [string]$SshKeyPath = "",
+    [ValidateSet("", "baseline", "mild", "medium", "severe", "recovery")]
+    [string]$NetworkProfile = "",
+    [ValidateSet("ingress", "egress", "both")]
+    [string]$NetworkDirection = "egress",
+    [string]$NetworkPeerIp = "",
+    [switch]$NetemDryRun,
     [switch]$NoBuild,
     [int]$TimeoutSeconds = 0
 )
@@ -74,6 +80,11 @@ $guestProcess = $null
 $runError = $null
 $serverJournalSinceUtc = $null
 $resourceSamples = @{}
+$netemApplied = $false
+$netemAttempted = $false
+$netemReadySinceUtc = $null
+$netemRemoteDir = "/tmp/wemeet-netem-$runId"
+$netemEvents = [System.Collections.Generic.List[object]]::new()
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 if (-not [string]::IsNullOrWhiteSpace($SshKeyPath)) {
@@ -89,6 +100,96 @@ function Get-SshOptions {
         $options += @("-i", $SshKeyPath)
     }
     return $options
+}
+
+function Add-NetemEvent {
+    param([string]$Event, [string]$Result, [string[]]$OutputLines)
+    $netemEvents.Add([ordered]@{
+        event = $Event
+        result = $Result
+        timestamp_utc = [DateTime]::UtcNow.ToString("o")
+        profile = if ([string]::IsNullOrWhiteSpace($NetworkProfile)) { "baseline" } else { $NetworkProfile }
+        direction = $NetworkDirection
+        output = @($OutputLines)
+    })
+    $netemEvents | ConvertTo-Json -Depth 6 |
+        Set-Content -LiteralPath (Join-Path $runDir "netem-lifecycle.json") -Encoding UTF8
+}
+
+function Install-NetemScripts {
+    $target = "$VmUser@$VmHost"
+    $sshOptions = @(Get-SshOptions)
+    $sourceDir = Join-Path $repoRoot "test\netem"
+    & ssh @sshOptions $target "mkdir -p '$netemRemoteDir'"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to prepare remote netem directory" }
+    foreach ($name in @("apply.sh", "cleanup.sh", "profiles.json")) {
+        & scp @sshOptions (Join-Path $sourceDir $name) "${target}:${netemRemoteDir}/$name"
+        if ($LASTEXITCODE -ne 0) { throw "Unable to upload netem script: $name" }
+    }
+}
+
+function Test-MemberReady {
+    param([string]$ArtifactDir)
+    $path = Join-Path $ArtifactDir "events.jsonl"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    return [bool](Get-Content -LiteralPath $path | Select-String -SimpleMatch '"event":"member_ready"' -Quiet)
+}
+
+function Enable-Netem {
+    if ([string]::IsNullOrWhiteSpace($NetworkProfile) -or $script:netemAttempted) { return }
+    $script:netemAttempted = $true
+    Install-NetemScripts
+    $target = "$VmUser@$VmHost"
+    $sshOptions = @(Get-SshOptions)
+    if (-not [string]::IsNullOrWhiteSpace($NetworkPeerIp) -and
+        $NetworkPeerIp -notmatch '^[0-9a-fA-F:.]+$') {
+        throw "NetworkPeerIp contains unsupported characters"
+    }
+    $arguments = @("--profile", $NetworkProfile, "--direction", $NetworkDirection,
+                   "--udp-port", [string]$targetUdpPort)
+    if (-not [string]::IsNullOrWhiteSpace($NetworkPeerIp)) {
+        $arguments += @("--peer-ip", $NetworkPeerIp)
+    }
+    if ($NetemDryRun) { $arguments += "--dry-run" }
+    $sudo = if ($NetemDryRun) { "" } else { "sudo -n " }
+    $remoteCommand = "${sudo}bash '$netemRemoteDir/apply.sh' " + ($arguments -join " ")
+    $output = @(& ssh @sshOptions $target $remoteCommand)
+    if ($LASTEXITCODE -ne 0) {
+        Add-NetemEvent "apply" "failed" $output
+        throw "Unable to apply netem profile '$NetworkProfile'"
+    }
+    Add-NetemEvent "apply" $(if ($NetemDryRun) { "dry_run" } else { "success" }) $output
+    if (-not $NetemDryRun) { $script:netemApplied = $true }
+}
+
+function Disable-Netem {
+    if ([string]::IsNullOrWhiteSpace($NetworkProfile)) { return }
+    $target = "$VmUser@$VmHost"
+    $sshOptions = @(Get-SshOptions)
+    $output = @()
+    $cleanupErrors = @()
+    # Cleanup is idempotent and must also run after an ambiguous SSH/apply
+    # failure: the remote script may have installed rules before the local
+    # command observed a non-zero exit or lost its connection.
+    if (-not $NetemDryRun -and $script:netemAttempted) {
+        $output = @(& ssh @sshOptions $target "sudo -n bash '$netemRemoteDir/cleanup.sh'")
+        $cleanupCode = $LASTEXITCODE
+        Add-NetemEvent "cleanup" $(if ($cleanupCode -eq 0) { "success" } else { "failed" }) $output
+        if ($cleanupCode -eq 0) {
+            $script:netemApplied = $false
+        }
+        else {
+            $cleanupErrors += "remote netem cleanup exited with code $cleanupCode"
+        }
+    }
+    & ssh @sshOptions $target "rm -rf -- '$netemRemoteDir'" | Out-Null
+    $removeCode = $LASTEXITCODE
+    if ($removeCode -ne 0) {
+        $cleanupErrors += "remote netem script removal exited with code $removeCode"
+    }
+    if ($cleanupErrors.Count -gt 0) {
+        throw ($cleanupErrors -join "; ")
+    }
 }
 
 $missingVariables = @()
@@ -284,6 +385,17 @@ function Wait-TestClients {
     $nextSample = [DateTime]::MinValue
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($hostProcess.HasExited -and $guestProcess.HasExited) { return }
+        if (-not [string]::IsNullOrWhiteSpace($NetworkProfile) -and
+            -not $script:netemAttempted -and
+            (Test-MemberReady $hostDir) -and (Test-MemberReady $guestDir)) {
+            if ($null -eq $script:netemReadySinceUtc) {
+                $script:netemReadySinceUtc = [DateTime]::UtcNow
+                Add-NetemEvent "stabilization" "begin" @("baseline sampling for 5 seconds")
+            }
+            elseif (([DateTime]::UtcNow - $script:netemReadySinceUtc).TotalSeconds -ge 5) {
+                Enable-Netem
+            }
+        }
         if ([DateTime]::UtcNow -ge $nextSample) {
             Write-ProcessResourceSnapshot "host" $hostProcess (Join-Path $hostDir "resources.jsonl")
             Write-ProcessResourceSnapshot "guest" $guestProcess (Join-Path $guestDir "resources.jsonl")
@@ -364,6 +476,15 @@ finally {
             }
         }
     }
+    try { Disable-Netem }
+    catch {
+        $cleanupMessage = "netem cleanup failed: $($_.Exception.Message)"
+        $errorLines = @($runError, $cleanupMessage) |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        $runError = $errorLines -join "`n"
+        $runError | Set-Content -LiteralPath (Join-Path $runDir "orchestration-error.txt") -Encoding UTF8
+        Write-Warning $cleanupMessage
+    }
     try { Get-ServerSnapshot -Path $serverAfter } catch { Write-Warning $_ }
     if ($serverJournalSinceUtc) {
         try { Get-ServerRtcEvents -SinceUtc $serverJournalSinceUtc -Path $serverEvents }
@@ -423,6 +544,7 @@ $reportExit = $LASTEXITCODE
 & (Join-Path $PSScriptRoot "report\write_manifest.ps1") `
     -RunDir $runDir -Scenario $scenarioName -Mode $Mode -Profile $Profile `
     -Configuration $Configuration -TargetHost $targetServerIp `
+    -NetworkProfile $(if ([string]::IsNullOrWhiteSpace($NetworkProfile)) { "baseline" } else { $NetworkProfile }) `
     -TcpPort $targetTcpPort -UdpPort $targetUdpPort `
     -TimeoutSeconds $TimeoutSeconds -HostExit $hostExit -GuestExit $guestExit `
     -AssertExit $assertExit -ReportExit $reportExit

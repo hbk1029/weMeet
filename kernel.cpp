@@ -1,9 +1,9 @@
-﻿#include "kernel.h"
+#include "kernel.h"
 #include "tracelog.h"
 #include"./network/def.h"
-#include"./network/tcp_mediator.h"
-#include"./network/udp_mediator.h"
-#include"./network/rtp_packeter.h"
+#include"./network/tcp_client.h"
+#include"./network/udp_client.h"
+#include"./network/rtp/rtp_packeter.h"
 #include"friend_request_list_dialog.h"
 #include"add_friend_dialog.h"
 #include "video/video_decoder.h"
@@ -124,14 +124,23 @@ Kernel::Kernel(QObject *parent) :
     m_automationMode = QCoreApplication::arguments().contains(QStringLiteral("--test-automation"));
 #endif
     setProtocol();
-    m_pTcpMediator = std::make_unique<TcpMediator>();
-    m_pUdpMediator = std::make_unique<UdpMediator>();
+    m_pTcpClient = std::make_unique<TcpClient>();
+    m_pUdpClient = std::make_unique<UdpClient>();
+    m_pRtpClient = std::make_unique<RtpClient>(*m_pUdpClient);
+#ifdef FEATURE_RTC_TEST_TELEMETRY
+    connect(m_pRtpClient.get(), &RtpClient::packetSent, this, [this](unsigned int ssrc) {
+        if (m_automationMode && !m_rtcFirstSentSsrcs.contains(ssrc)) {
+            m_rtcFirstSentSsrcs.insert(ssrc);
+            Q_EMIT sig_rtcFirstRtpSent(ssrc, rtcLocalStreamType(ssrc));
+        }
+    });
+#endif
     auto config = loadServerConfig();
     m_serverIP = config.ip;
     m_serverTcpPort = config.tcpPort;
     m_serverUdpPort = config.udpPort;
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    m_pTcpMediator->setServerAddr(serverAddrUtf8.constData(), m_serverTcpPort);
+    m_pTcpClient->setServerAddr(serverAddrUtf8.constData(), m_serverTcpPort);
     // Simulcast SSRC: Audio为基址, +1/+2=Camera Low/High, +3/+4=Screen Low/High
     unsigned int baseSsrc = generateSsrc();
     m_ssrcAudio       = baseSsrc;
@@ -144,8 +153,8 @@ Kernel::Kernel(QObject *parent) :
     m_pLoginDlg->show();
 
     connect(m_pLoginDlg, &LoginDialog::sig_closeProcess, this, &Kernel::slot_closeProcess);
-    connect(m_pTcpMediator.get(), &TcpMediator::sig_dealData, this, &Kernel::slot_dealData, Qt::AutoConnection);
-    connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
+    connect(m_pTcpClient.get(), &TcpClient::sig_dealData, this, &Kernel::slot_dealData, Qt::AutoConnection);
+    connect(m_pTcpClient.get(), &TcpClient::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
     m_pReconnectTimer = new QTimer(this);
     m_pReconnectTimer->setSingleShot(true);
     connect(m_pReconnectTimer, &QTimer::timeout, this, &Kernel::tryReconnect);
@@ -177,13 +186,13 @@ Kernel::Kernel(QObject *parent) :
             // AVSync 连续丢帧 / Last-N 解冻 → 请求远端发送 IDR 关键帧
             connect(m_pMeetingDlg, &MeetingDialog::sig_requestRemoteIdr, this,
                     [this](int targetUserId, int videoSource) {
-                if (!m_pTcpMediator || m_currentMeetingId == 0) return;
+                if (!m_pTcpClient || m_currentMeetingId == 0) return;
                 _STRU_MEETING_IDR_REQUEST req{};
                 req.type = _DEF_MEETING_IDR_REQUEST;
                 req.meetingId = m_currentMeetingId;
                 req.targetUserId = targetUserId;
                 req.videoSource = videoSource;
-                m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+                m_pTcpClient->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
                 TRACE("IDR_REQ remote targetUserId=%d videoSource=%d", targetUserId, videoSource);
             });
 
@@ -202,7 +211,7 @@ Kernel::Kernel(QObject *parent) :
         m_pMeetingDlg->show();
     });
 
-    if(!m_pTcpMediator->openNet()) {
+    if(!m_pTcpClient->openNet()) {
 #ifdef FEATURE_TEST_AUTOMATION
         if (m_automationMode) {
             qWarning() << "[automation] initial TCP connection failed; login will retry";
@@ -223,9 +232,9 @@ Kernel* Kernel::getSingleInstance()
 #ifdef FEATURE_TEST_AUTOMATION
 void Kernel::automationDisconnectTcp()
 {
-    if (!m_automationMode || !m_pTcpMediator || !m_pTcpMediator->isConnected()) return;
+    if (!m_automationMode || !m_pTcpClient || !m_pTcpClient->isConnected()) return;
     TRACE("AUTOMATION_TCP_DISCONNECT: injecting controlled disconnect");
-    m_pTcpMediator->closeNet();
+    m_pTcpClient->closeNet();
 }
 #endif
 
@@ -235,18 +244,13 @@ void Kernel::resetLogCounters() {
     m_cameraRecvCount = 0;
     m_cameraSkipCount = 0;
     m_rtcpTickCount  = 0;
-    m_audioSeq       = 0;
-    m_cameraSeqLow   = 0;
-    m_cameraSeqHigh  = 0;
-    m_screenSeqLow   = 0;
-    m_screenSeqHigh  = 0;
 }
 
 // ---- RTCP 自适应码率 ----
 
 void Kernel::initRtcp()
 {
-    if (!m_pUdpMediator || m_udpLocalPort == 0) return;  // UDP 未启动，跳过
+    if (!m_pRtpClient || m_udpLocalPort == 0) return;  // UDP 未启动，跳过
 
     // 清理旧实例
     uninitRtcp();
@@ -305,24 +309,24 @@ void Kernel::initRtcp()
                                                 QStringLiteral("send"));
 #endif
 
-    // 注入到 UDPClientMediator（用于 sendData/transmitData 统计钩子 + RTCP 包路由）
-    auto* mediator = m_pUdpMediator.get();
-    mediator->setRtcpManager(m_pRtcpManager.get());
+    // 注入到 RtpClient（用于 发送/接收 统计钩子 + RTCP 包路由）
+    auto* rtp = m_pRtpClient.get();
+    rtp->setRtcpManager(m_pRtcpManager.get());
 
     // 丢包恢复自闭环：RtpRetrans 内部决策 NACK→IDR，Kernel 只做传输
     m_pRtpRetrans.reset(new RtpRetrans());
-    mediator->setRtpRetrans(m_pRtpRetrans.get());
+    rtp->setRtpRetrans(m_pRtpRetrans.get());
 
     connect(m_pRtpRetrans.get(), &RtpRetrans::sig_sendNack,
             this, [this](unsigned int ssrc, unsigned short firstLost, unsigned short count) {
-        if (!m_pTcpMediator || m_currentMeetingId == 0) return;
+        if (!m_pTcpClient || m_currentMeetingId == 0) return;
         _STRU_MEETING_NACK_RQ nack;
         nack.type = _DEF_MEETING_NACK_RQ;
         nack.meetingId = m_currentMeetingId;
         nack.ssrc = ssrc;
         nack.firstLostSeq = firstLost;
         nack.count = count;
-        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&nack), sizeof(nack));
+        m_pTcpClient->sendData(reinterpret_cast<const char*>(&nack), sizeof(nack));
 #ifdef FEATURE_RTC_QOS_TELEMETRY
         RtcQosCollector::instance()->recordNackSent(ssrc, count);
 #endif
@@ -332,14 +336,14 @@ void Kernel::initRtcp()
     connect(m_pRtpRetrans.get(), &RtpRetrans::sig_requestKeyFrame,
             this, [this](unsigned int ssrc) {
         auto it = m_ssrcToUserId.find(ssrc);
-        if (it == m_ssrcToUserId.end() || !m_pTcpMediator) return;
+        if (it == m_ssrcToUserId.end() || !m_pTcpClient) return;
         int videoSource = (ssrc == m_remoteScreenSsrc) ? 1 : 0;
         _STRU_MEETING_IDR_REQUEST req;
         req.type = _DEF_MEETING_IDR_REQUEST;
         req.meetingId = m_currentMeetingId;
         req.targetUserId = it->second;
         req.videoSource = videoSource;
-        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+        m_pTcpClient->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
 #ifdef FEATURE_RTC_QOS_TELEMETRY
         RtcQosCollector::instance()->recordIdrRequestSent(ssrc);
 #endif
@@ -370,7 +374,7 @@ void Kernel::initRtcp()
 #ifdef FEATURE_UDP_PROBE
 void Kernel::sendUdpProbe()
 {
-    if (!m_pUdpMediator || m_udpLocalPort == 0 || m_ssrcAudio == 0) return;
+    if (!m_pRtpClient || m_udpLocalPort == 0 || m_ssrcAudio == 0) return;
     QByteArray packet(RtpPacketer::RTP_HEADER_SIZE, 0);
     auto* bytes = reinterpret_cast<unsigned char*>(packet.data());
     bytes[0] = 0x80;
@@ -378,7 +382,7 @@ void Kernel::sendUdpProbe()
     qToBigEndian<quint16>(0xFFFFu, bytes + 2);
     qToBigEndian<quint32>(0u, bytes + 4);
     qToBigEndian<quint32>(m_ssrcAudio, bytes + 8);
-    const bool sent = m_pUdpMediator->sendData(packet.constData(), packet.size());
+    const bool sent = m_pRtpClient->sendPacket(packet.constData(), packet.size());
     TRACE("UDP_PROBE sent=%d localPort=%u ssrc=%u", sent ? 1 : 0,
           m_udpLocalPort, m_ssrcAudio);
 }
@@ -391,11 +395,11 @@ void Kernel::uninitRtcp()
         delete m_pRtcpTimer;
         m_pRtcpTimer = nullptr;
     }
-    //从UDPClientMediator移除RTCP管理器
-    if (m_pUdpMediator) {
-        auto* mediator = m_pUdpMediator.get();
-        mediator->setRtcpManager(nullptr);
-        mediator->setRtpRetrans(nullptr);
+    //从RtpClient移除RTCP管理器
+    if (m_pRtpClient) {
+        auto* rtp = m_pRtpClient.get();
+        rtp->setRtcpManager(nullptr);
+        rtp->setRtpRetrans(nullptr);
     }
     if (m_pRtcpManager) {
         if (m_pMeetingDlg) m_pMeetingDlg->setRtcpManager(nullptr);
@@ -409,12 +413,12 @@ void Kernel::uninitRtcp()
 
 void Kernel::ensureUdpReady()
 {
-    if (!m_pUdpMediator || m_udpLocalPort) return;
-    auto* mediator = m_pUdpMediator.get();
+    if (!m_pUdpClient || m_udpLocalPort) return;
+    auto* udp = m_pUdpClient.get();
     QByteArray serverAddrUtf8 = m_serverIP.toUtf8();
-    mediator->setServerAddr(serverAddrUtf8.constData(), m_serverUdpPort);
-    if (mediator->openNet()) {
-        m_udpLocalPort = mediator->localPort();
+    udp->setServerAddr(serverAddrUtf8.constData(), m_serverUdpPort);
+    if (udp->openNet()) {
+        m_udpLocalPort = udp->localPort();
     } else {
         qDebug() << "[Kernel] UDP openNet failed, media sending remains disabled";
     }
@@ -465,8 +469,8 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
                                  unsigned int ssrcScreenLow, unsigned int ssrcScreenHigh,
                                  unsigned int userId, const QString& userName)
 {
-    if (!m_pUdpMediator || !m_pMeetingDlg || !ssrcAudio) return;
-    auto* mediator = m_pUdpMediator.get();
+    if (!m_pRtpClient || !m_pMeetingDlg || !ssrcAudio) return;
+    auto* rtp = m_pRtpClient.get();
 
     // 注册所有远端 SSRC → userId 映射
     m_ssrcToUserId[ssrcAudio]       = userId;
@@ -501,7 +505,7 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
             m_pMeetingDlg->getAudioPlayback()->recvRemoteAudio(payload, captureMs, ssrc);
         }
     };
-    mediator->registerSsrc(ssrcAudio, audioCallback, nullptr);
+    rtp->registerSsrc(ssrcAudio, audioCallback, nullptr);
 
     // 摄像头: 懒加载解码器——首帧到达时才创建卡片（避免B没开摄像头A却看到卡片）
     auto cameraCallback = [this, userId, userName](unsigned int ssrc, const QByteArray& payload, qint64 captureMs, unsigned short) {
@@ -516,18 +520,18 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
         if (dec) dec->submitDecode(payload, captureMs, ssrc);
     };
     if (ssrcCameraLow) {
-        mediator->registerSsrc(ssrcCameraLow, nullptr, cameraCallback);
-        if (m_pTcpMediator) {
+        rtp->registerSsrc(ssrcCameraLow, nullptr, cameraCallback);
+        if (m_pTcpClient) {
             _STRU_MEETING_IDR_REQUEST req{};
             req.type = _DEF_MEETING_IDR_REQUEST;
             req.meetingId = m_currentMeetingId;
             req.targetUserId = userId;
             req.videoSource = 0;
-            m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+            m_pTcpClient->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
         }
     }
     if (ssrcCameraHigh) {
-        mediator->registerSsrc(ssrcCameraHigh, nullptr, cameraCallback);
+        rtp->registerSsrc(ssrcCameraHigh, nullptr, cameraCallback);
     }
 
     // 屏幕共享（捕获 userId，用于客户端屏幕共享互斥）
@@ -548,20 +552,20 @@ void Kernel::registerRemoteSsrc(unsigned int ssrcAudio,
         }
     };
     if (ssrcScreenLow) {
-        mediator->registerSsrc(ssrcScreenLow, nullptr, screenCallback);
+        rtp->registerSsrc(ssrcScreenLow, nullptr, screenCallback);
     }
     if (ssrcScreenHigh) {
-        mediator->registerSsrc(ssrcScreenHigh, nullptr, screenCallback);
+        rtp->registerSsrc(ssrcScreenHigh, nullptr, screenCallback);
     }
 
     // 发送 IDR 请求给新成员的屏幕共享
-    if (ssrcScreenLow && m_pTcpMediator) {
+    if (ssrcScreenLow && m_pTcpClient) {
         _STRU_MEETING_IDR_REQUEST req{};
         req.type = _DEF_MEETING_IDR_REQUEST;
         req.meetingId = m_currentMeetingId;
         req.targetUserId = userId;
         req.videoSource = 1;
-        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
+        m_pTcpClient->sendData(reinterpret_cast<const char*>(&req), sizeof(req));
     }
 }
 
@@ -574,7 +578,7 @@ void Kernel::sendSubscribeRequest(int meetingId, const QVector<int>& publisherId
     for (int i = 0; i < rq.count; i++) {
         rq.publisherIds[i] = publisherIds[i];
     }
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
     TRACE("SUBSCRIBE_SEND meetingId=%d count=%d", meetingId, rq.count);
 }
 
@@ -612,14 +616,14 @@ void Kernel::dealMeetingNackRq(const char* data, int len)
     RtcQosCollector::instance()->recordNackReceived(nack->ssrc, nack->count);
 #endif
 
-    if (!m_pRtpRetrans || !m_pUdpMediator) return;
-    auto* mediator = m_pUdpMediator.get();
+    if (!m_pRtpRetrans || !m_pRtpClient) return;
+    auto* rtp = m_pRtpClient.get();
 
     for (unsigned short i = 0; i < nack->count; i++) {
         unsigned short lostSeq = nack->firstLostSeq + i;
         QByteArray pkt = m_pRtpRetrans->getPacket(nack->ssrc, lostSeq);
         if (!pkt.isEmpty()) {
-            mediator->sendData(pkt.constData(), pkt.size());
+            rtp->sendPacket(pkt.constData(), pkt.size());
 #ifdef FEATURE_RTC_QOS_TELEMETRY
             RtcQosCollector::instance()->recordRetransmit(nack->ssrc, true);
 #endif
@@ -640,7 +644,7 @@ void Kernel::dealHeartbeatPong(const char* data, int len)
 
 void Kernel::slot_sendHeartbeat()
 {
-    if (m_currentMeetingId == 0 || !m_pTcpMediator) {
+    if (m_currentMeetingId == 0 || !m_pTcpClient) {
         if (m_pHeartbeatTimer) m_pHeartbeatTimer->stop();
         return;
     }
@@ -654,24 +658,24 @@ void Kernel::slot_sendHeartbeat()
     _STRU_HEARTBEAT_PING ping;
     ping.userId = m_myId;
     ping.meetingId = m_currentMeetingId;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&ping), sizeof(ping));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&ping), sizeof(ping));
 }
 
 void Kernel::slot_rtcpTick()
 {
     m_rtcpTickCount++;
 
-    if (!m_pRtcpManager || !m_pUdpMediator || m_udpLocalPort == 0) {
+    if (!m_pRtcpManager || !m_pRtpClient || m_udpLocalPort == 0) {
         TRACE("RTCP_TICK #%d skipped: mgr=%p udp=%p port=%d",
-              m_rtcpTickCount, m_pRtcpManager.get(), m_pUdpMediator.get(), m_udpLocalPort);
+              m_rtcpTickCount, m_pRtcpManager.get(), m_pRtpClient.get(), m_udpLocalPort);
         return;
     }
 
-    auto* mediator = m_pUdpMediator.get();
+    auto* rtp = m_pRtpClient.get();
 
     // RTCP 发送回调：直接通过 UDP 发出
-    RtcpManager::SendFunc sendFunc = [mediator](const unsigned char* data, int len) {
-        mediator->sendData(reinterpret_cast<const char*>(data), len);
+    RtcpManager::SendFunc sendFunc = [rtp](const unsigned char* data, int len) {
+        rtp->sendPacket(reinterpret_cast<const char*>(data), len);
     };
 
     // 1. 发送 SR（每个本地 SSRC）
@@ -923,13 +927,14 @@ void Kernel::slot_closeProcess() {
         delete m_pMeetingDlg;
         m_pMeetingDlg = nullptr;
     }
-    if(m_pUdpMediator) {
-        m_pUdpMediator->closeNet();
-        m_pUdpMediator.reset();
+    if(m_pRtpClient) {
+        m_pUdpClient->closeNet();
+        m_pRtpClient.reset();
+        m_pUdpClient.reset();
     }
-    if(m_pTcpMediator) {
-        m_pTcpMediator->closeNet();
-        m_pTcpMediator.reset();
+    if(m_pTcpClient) {
+        m_pTcpClient->closeNet();
+        m_pTcpClient.reset();
     }
     //关闭进程
     exit(0);
@@ -961,15 +966,15 @@ void Kernel::cleanLogout()
     if (m_pReconnectTimer) m_pReconnectTimer->stop();
     resetLogCounters();
     // 5. 关闭 UDP 媒体传输
-    if (m_pUdpMediator) {
-        m_pUdpMediator->closeNet();
+    if (m_pRtpClient) {
+        m_pUdpClient->closeNet();
         m_udpLocalPort = 0;
         m_ssrcToUserId.clear();
     }
     // 6. 关闭网络连接（先断信号防重入，close 后不 reopen——延迟到下次 login 按需连接）
-    if (m_pTcpMediator) {
-        disconnect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
-        m_pTcpMediator->closeNet();
+    if (m_pTcpClient) {
+        disconnect(m_pTcpClient.get(), &TcpClient::sig_disconnected, this, &Kernel::slot_tcpDisconnected);
+        m_pTcpClient->closeNet();
     }
 }
 
@@ -1035,14 +1040,14 @@ void Kernel::slot_registerData(QString name, QString tel, QString pass) {
     strcpy_s(rq.tel, sizeof(rq.tel), tel.toStdString().c_str());
     strcpy_s(rq.pass, sizeof(rq.pass), pass.toStdString().c_str());
     //发送给服务端
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 void Kernel::slot_loginData(QString tel, QString pass) {
     m_myTel = tel;
     // 若 TCP 未连接（cleanLogout 后不再预连），按需建立连接
-    if (m_pTcpMediator && !m_pTcpMediator->isConnected()) {
-        bool ok = m_pTcpMediator->openNet();
+    if (m_pTcpClient && !m_pTcpClient->isConnected()) {
+        bool ok = m_pTcpClient->openNet();
         if (!ok) {
 #ifdef FEATURE_TEST_AUTOMATION
             if (m_automationMode) {
@@ -1055,13 +1060,13 @@ void Kernel::slot_loginData(QString tel, QString pass) {
             return;
         }
         // 重连成功 → 重新挂载断开信号
-        connect(m_pTcpMediator.get(), &TcpMediator::sig_disconnected,
+        connect(m_pTcpClient.get(), &TcpClient::sig_disconnected,
                 this, &Kernel::slot_tcpDisconnected);
     }
     _STRU_LOGIN_RQ rq;
     strcpy_s(rq.tel, sizeof(rq.tel), tel.toStdString().c_str());
     strcpy_s(rq.pass, sizeof(rq.pass), pass.toStdString().c_str());
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 void Kernel::slot_addFriendItem()
@@ -1083,7 +1088,7 @@ void Kernel::slot_addFriendItem()
     rq.userId = m_myId;
     strcpy(rq.userName, m_name.toStdString().c_str());
     strcpy(rq.friendName, name.toStdString().c_str());
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //处理创建会议回复
@@ -1274,7 +1279,7 @@ void Kernel::slot_meetingCreate() {
     rq.ssrcCameraHigh = m_ssrcCameraHigh;
     rq.ssrcScreenLow  = m_ssrcScreenLow;
     rq.ssrcScreenHigh = m_ssrcScreenHigh;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //加入会议
@@ -1320,7 +1325,7 @@ void Kernel::sendJoinMeetingRequest(int meetingCode) {
     rq.ssrcCameraHigh = m_ssrcCameraHigh;
     rq.ssrcScreenLow  = m_ssrcScreenLow;
     rq.ssrcScreenHigh = m_ssrcScreenHigh;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 // 统一清理本地会议状态（自己退出/结束/被踢时调用）
@@ -1345,9 +1350,9 @@ void Kernel::cleanupLocalMeeting()
     }
     uninitRtcp();
     m_sessionClockStarted = false;
-    if (m_pUdpMediator) {
-        auto* mediator = m_pUdpMediator.get();
-        if (mediator) mediator->clearSsrcs();
+    if (m_pRtpClient) {
+        auto* rtp = m_pRtpClient.get();
+        if (rtp) rtp->clearSsrcs();
     }
     m_ssrcToUserId.clear();
 #ifdef FEATURE_RTC_TEST_TELEMETRY
@@ -1363,8 +1368,8 @@ void Kernel::cleanupLocalMeeting()
 // 清理远端成员的 SSRC 流（别人离开时调用）
 void Kernel::cleanupRemoteMember(int userId)
 {
-    if (!m_pUdpMediator || userId <= 0) return;
-    auto* mediator = m_pUdpMediator.get();
+    if (!m_pRtpClient || userId <= 0) return;
+    auto* rtp = m_pRtpClient.get();
     for (auto it = m_ssrcToUserId.begin(); it != m_ssrcToUserId.end(); ) {
         if (it->second == userId) {
 #ifdef FEATURE_RTC_TEST_TELEMETRY
@@ -1375,7 +1380,7 @@ void Kernel::cleanupRemoteMember(int userId)
             m_rtcRemoteUserIds.remove(ssrc);
 #endif
             if (m_pRtcpManager) m_pRtcpManager->removeRemoteStream(it->first);
-            mediator->removeSsrc(it->first);
+            rtp->removeSsrc(it->first);
             it = m_ssrcToUserId.erase(it);
         } else {
             ++it;
@@ -1390,7 +1395,7 @@ void Kernel::slot_meetingExit() {
     _STRU_MEETING_EXIT_RQ rq;
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
     cleanupLocalMeeting();
     if (m_pFriendList) {
         m_pFriendList->show();
@@ -1406,7 +1411,7 @@ void Kernel::slot_meetingEnd() {
     rq.type = _DEF_MEETING_END_RQ;
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
     cleanupLocalMeeting();
     if (m_pFriendList) {
         m_pFriendList->show();
@@ -1422,7 +1427,7 @@ void Kernel::slot_meetingChat(QString content) {
     rq.userId = m_myId;
     rq.meetingId = m_currentMeetingId;
     strcpy(rq.content, content.toStdString().c_str());
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //打开私聊窗口（双击通讯录好友）
@@ -1457,7 +1462,7 @@ void Kernel::slot_sendUserChat(int friendId, const QString& content)
     rq.senderId = m_myId;
     rq.receiverId = friendId;
     strcpy(rq.content, content.toStdString().c_str());
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //处理私聊通知（服务端转发来的消息）
@@ -1474,43 +1479,15 @@ void Kernel::dealUserChatNotify(const char* data, int len)
                            QString::fromUtf8(notify->content));
 }
 
-bool Kernel::sendRtpPacket(const QByteArray& data, unsigned char pt,
-                            unsigned short& seq, unsigned int ts, unsigned int ssrc)
-{
-    if (!m_pUdpMediator || m_udpLocalPort == 0) return false;
-    auto* mediator = m_pUdpMediator.get();
-    unsigned short startSeq = seq;
-    QList<QByteArray> pkts = RtpPacketer::pack(
-        reinterpret_cast<const unsigned char*>(data.constData()), data.size(),
-        pt, seq, ts, ssrc);
-    for (int i = 0; i < pkts.size(); i++) {
-        const auto& pkt = pkts[i];
-        const bool sent = mediator->sendData(pkt.constData(), pkt.size());
-#ifdef FEATURE_RTC_TEST_TELEMETRY
-        if (sent && m_automationMode && !m_rtcFirstSentSsrcs.contains(ssrc)) {
-            m_rtcFirstSentSsrcs.insert(ssrc);
-            Q_EMIT sig_rtcFirstRtpSent(ssrc, rtcLocalStreamType(ssrc));
-        }
-#else
-        Q_UNUSED(sent);
-#endif
-        if (m_pRtpRetrans) {
-            m_pRtpRetrans->savePacket(ssrc, startSeq + i, pkt);
-        }
-    }
-    return true;
-}
-
 void Kernel::slot_meetingAudio(QByteArray data, qint64 captureMs) {
     int len = data.size();
     if (m_currentMeetingId == 0 || len <= 0) return;
     if (m_tcpDisconnected) return;  // TCP 断线中，暂停媒体发送
 
-    unsigned int audioTs = static_cast<unsigned int>(captureMs * 48);
 #ifdef FEATURE_RTC_QOS_TELEMETRY
     RtcQosCollector::instance()->recordFrameEncoded(m_ssrcAudio);
 #endif
-    if (sendRtpPacket(data, PT_OPUS, m_audioSeq, audioTs, m_ssrcAudio)) return;
+    if (m_pRtpClient->sendFrame(data, PT_OPUS, m_ssrcAudio, captureMs)) return;
     // UDP 不通时丢弃，禁止回退 TCP（CLAUDE.md 硬性规定）
     static int skipCnt = 0;
     if (++skipCnt % 200 == 1)
@@ -1536,23 +1513,19 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint
         rq.dataLen = 0;
         rq.codec = 1;
         rq.videoSource = videoSource;
-        m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+        m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
         return;
     }
 
-    // 根据 videoSource + layer 选择 SSRC 和序列号
+    // 根据 videoSource + layer 选择 SSRC；序列号由 RtpClient 管理
     unsigned int ssrc = 0;
-    unsigned short* pSeq = nullptr;
     if (videoSource == STREAM_SCREEN) {
         ssrc = (layer == 0) ? m_ssrcScreenLow : m_ssrcScreenHigh;
-        pSeq = (layer == 0) ? &m_screenSeqLow : &m_screenSeqHigh;
     } else {
         ssrc = (layer == 0) ? m_ssrcCameraLow : m_ssrcCameraHigh;
-        pSeq = (layer == 0) ? &m_cameraSeqLow : &m_cameraSeqHigh;
     }
 
     unsigned char pt = (videoSource == STREAM_SCREEN) ? PT_SCREEN : PT_H264;
-    unsigned int ts = static_cast<unsigned int>(captureMs * 90);  // 90000Hz 时钟
 #ifdef FEATURE_RTC_QOS_TELEMETRY
     RtcQosCollector::instance()->recordFrameEncoded(ssrc);
 #endif
@@ -1565,11 +1538,11 @@ void Kernel::slot_meetingVideo(QByteArray data, int videoSource, int layer, qint
             : (layer == 0 ? camLowCnt : camHighCnt);
         cnt++;
         if (cnt % 50 == 0)
-            TRACE("VIDEO_SEND stream=%d layer=%d #%d seq=%u len=%d ssrc=%u",
-                  videoSource, layer, cnt, *pSeq, data.size(), ssrc);
+            TRACE("VIDEO_SEND stream=%d layer=%d #%d len=%d ssrc=%u",
+                  videoSource, layer, cnt, data.size(), ssrc);
     }
 
-    if (sendRtpPacket(data, pt, *pSeq, ts, ssrc)) return;
+    if (m_pRtpClient->sendFrame(data, pt, ssrc, captureMs)) return;
     // UDP 不通时丢弃，禁止回退 TCP
     TRACE("VIDEO_UDP_FAIL: videoSource=%d layer=%d len=%d",
           videoSource, layer, data.size());
@@ -1629,7 +1602,7 @@ void Kernel::slot_deleteFriend(int friendId) {
     _STRU_DELETE_FRIEND_RQ rq;
     rq.userId = m_myId;
     rq.friendId = friendId;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //拉取离线好友请求
@@ -1637,7 +1610,7 @@ void Kernel::slot_fetchPendingRequests() {
     qDebug() << __func__;
     _STRU_GET_FRIEND_REQUESTS_RQ rq;
     rq.userId = m_myId;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //处理获取好友请求列表回复
@@ -1704,7 +1677,7 @@ void Kernel::slot_acceptFriendRequest(int requestId, int fromId, const QString& 
     rq.requestId = requestId;
     rq.action = _DEF_REQUEST_ACCEPT;
     strcpy(rq.friendName, fromName.toStdString().c_str());
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 //拒绝好友请求
@@ -1714,7 +1687,7 @@ void Kernel::slot_refuseFriendRequest(int requestId) {
     rq.userId = m_myId;
     rq.requestId = requestId;
     rq.action = _DEF_REQUEST_REFUSE_ACTION;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 // ---- 会议管理：踢人 ----
@@ -1724,7 +1697,7 @@ void Kernel::slot_kickMember(int meetingId, int targetUserId) {
     rq.userId = m_myId;
     rq.meetingId = meetingId;
     rq.targetUserId = targetUserId;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 // ---- 会议管理：禁言/解除禁言 ----
@@ -1735,7 +1708,7 @@ void Kernel::slot_muteMember(int meetingId, int targetUserId, int isMuted) {
     rq.meetingId = meetingId;
     rq.targetUserId = targetUserId;
     rq.isMuted = isMuted;
-    m_pTcpMediator->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
+    m_pTcpClient->sendData(reinterpret_cast<const char*>(&rq), sizeof(rq));
 }
 
 // ---- 处理被踢通知 ----
@@ -1804,8 +1777,8 @@ void Kernel::slot_tcpDisconnected()
     }
 
     // 关闭旧连接
-    if (m_pTcpMediator) {
-        m_pTcpMediator->closeNet();
+    if (m_pTcpClient) {
+        m_pTcpClient->closeNet();
     }
 
     // 启动异步重连（重置计数，退出 QTcpSocket::disconnected 信号栈后首次尝试）。
@@ -1819,14 +1792,14 @@ void Kernel::slot_tcpDisconnected()
 
 void Kernel::tryReconnect()
 {
-    if (!m_pTcpMediator) {
+    if (!m_pTcpClient) {
         if (m_pLoginDlg) m_pLoginDlg->show();
         cleanLogout();
         return;
     }
 
     // 幂等检查：已连接则跳过（防止排队超时事件在 stop() 后仍投递）
-    if (m_pTcpMediator->isConnected()) {
+    if (m_pTcpClient->isConnected()) {
         TRACE("TCP_RECONNECT: already connected, skipping retry");
         const int successfulAttempt = m_reconnectAttempt;
         m_reconnectAttempt = 0;
@@ -1838,7 +1811,7 @@ void Kernel::tryReconnect()
             m_rtcReconnectJoinAttempt = successfulAttempt;
 #endif
             QTimer::singleShot(0, this, [this, meetingId]() {
-                if (m_currentMeetingId == meetingId && m_pTcpMediator->isConnected())
+                if (m_currentMeetingId == meetingId && m_pTcpClient->isConnected())
                     sendJoinMeetingRequest(meetingId);
             });
         } else {
@@ -1851,7 +1824,7 @@ void Kernel::tryReconnect()
         return;
     }
 
-    bool ok = m_pTcpMediator->openNet();
+    bool ok = m_pTcpClient->openNet();
 
     if (ok) {
         const int successfulAttempt = m_reconnectAttempt + 1;
@@ -1870,7 +1843,7 @@ void Kernel::tryReconnect()
             // the newly connected socket; otherwise Qt can leave the rejoin
             // request queued indefinitely on Windows.
             QTimer::singleShot(0, this, [this, meetingId]() {
-                if (m_currentMeetingId == meetingId && m_pTcpMediator->isConnected())
+                if (m_currentMeetingId == meetingId && m_pTcpClient->isConnected())
                     sendJoinMeetingRequest(meetingId);
             });
         } else if (m_tcpDisconnected) {

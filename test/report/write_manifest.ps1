@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Profile,
     [Parameter(Mandatory = $true)][string]$Configuration,
     [Parameter(Mandatory = $true)][string]$TargetHost,
+    [string]$NetworkProfile = "baseline",
     [Parameter(Mandatory = $true)][int]$TcpPort,
     [Parameter(Mandatory = $true)][int]$UdpPort,
     [Parameter(Mandatory = $true)][int]$TimeoutSeconds,
@@ -61,7 +62,7 @@ $config = [ordered]@{
     udp_port = $UdpPort
     transport = [ordered]@{ signaling = "TCP"; media = "RTP/RTCP over UDP" }
     topology = "two Windows client processes to one SFU"
-    network_profile = "baseline"
+    network_profile = $NetworkProfile
     timeout_seconds = $TimeoutSeconds
 }
 [System.IO.File]::WriteAllText(

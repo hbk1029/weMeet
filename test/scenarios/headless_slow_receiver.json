@@ -1,0 +1,14 @@
+{
+  "name": "headless_slow_receiver",
+  "users": 8,
+  "publishers": 8,
+  "video_publishers": 2,
+  "duration_seconds": 300,
+  "audio_pps": 50,
+  "camera_fps": 10,
+  "screen_fps": 5,
+  "camera_payload_bytes": 600,
+  "screen_payload_bytes": 900,
+  "slow_receiver_index": 7,
+  "slow_receiver_ms": 100
+}

@@ -1,60 +1,8 @@
-#ifndef SYNCER_H
-#define SYNCER_H
+#include "av_sync.h"
+#include "network/rtcp/rtcp_manager.h"
+#include <utility>
 
-#include <functional>
-#include <map>
-#include <QtGlobal>
-#include "network/rtcp_manager.h"
-
-class AVSyncer {
-public:
-    enum Action { Render, Enqueue, Drop };
-
-    static constexpr int WINDOW_CAMERA_MS = 200;
-    static constexpr int WINDOW_SCREEN_MS  = 250;
-    static constexpr int DROP_IDR_THRESHOLD = 3;
-    static constexpr int AUDIO_STALL_FRAMES = 15;
-#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
-    static constexpr int IDR_REQUEST_COOLDOWN_MS = 2000;
-#endif
-#ifdef FEATURE_RTCP_TIMING_FIXES
-    // A/V correction must never turn into a multi-second video freeze. If a
-    // stable out-of-window offset cannot be corrected quickly, preserve video
-    // liveness until the clocks naturally return to the sync window.
-    static constexpr int MAX_CONTINUOUS_CORRECTION_MS = 500;
-#endif
-
-    void setAudioClock(std::function<qint64()> clock)        { m_audioClock = clock; }
-    void setBufferTime(std::function<qint64()> getBufMs)    { m_getBufMs = getBufMs; }
-    void setRtcpManager(RtcpManager* rtcp)                   { m_pRtcp = rtcp; }
-    void setIdrCallback(std::function<void(unsigned int ssrc, bool isScreen)> cb) { m_idrCb = cb; }
-
-    Action decide(unsigned int videoSsrc, unsigned int audioSsrc,
-                  qint64 captureMs, bool isScreen);
-    void resetDrops(unsigned int videoSsrc);
-
-private:
-    std::function<qint64()> m_audioClock;
-    std::function<qint64()> m_getBufMs;
-    RtcpManager* m_pRtcp = nullptr;
-    std::function<void(unsigned int, bool)> m_idrCb;
-    std::map<unsigned int, int> m_consecutiveDrops;
-#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
-    // Keep cooldowns independent for each real video SSRC and media kind.
-    std::map<quint64, qint64> m_lastIdrRequestCaptureMs;
-#endif
-#ifdef FEATURE_RTCP_TIMING_FIXES
-    std::map<unsigned int, qint64> m_outOfWindowSinceMs;
-    std::map<unsigned int, int> m_outOfWindowDirection;
-    std::map<unsigned int, bool> m_syncBypassed;
-#endif
-    qint64 m_lastAudioTime = 0;
-    int m_audioStallCount = 0;
-};
-
-// decide() 的实现在头文件中（inline），因为只被一个 .cpp 包含：
-
-inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int audioSsrc,
+AVSync::Action AVSync::decide(unsigned int videoSsrc, unsigned int audioSsrc,
                                      qint64 captureMs, bool isScreen)
 {
     // 无时间戳 → 直接渲染
@@ -64,17 +12,18 @@ inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int au
     // 无音频时钟 → 直接渲染
     if (!m_audioClock)
         return Render;
-    qint64 audioTime = m_audioClock();
+    qint64 audioTime = m_audioClock(audioSsrc);
     if (audioTime == 0)
         return Render;
 
     // 音频停滞检测：连续 N 帧时钟不前进 → 暂停同步（放行渲染）
-    if (audioTime == m_lastAudioTime) {
-        if (++m_audioStallCount >= AUDIO_STALL_FRAMES)
+    auto& progress = m_audioProgress[videoSsrc];
+    if (audioTime == progress.lastMs) {
+        if (++progress.stalledFrames >= AUDIO_STALL_FRAMES)
             return Render;
     } else {
-        m_audioStallCount = 0;
-        m_lastAudioTime = audioTime;
+        progress.stalledFrames = 0;
+        progress.lastMs = audioTime;
     }
 
     int window = isScreen ? WINDOW_SCREEN_MS : WINDOW_CAMERA_MS;
@@ -162,8 +111,9 @@ inline AVSyncer::Action AVSyncer::decide(unsigned int videoSsrc, unsigned int au
     return Drop;
 }
 
-inline void AVSyncer::resetDrops(unsigned int videoSsrc)
+void AVSync::resetDrops(unsigned int videoSsrc)
 {
+    m_audioProgress.erase(videoSsrc);
     m_consecutiveDrops.erase(videoSsrc);
 #ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
     m_lastIdrRequestCaptureMs.erase(static_cast<quint64>(videoSsrc) << 1);
@@ -176,4 +126,51 @@ inline void AVSyncer::resetDrops(unsigned int videoSsrc)
 #endif
 }
 
-#endif // SYNCER_H
+
+bool AVSync::selectFrame(quint64 track, unsigned int audioSsrc, bool isScreen, VideoFrame& frame)
+{
+    auto& state = m_presentations[track];
+    if (state.videoSsrc != frame.ssrc) {
+        resetDrops(state.videoSsrc);
+        state = Presentation{};
+        state.videoSsrc = frame.ssrc;
+    }
+    const Action action = audioSsrc ? decide(frame.ssrc, audioSsrc, frame.captureMs, isScreen) : Render;
+    if (action == Enqueue) { state.held = frame; return false; }
+    if (action == Drop) {
+        if (state.held.pixels.y.isEmpty()) return false;
+        frame = std::move(state.held);
+    }
+    state.held = VideoFrame{};
+#if defined(FEATURE_RTC_CAPTURE_PIPELINE_V2) && defined(FEATURE_RTC_AV_PRESENTATION_DELAY)
+    if (frame.ssrc > 0) {
+        state.delay.enqueue(frame);
+        if (state.delay.size() <= 2) return false;
+        frame = state.delay.dequeue();
+    }
+#endif
+    return true;
+}
+
+void AVSync::clearTrack(quint64 track)
+{
+    auto it = m_presentations.find(track);
+    if (it == m_presentations.end()) return;
+    resetDrops(it->second.videoSsrc);
+    m_presentations.erase(it);
+}
+
+void AVSync::clear()
+{
+    while (!m_presentations.empty()) clearTrack(m_presentations.begin()->first);
+    m_audioProgress.clear();
+    m_consecutiveDrops.clear();
+#ifdef FEATURE_RTC_CAPTURE_PIPELINE_V2
+    m_lastIdrRequestCaptureMs.clear();
+#endif
+#ifdef FEATURE_RTCP_TIMING_FIXES
+    m_outOfWindowSinceMs.clear();
+    m_outOfWindowDirection.clear();
+    m_syncBypassed.clear();
+#endif
+}

@@ -20,6 +20,7 @@
     "jitter_p95_ms": 100,
     "max_stall_ms": 2000,
     "max_client_cpu_percent": 85,
-    "max_client_rss_growth_bytes": 268435456
+    "max_client_rss_growth_bytes": 268435456,
+    "stable_min_duration_seconds": 570
   }
 }

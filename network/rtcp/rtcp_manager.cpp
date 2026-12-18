@@ -1,5 +1,5 @@
 #include "rtcp_manager.h"
-#include "rtp_packeter.h"
+#include "../rtp/rtp_packeter.h"
 #include <QDebug>
 #include <QMutexLocker>
 #include <vector>
@@ -332,7 +332,7 @@ bool RtcpManager::processRtcpPacket(const unsigned char* data, int len, unsigned
         r.lastSrNtpLow  = ntpLow;
 #ifdef FEATURE_RTCP_TIMING_FIXES
         // DLSR is later measured with steadyNowMs(); storing a timestamp from
-        // UdpMediator's independent QElapsedTimer added its startup offset to
+        // UdpClient's independent QElapsedTimer added its startup offset to
         // every RTT sample (about 4.3 s in the staging baseline).
         r.lastSrRecvMs  = steadyNowMs();
 #else

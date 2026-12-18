@@ -16,7 +16,7 @@
 .\launch.ps1 -Configuration Release -Profile dev
 ```
 
-Git Bash 可运行 `./build.sh Release dev`。脚本每次先运行 qmake，随后编译、复制三行配置、Qt 插件、MinGW 运行库和现有第三方 DLL。不要只复制 `WeMeetClient.exe`：Qt、FFmpeg、OpenCV、SDL2、SpeexDSP、MinGW 运行库及 Qt 插件目录必须与 EXE 一起交付。产物支持 `WeMeetClient.exe --version`，输出应用版本、Git Commit、编译时间、协议版本和协议数量。
+Git Bash 可运行 `./build.sh Release dev`。脚本每次先运行 qmake，随后编译、复制三行配置、Qt 插件、MinGW 运行库和现有第三方 DLL。`-Clean` 会在编译完成后先删除输出目录中由打包脚本管理的旧根 DLL 与 Qt 插件目录，再按当前清单重建；录制、日志等运行数据不在该清理范围，避免陈旧 x64 DLL 混入 32 位包。不要只复制 `WeMeetClient.exe`：Qt、FFmpeg、OpenCV、SDL2、SpeexDSP、MinGW 运行库及 Qt 插件目录必须与 EXE 一起交付。SVG 插件的 `Qt5Svg.dll` 和当前 OpenCV highgui 构建的 `Qt5Test.dll` 属于传递依赖，也必须在根目录。Speex 目录混有未使用的 64 位 `libogg.dll`/`libspeex.dll`，32 位客户端只打包实际导入的 32 位 `libspeexdsp.dll`。打包末尾会用 MinGW `objdump` 递归检查全部 EXE、根 DLL 和插件 DLL；所有二进制必须是 `pei-i386`，32 位系统导入按 64 位 Windows 的 `SysWOW64` 核验，存在非系统且未随包提供或位数错误的依赖时构建直接失败。2026-10-07 最终普通 Release 共检查 62 个 EXE/DLL、未解析导入为 0，并在隔离 PATH 中完成 5 秒 GUI 存活检查。产物支持 `WeMeetClient.exe --version`，输出应用版本、Git Commit、编译时间、协议版本和协议数量。
 
 客户端第三方头文件有 243 个文件被 Git 跟踪；OpenCV/FFmpeg 的 `lib`/`bin`、Opus 静态库和 SpeexDSP 运行库被忽略，迁移机器时必须按下表准备同版本的 32 位产物。
 
@@ -45,13 +45,57 @@ $env:WEMEET_TEST_PASSWORD_GUEST = '<guest-password>'
   -ScenarioName rtc_baseline_10m -VmHost 122.152.221.93 -VmUser ubuntu `
   -SshKeyPath '<staging-key.pem>'
 
+# 30 分钟单机长稳（仍不替代两个不同网络的 P1）
+.\test\run_media_smoke.ps1 -Configuration Release -Profile dev -Mode Synthetic `
+  -ScenarioName rtc_soak_30m
+
+# 60 分钟双客户端正式 codec 链路长稳
+.\test\run_media_smoke.ps1 -Configuration Release -Profile dev -Mode Synthetic `
+  -ScenarioName rtc_soak_60m
+
+# UDP 8081 弱网；先 dry-run，实际运行要求远端 sudo -n
+.\test\run_media_smoke.ps1 -Configuration Release -Profile staging -Mode Synthetic `
+  -ScenarioName synthetic_baseline -NetworkProfile medium -NetworkDirection both `
+  -NetemDryRun -VmHost 122.152.221.93 -VmUser ubuntu -SshKeyPath '<staging-key.pem>'
+
+# 推荐入口：运行时生成隔离账号，凭据只进进程环境，结束后按精确 ID 清理并核验归零
+.\test\run_headless_isolated.ps1 `
+  -ScenarioPath .\test\scenarios\headless_room_8_users_2_video_smoke.json -Profile dev
+.\test\run_headless_isolated.ps1 `
+  -ScenarioPath .\test\scenarios\headless_room_8_users_2_video_60m.json -Profile staging `
+  -SshKeyPath '<staging-key.pem>'
+
+# 已有隔离账号时也可直接运行；账号通过 WEMEET_HEADLESS_ACCOUNTS_JSON 传入
+python test/headless-client/runner.py --scenario test/scenarios/headless_churn_100.json
+python test/headless-client/runner.py --scenario test/scenarios/headless_abnormal_exit_50.json
+python test/headless-client/runner.py --scenario test/scenarios/headless_media_toggle.json
+
+# staging 服务进程/监听恢复；3 秒间隔避开 systemd StartLimitBurst=5/10s
+.\test\run_server_restart_soak.ps1 -Cycles 20 -IntervalSeconds 3 `
+  -VmHost 122.152.221.93 -VmUser ubuntu -SshKeyPath '<staging-key.pem>'
+
+# staging 在房传输级重启恢复；账号仍只从 WEMEET_HEADLESS_ACCOUNTS_JSON 读取
+.\test\run_in_room_restart_recovery.ps1 `
+  -VmHost 122.152.221.93 -VmUser ubuntu -SshKeyPath '<staging-key.pem>'
+
 # Fast + 两种媒体模式
 .\test\run_regression.ps1 -Tier Full -Configuration Release -Profile dev
 ```
 
 Fast 会运行媒体分析单元测试、协议布局、RTP/RTCP C++ 测试、直接链接生产 `AudioDsp`/SpeexDSP 的 AEC C++ 门禁和 TCP 冒烟。只有 TCP 冒烟与 Media 使用四个 `WEMEET_TEST_*` 环境变量，脚本不保存账号密码。`run_regression.ps1 -Profile <name>` 会把 TCP 冒烟固定到对应的 `config/<profile>/client.conf.example`；显式 `WEMEET_SRV` 仍具有最高优先级，便于临时覆盖目标。缺少凭据时对应检查返回 SKIP，而不是尝试内置密码；无设备的 AEC 原生门禁仍会运行。
 
-媒体脚本用 `CONFIG+=test_automation` 构建到 `build/client-test-release`，交付到 `dist/client-test-release`；该配置同时定义 `FEATURE_TEST_AUTOMATION`、`FEATURE_RTC_TEST_TELEMETRY`、`FEATURE_RTC_QOS_TELEMETRY` 和 `FEATURE_RTC_MEDIA_QUALITY_ANALYSIS`。普通 Debug/Release 不定义这些宏，也不链接自动化控制器、遥测写入器、逐 SSRC QoS 或质量采样路径。Hardware 模式使用真实麦克风、摄像头和桌面；Synthetic 模式绕过设备采集，以 48 kHz 单声道 PCM、带运动块的 QImage 和 1280×720 测试图进入现有 Opus、Simulcast/H.264、RTP/RTCP、远端解码和 MP4 录制路径。两个短非重连基线都会执行一次 4 秒音频静音/恢复，Synthetic 必须满足发送/接收零包窗口和 5 秒恢复门槛；`rtc_baseline_10m` 固定持续媒体 10 分钟并录制一分钟，输出 `qos.jsonl`、资源、`summary.json`、`metrics.csv`、离线 `report.html`、Bad Case 与带产物哈希的 manifest。Synthetic 模式有意跳过设备 DSP，AEC 由 Fast 中的原生测试覆盖。软件门禁与 Hardware 模式互补，不能代替最终真实设备声学验收。
+Headless 基线不生成可解码 Opus/H.264，但必须实际穿过 TCP 会议控制与 UDP/SFU 路由。SFU 在没有 RTCP RR 时默认选择高层，因此 Headless 视频发布使用注册的摄像头/屏幕高层 SSRC。普通基线还会生成 `transport-continuity.json`，逐发布 SSRC 要求发送端和全部订阅端持续有包；8 用户、8 路音频、2 路摄像头和 2 路屏幕对应 12 个发布流、96 条发送/接收检查。每条路径必须形成连续 59/29 分钟（对应 60/30 分钟场景）的非零窗口；零包或超过 2.5 秒的快照缺口会切断窗口，串行登录/订阅和最终部分窗只能占用窗口之外的明确余量。只在某一时刻收到过包、视频仅发送未转发或最长连续时长不足都会 FAIL。弱网、重连、停收和 churn 场景按各自故障契约判定，不套用该连续性门禁。
+
+`headless_room_8_users_2_video_smoke` 与 `headless_room_8_users_2_video_60m` 还要求服务端使用 `CONFIG+=rtc_test_telemetry` 重新 qmake 和 clean build。隔离编排器从本轮开始时间提取 journal 中的 `[rtc-event]` 到 `server/events.jsonl`，再生成 `server-forward-evidence.json`；缺少 SFU 接收/转发/socket 窗口、出现 `sendto` 错误或 `telemetry_queue_drop` 都会使场景 FAIL。runner 同时写根目录 `resources.jsonl`，Windows 的 UDP 错误只能解释为主机级信号，不能当作单 socket 丢包。普通服务端 Release 不包含这些采集路径。
+
+RTC-T5 基础分析的 Python 硬依赖单独列在 `test/requirements-quality.txt`；可先运行依赖检查，PESQ/STOI 等可选项缺失不会阻止基础报告：
+
+```powershell
+python -m pip install -r test/requirements-quality.txt
+python test/analyzer/check_dependencies.py
+```
+
+媒体脚本用 `CONFIG+=test_automation` 构建到 `build/client-test-release`，交付到 `dist/client-test-release`；该配置同时定义 `FEATURE_TEST_AUTOMATION`、`FEATURE_RTC_TEST_TELEMETRY`、`FEATURE_RTC_QOS_TELEMETRY` 和 `FEATURE_RTC_MEDIA_QUALITY_ANALYSIS`。普通 Debug/Release 不定义这些宏，也不链接自动化控制器、遥测写入器、逐 SSRC QoS 或质量采样路径。Hardware 模式使用真实麦克风、摄像头和桌面；Synthetic 模式绕过设备采集，以 `standard-media/v1` 的 48 kHz 单声道 PCM、带运动块的 QImage 和 1280×720 测试图进入现有 Opus、Simulcast/H.264、RTP/RTCP、远端解码和 MP4 录制路径。两个短非重连基线都会执行一次 4 秒音频静音/恢复，并生成 `media-dump-summary.json`、`objective-quality-v1.json` 与实际播放/呈现点的 `av-sync-v1.json`；Synthetic 必须满足三路参考/接收证据、基础音视频客观质量、发送/接收零包窗口和 5 秒恢复门槛。`rtc_baseline_10m`、`rtc_soak_30m` 和 `rtc_soak_60m` 固定持续媒体并录制一分钟，输出 `qos.jsonl`、资源、`summary.json`、`metrics.csv`、离线 `report.html`、Bad Case 与带产物哈希的 manifest。Synthetic 模式有意跳过设备 DSP，AEC 由 Fast 中的原生测试覆盖。软件门禁与 Hardware 模式互补，不能代替最终真实设备声学验收。
 
 测试机需要能以 SSH 密钥访问 VM，并保留仓库内的 `ffprobe.exe`。服务快照根据 systemd `MainPID` 从 `/proc/<pid>/exe` 解析实际运行二进制并记录路径、版本和 SHA-256，不依赖 dev/staging 用户目录；监听检查和 manifest 的地址/端口来自所选 profile 的三行客户端配置，不写死。已有测试构建时可加 `-NoBuild`，但脚本会逐行核对产物目录的 `server.conf` 与所选 profile，一旦不一致即停止，避免测错环境。媒体产物写入 `test/artifacts/media-smoke/<run-id>/`，统一汇总写入 `test/artifacts/regression/<run-id>/`。退出码为 `0=PASS`、`1=FAIL`、`2=环境不满足而 SKIP`；缺少媒体凭据会生成 SKIP 报告而不是伪报失败。
 
@@ -127,7 +171,18 @@ cd dist/server-release
 | AEC 远端帧队列 | 30 帧；AEC 尾长 500 ms |
 | RTP 重传缓存 | 每 SSRC 256 包 |
 | Last-N | 4 路；500 ms 决策、10 s 冻结、60 s 活跃记录清理 |
-| 摄像头 Simulcast | 320×240/500 kbps；640×480/5 Mbps |
-| 屏幕 Simulcast | 640×360/1 Mbps；1280×720/5 Mbps |
+| 摄像头 Simulcast | v2 为 320×240/500 kbps、640×480/7 Mbps；关闭开关保留旧路径 |
+| 屏幕 Simulcast | v2 保持物理宽高比，高层不超过 1600×1000/6 Mbps、低层为一半/1 Mbps；Synthetic 固定 640×360、1280×720 |
 | 录制 | H.264 5 Mbps、AAC 192 kbps；AppData 的 `records/` |
 | 诊断日志 | 当前仍写死到 `C:\temp\wemeet_trace_<pid>.log`，后续迁移到用户日志目录 |
+
+## 本地管线回归
+
+无需服务端或测试账号：
+
+```powershell
+.\test\run_cpp_test.ps1 -Name pipeline_test
+.\test\run_cpp_test.ps1 -Name rtp_packeter_test
+```
+
+脚本每次运行 qmake，使用同一套 32 位 Qt/MinGW，构建日志位于 `test/artifacts/cpp-tests/`。两项已纳入 Fast；pipeline_test 使用真实 TCP/UDP 回环，检查 Pacer 的容量、重试和清理，RTP/RTCP 路由、同步呈现及合成音频设备的按流播放时钟，不需要打开麦克风/扬声器。源码路径已拆到 `network/rtp/`、`network/rtcp/`、`sync/`、`recording/`；不再维护旧 Mediator 兼容文件。

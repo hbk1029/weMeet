@@ -1,0 +1,13 @@
+{
+  "name": "headless_room_10_users_2_video_telemetry_smoke",
+  "users": 10,
+  "publishers": 10,
+  "video_publishers": 2,
+  "require_server_forward_evidence": true,
+  "duration_seconds": 180,
+  "audio_pps": 50,
+  "camera_fps": 10,
+  "screen_fps": 5,
+  "camera_payload_bytes": 600,
+  "screen_payload_bytes": 900
+}

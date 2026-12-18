@@ -4,7 +4,7 @@
 #include <QObject>
 #include <QElapsedTimer>
 #include <QThread>
-#include "opengl_render.h"   // YuvFrame
+#include "video_frame.h"   // YuvFrame
 extern "C" {
 #include "libavcodec/avcodec.h"
 #include "libavutil/imgutils.h"

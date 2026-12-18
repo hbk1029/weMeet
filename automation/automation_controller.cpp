@@ -71,10 +71,12 @@ bool AutomationController::initialize(QString* error)
     if (m_scenario != QStringLiteral("media_baseline")
             && m_scenario != QStringLiteral("synthetic_baseline")
             && m_scenario != QStringLiteral("synthetic_reconnect")
-            && m_scenario != QStringLiteral("rtc_baseline_10m")) {
+            && m_scenario != QStringLiteral("rtc_baseline_10m")
+            && m_scenario != QStringLiteral("rtc_soak_30m")
+            && m_scenario != QStringLiteral("rtc_soak_60m")) {
         if (error) *error = QStringLiteral(
                     "--scenario must be media_baseline, synthetic_baseline, "
-                    "synthetic_reconnect or rtc_baseline_10m");
+                    "synthetic_reconnect, rtc_baseline_10m, rtc_soak_30m or rtc_soak_60m");
         return false;
     }
 
@@ -113,13 +115,17 @@ bool AutomationController::initialize(QString* error)
     StatsCollector::instance()->setOutputPath(
         QDir(m_artifactDir).filePath(QStringLiteral("stats.jsonl")));
 #ifdef FEATURE_RTC_MEDIA_QUALITY_ANALYSIS
-    if (m_scenario != QStringLiteral("rtc_baseline_10m"))
+    if (m_scenario != QStringLiteral("rtc_baseline_10m")
+            && m_scenario != QStringLiteral("rtc_soak_30m")
+            && m_scenario != QStringLiteral("rtc_soak_60m"))
         StatsCollector::instance()->setQualityArtifactDir(m_artifactDir);
 #endif
     m_kernel->setAutomationMode(true);
     m_kernel->setAutomationSyntheticMode(
         m_scenario.startsWith(QStringLiteral("synthetic_"))
-        || m_scenario == QStringLiteral("rtc_baseline_10m"));
+        || m_scenario == QStringLiteral("rtc_baseline_10m")
+        || m_scenario == QStringLiteral("rtc_soak_30m")
+        || m_scenario == QStringLiteral("rtc_soak_60m"));
 
     connect(m_kernel, &Kernel::sig_automationLoginResult,
             this, &AutomationController::onLoginResult);
@@ -388,14 +394,19 @@ void AutomationController::scheduleHostTimeline()
         return;
     }
 
-    if (m_scenario == QStringLiteral("rtc_baseline_10m")) {
+    if (m_scenario == QStringLiteral("rtc_baseline_10m")
+            || m_scenario == QStringLiteral("rtc_soak_30m")
+            || m_scenario == QStringLiteral("rtc_soak_60m")) {
+        const int meetingEndMs = m_scenario == QStringLiteral("rtc_soak_60m")
+                ? 3600000
+                : (m_scenario == QStringLiteral("rtc_soak_30m") ? 1800000 : 600000);
         QTimer::singleShot(0, this, [this]() { setAudio(true); });
         QTimer::singleShot(5000, this, [this]() { setCamera(true); });
         QTimer::singleShot(10000, this, [this]() { setScreen(true); });
         // 录制一分钟即可验证容器与音画时间线，避免 10 分钟回归产生数百 MB 文件。
         QTimer::singleShot(20000, this, &AutomationController::startRecording);
         QTimer::singleShot(80000, this, &AutomationController::stopRecording);
-        QTimer::singleShot(600000, this, &AutomationController::endMeeting);
+        QTimer::singleShot(meetingEndMs, this, &AutomationController::endMeeting);
         return;
     }
 

@@ -1,6 +1,6 @@
 #include "rtc_qos_collector.h"
 
-#include "network/rtcp_manager.h"
+#include "network/rtcp/rtcp_manager.h"
 #include "rtc_test_context.h"
 
 #include <QDateTime>

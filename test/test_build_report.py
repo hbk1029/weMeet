@@ -57,6 +57,37 @@ class BuildReportTest(unittest.TestCase):
                 gates["observed stable duration (seconds)"]["status"],
             )
 
+    def test_sixty_minute_soak_uses_long_run_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = Path(temp_dir) / "run"
+            write_json(run_dir / "report.json", {"result": "PASS", "checks": []})
+            process_started = {
+                "event_name": "process_started",
+                "scenario": "rtc_soak_60m",
+            }
+            for role in ("host", "guest"):
+                write_jsonl(run_dir / role / "events.jsonl", [process_started])
+                write_jsonl(
+                    run_dir / role / "resources.jsonl",
+                    [
+                        {"timestamp_utc": "2026-01-01T00:00:00+00:00",
+                         "cpu_percent": 1.0, "rss_bytes": 100},
+                        {"timestamp_utc": "2026-01-01T00:59:01+00:00",
+                         "cpu_percent": 1.0, "rss_bytes": 200},
+                    ],
+                )
+
+            summary = build(run_dir)
+            gates = {gate["name"]: gate for gate in summary["gates"]}
+
+            self.assertIn("network loss P95", gates)
+            self.assertEqual(
+                3540.0, gates["observed stable duration (seconds)"]["threshold"]
+            )
+            self.assertEqual(
+                "PASS", gates["observed stable duration (seconds)"]["status"]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
