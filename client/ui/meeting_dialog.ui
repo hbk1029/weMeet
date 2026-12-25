@@ -127,21 +127,6 @@ QPushButton:hover { background: #F0F5FF; }</string>
              <property name="styleSheet"><string>font-size: 14px; font-weight: bold; color: #1D1D1F; padding-bottom: 2px;</string></property>
             </widget>
            </item>
-           <item>
-            <widget class="QListWidget" name="lw_memberList">
-             <property name="sizePolicy">
-              <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-               <horstretch>0</horstretch>
-               <verstretch>1</verstretch>
-              </sizepolicy>
-             </property>
-             <property name="styleSheet">
-              <string>QListWidget { background: #F5F6FA; border-radius: 10px; border: 1px solid #EEF0F4; padding: 6px; }
-QListWidget::item { padding: 2px 0; border: none; border-radius: 6px; }
-QListWidget::item:hover { background: #ECEFF5; }</string>
-             </property>
-            </widget>
-           </item>
           </layout>
          </widget>
         </item>

@@ -256,8 +256,7 @@ void MeetingManager::handleChatMessage(const char* data, int len)
     if (len < static_cast<int>(sizeof(_STRU_MEETING_CHAT_NOTIFY))) return;
     const auto* notify = reinterpret_cast<const _STRU_MEETING_CHAT_NOTIFY*>(data);
     if (m_meetingDlg) {
-        m_meetingDlg->appendChatMsg(notify->userId, safeQString(notify->userName),
-                                    safeQString(notify->content));
+        m_meetingDlg->appendChatMsg(safeQString(notify->userName), safeQString(notify->content));
     }
 }
 
@@ -512,13 +511,14 @@ void MeetingManager::enterMeeting(int meetingId, bool isCreator)
         m_meetingDlg   = new MeetingDialog(nullptr);
         connectMeetingSignals();
         m_mediaSession->start();
+        m_meetingDlg->setLocalUser(m_myId, m_myName);
         m_meetingDlg->setMeetingInfo(meetingId, isCreator);
     } else {
         // 断线重连重新入会：清空远端流和成员列表，保留本地采集与录制
         if (m_mediaSession) m_mediaSession->resetRemoteStreams();
+        m_meetingDlg->setLocalUser(m_myId, m_myName);
         m_meetingDlg->refreshForRejoin(meetingId, isCreator);
     }
-    m_meetingDlg->setUserName(m_myName);
     m_meetingDlg->show();
 }
 

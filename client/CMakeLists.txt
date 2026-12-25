@@ -58,6 +58,10 @@ set(WEMEET_CLIENT_SOURCES
     ui/meeting_dialog.cpp
     ui/meeting_dialog.h
     ui/meeting_dialog.ui
+    ui/meeting_member_list.cpp
+    ui/meeting_member_list.h
+    ui/meeting_video_view.cpp
+    ui/meeting_video_view.h
     ui/recording_files_dialog.cpp
     ui/recording_files_dialog.h
     ui/recording_files_dialog.ui
