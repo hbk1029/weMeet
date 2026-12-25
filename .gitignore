@@ -1,90 +1,21 @@
-# 编译产物
-release/
-debug/
+# 构建与产物目录（macOS 与 Ubuntu 隔离编译，不进仓库）
 build/
 dist/
-*.o
-*.obj
-*.exe
-moc_*.cpp
-qrc_*.cpp
-*_resource.rc
-ui_*.h
-moc_predefs.h
-Makefile
-Makefile.*
-*.pro.user*
+cmake-build-*/
+CMakeUserPresets.json
 
-# 依赖库（通过包管理器或源码安装）
-opencv/
-audio/speex/lib/
-audio/speex/lib64/
-ffmpeg-4.2.2/lib/
-ffmpeg-4.2.2/bin/
-
-# IDE
-.vs/
-*.swp
-*.swo
-*~
-
-# 配置文件和密钥（示例文件可提交）
-config.ini
-.env
-.env.*
-*.env
-!.env.example
-!.env.*.example
-!*.env.example
-*.key
-*.pem
-*.p12
-*.pfx
-
-# 日志
+# 运行时配置与凭据（严禁提交真实账号密码）
+server.conf
+server.env
 *.log
-stdout
-stderr
-out
-err
-*.out
-*.err
-
-# 抓包与本地录制
-*.pcap
-*.pcapng
 *.mp4
-*.mkv
-*.avi
-*.mov
-*.webm
-*.wav
-*.aac
-*.pcm
-records/
-recordings/
-test/artifacts/
 
-# Opus 预编译库
-audio/opus/libopus.a
-
-# 临时文件
-*.bak
-object_script.*
-
-# 服务端编译产物
-WeMeetServer/build/
-WeMeetServer/*.o
-WeMeetServer/WeMeetServer
-WeMeetServer/nohup.out
-WeMeetServer/*.log
-WeMeetServer/*.pro.user*
-.claude/
-.qmake.stash
-.clangd
-__pycache__/
-*.py[cod]
-# macOS 本机元数据
+# IDE 与系统元数据
 .DS_Store
-._*
-audio/speexdsp-src/
+.vscode/
+.idea/
+.qtcreator/
+*.user
+*.user.*
+__pycache__/
+*.pyc

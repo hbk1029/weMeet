@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ChatDialog</class>
+ <widget class="QDialog" name="ChatDialog">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>540</width><height>640</height></rect>
+  </property>
+  <property name="minimumSize">
+   <size><width>420</width><height>460</height></size>
+  </property>
+  <property name="windowTitle">
+   <string>聊天</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QDialog#ChatDialog { background: #F4F6FA; }</string>
+  </property>
+  <layout class="QVBoxLayout" name="vl_main" stretch="0,1,0">
+   <property name="spacing"><number>0</number></property>
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <widget class="QWidget" name="wdg_topBar" native="true">
+     <property name="minimumSize"><size><width>0</width><height>52</height></size></property>
+     <property name="maximumSize"><size><width>16777215</width><height>52</height></size></property>
+     <property name="styleSheet">
+      <string notr="true">QWidget#wdg_topBar { background: #FFFFFF; border-bottom: 1px solid #E6E9F0; }</string>
+     </property>
+     <layout class="QHBoxLayout" name="hl_topBar">
+      <property name="leftMargin"><number>20</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>16</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+      <item>
+       <widget class="QLabel" name="lb_title">
+        <property name="text"><string>与好友聊天</string></property>
+        <property name="styleSheet">
+         <string notr="true">QLabel { font-size: 15px; font-weight: bold; color: #1D1D1F; background: transparent; border: none; }</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QListView" name="lv_messages">
+     <property name="styleSheet">
+      <string notr="true">QListView { background: #F4F6FA; border: none; outline: none; padding: 8px 4px; }</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="wdg_inputBar" native="true">
+     <property name="minimumSize"><size><width>0</width><height>62</height></size></property>
+     <property name="maximumSize"><size><width>16777215</width><height>62</height></size></property>
+     <property name="styleSheet">
+      <string notr="true">QWidget#wdg_inputBar { background: #FFFFFF; border-top: 1px solid #E6E9F0; }</string>
+     </property>
+     <layout class="QHBoxLayout" name="hl_inputBar">
+      <property name="spacing"><number>10</number></property>
+      <property name="leftMargin"><number>16</number></property>
+      <property name="topMargin"><number>12</number></property>
+      <property name="rightMargin"><number>16</number></property>
+      <property name="bottomMargin"><number>12</number></property>
+      <item>
+       <widget class="QLineEdit" name="le_input">
+        <property name="minimumSize"><size><width>0</width><height>38</height></size></property>
+        <property name="placeholderText"><string>输入消息，回车发送...</string></property>
+        <property name="styleSheet">
+         <string notr="true">QLineEdit { background: #F7F8FA; border: 1px solid #E2E6EE; border-radius: 9px; padding: 0 14px; font-size: 14px; color: #111827; } QLineEdit:focus { border-color: #1677FF; background: #FFFFFF; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_send">
+        <property name="minimumSize"><size><width>76</width><height>38</height></size></property>
+        <property name="maximumSize"><size><width>76</width><height>38</height></size></property>
+        <property name="text"><string>发送</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="autoDefault"><bool>false</bool></property>
+        <property name="styleSheet">
+         <string notr="true">QPushButton { background: #1677FF; color: #FFFFFF; border-radius: 9px; font-size: 14px; font-weight: bold; border: none; } QPushButton:hover { background: #3B8BFF; } QPushButton:pressed { background: #0958D9; }</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+</ui>

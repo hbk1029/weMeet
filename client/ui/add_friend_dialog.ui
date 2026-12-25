@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AddFriendDialog</class>
+ <widget class="QDialog" name="AddFriendDialog">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>420</width><height>210</height></rect>
+  </property>
+  <property name="minimumSize">
+   <size><width>400</width><height>200</height></size>
+  </property>
+  <property name="windowTitle">
+   <string>添加好友</string>
+  </property>
+  <property name="styleSheet">
+   <string>QDialog#AddFriendDialog { background: #F4F6FA; }</string>
+  </property>
+  <layout class="QVBoxLayout" name="vl_body">
+   <property name="spacing"><number>14</number></property>
+   <property name="leftMargin"><number>24</number></property>
+   <property name="topMargin"><number>22</number></property>
+   <property name="rightMargin"><number>24</number></property>
+   <property name="bottomMargin"><number>22</number></property>
+   <item>
+    <widget class="QLabel" name="lb_title">
+     <property name="text"><string>添加好友</string></property>
+     <property name="styleSheet"><string>font-size: 17px; font-weight: bold; color: #1D1D1F;</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="lb_hint">
+     <property name="text"><string>输入对方用户名，发送好友添加请求</string></property>
+     <property name="styleSheet"><string>font-size: 13px; color: #6B7280;</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLineEdit" name="le_input">
+     <property name="minimumSize"><size><width>0</width><height>40</height></size></property>
+     <property name="placeholderText"><string>请输入用户名</string></property>
+     <property name="styleSheet">
+      <string>QLineEdit { border: 1px solid #E2E6EE; border-radius: 9px; padding: 0 14px; font-size: 14px; background: #FFFFFF; color: #111827; }
+QLineEdit:focus { border-color: #1677FF; }</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <spacer name="vs_body">
+     <property name="orientation"><enum>Qt::Vertical</enum></property>
+     <property name="sizeHint"><size><width>20</width><height>8</height></size></property>
+    </spacer>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="hl_buttons">
+     <property name="spacing"><number>10</number></property>
+     <item>
+      <spacer name="hs_buttons">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pb_cancel">
+       <property name="minimumSize"><size><width>76</width><height>36</height></size></property>
+       <property name="text"><string>取消</string></property>
+       <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+       <property name="styleSheet">
+        <string>QPushButton { background: #FFFFFF; color: #4B5563; border: 1px solid #E2E6EE; border-radius: 8px; font-size: 13px; padding: 0 18px; }
+QPushButton:hover { border-color: #CBD5E1; background: #F9FAFC; }</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pb_send">
+       <property name="minimumSize"><size><width>112</width><height>36</height></size></property>
+       <property name="text"><string>发送好友请求</string></property>
+       <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+       <property name="styleSheet">
+        <string>QPushButton { background: #1677FF; color: #FFFFFF; border-radius: 8px; font-size: 13px; font-weight: bold; border: none; padding: 0 18px; }
+QPushButton:hover { background: #3B8BFF; }
+QPushButton:pressed { background: #0958D9; }</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

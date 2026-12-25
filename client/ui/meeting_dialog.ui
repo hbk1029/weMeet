@@ -1,0 +1,341 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MeetingDialog</class>
+ <widget class="QWidget" name="MeetingDialog">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1290</width><height>700</height></rect>
+  </property>
+  <property name="minimumSize">
+   <size><width>1020</width><height>600</height></size>
+  </property>
+  <property name="windowTitle">
+   <string>视频会议</string>
+  </property>
+  <property name="styleSheet">
+   <string>QWidget#MeetingDialog { background: #F5F6FA; }</string>
+  </property>
+  <layout class="QVBoxLayout" name="vl_main" stretch="0,1,0,0">
+   <property name="spacing"><number>0</number></property>
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <!-- ===== 顶栏（保持原有布局与位置，适配 Mac 尺寸与排版） ===== -->
+   <item>
+    <widget class="QWidget" name="wdg_topBar">
+     <property name="minimumSize"><size><width>0</width><height>52</height></size></property>
+     <property name="maximumSize"><size><width>16777215</width><height>52</height></size></property>
+     <property name="styleSheet"><string>QWidget#wdg_topBar { background: #FFFFFF; border-bottom: 1px solid #E5E6EB; }</string></property>
+     <layout class="QHBoxLayout" name="hl_topBar">
+      <property name="spacing"><number>10</number></property>
+      <property name="leftMargin"><number>20</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>20</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+      <item>
+       <widget class="QLabel" name="lb_title">
+        <property name="text"><string>会议中</string></property>
+        <property name="styleSheet"><string>font-size: 16px; font-weight: bold; color: #1D1D1F;</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="lb_meetingIdPrefix">
+        <property name="text"><string>会议号:</string></property>
+        <property name="styleSheet"><string>font-size: 13px; color: #666666; margin-left: 16px;</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="lb_meetingId">
+        <property name="text"><string></string></property>
+        <property name="styleSheet"><string>font-size: 14px; font-weight: bold; color: #1677FF;</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_copy">
+        <property name="minimumSize"><size><width>52</width><height>26</height></size></property>
+        <property name="text"><string>复制</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { color: #1677FF; border: 1px solid #1677FF; border-radius: 5px; padding: 0 10px; font-size: 12px; background: transparent; }
+QPushButton:hover { background: #F0F5FF; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="hs_topBar">
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QLabel" name="lb_timer">
+        <property name="minimumSize"><size><width>48</width><height>0</height></size></property>
+        <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+        <property name="text"><string>00:00</string></property>
+        <property name="styleSheet"><string>font-size: 14px; color: #666666;</string></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <!-- ===== 主内容区：左视频 + 右边栏（保持原有结构） ===== -->
+   <item>
+    <layout class="QHBoxLayout" name="hl_content" stretch="1,0">
+     <property name="spacing"><number>0</number></property>
+     <property name="leftMargin"><number>0</number></property>
+     <property name="topMargin"><number>0</number></property>
+     <property name="rightMargin"><number>0</number></property>
+     <property name="bottomMargin"><number>0</number></property>
+     <!-- 左侧：视频区（屏幕共享区 + 右侧摄像头列） -->
+     <item>
+      <widget class="QWidget" name="wdg_videoArea">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="styleSheet">
+        <string>QWidget#wdg_videoArea { background: #1A1A2E; }</string>
+       </property>
+      </widget>
+     </item>
+     <!-- 右侧：边栏（上成员 + 下聊天），适配 Mac 宽度 300px -->
+     <item>
+      <widget class="QWidget" name="wdg_sidebar">
+       <property name="minimumSize"><size><width>300</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>300</width><height>16777215</height></size></property>
+       <property name="styleSheet"><string>QWidget#wdg_sidebar { background: #FFFFFF; border-left: 1px solid #E5E6EB; }</string></property>
+       <layout class="QVBoxLayout" name="vl_sidebar" stretch="1,1">
+        <property name="spacing"><number>0</number></property>
+        <property name="leftMargin"><number>0</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+        <!-- 成员区（上半部分） -->
+        <item>
+         <widget class="QWidget" name="wdg_memberPanel">
+          <layout class="QVBoxLayout" name="vl_memberPanel">
+           <property name="spacing"><number>8</number></property>
+           <property name="leftMargin"><number>14</number></property>
+           <property name="topMargin"><number>14</number></property>
+           <property name="rightMargin"><number>14</number></property>
+           <property name="bottomMargin"><number>8</number></property>
+           <item>
+            <widget class="QLabel" name="lb_memberTitle">
+             <property name="text"><string>成员</string></property>
+             <property name="styleSheet"><string>font-size: 14px; font-weight: bold; color: #1D1D1F; padding-bottom: 2px;</string></property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="lw_memberList">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+               <horstretch>0</horstretch>
+               <verstretch>1</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="styleSheet">
+              <string>QListWidget { background: #F5F6FA; border-radius: 10px; border: 1px solid #EEF0F4; padding: 6px; }
+QListWidget::item { padding: 2px 0; border: none; border-radius: 6px; }
+QListWidget::item:hover { background: #ECEFF5; }</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <!-- 聊天区（下半部分） -->
+        <item>
+         <widget class="QWidget" name="wdg_msgPanel">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+            <horstretch>0</horstretch>
+            <verstretch>1</verstretch>
+           </sizepolicy>
+          </property>
+          <layout class="QVBoxLayout" name="vl_msgPanel">
+           <property name="leftMargin"><number>14</number></property>
+           <property name="topMargin"><number>6</number></property>
+           <property name="rightMargin"><number>14</number></property>
+           <property name="bottomMargin"><number>14</number></property>
+           <item>
+            <widget class="QTextBrowser" name="tb_messages">
+             <property name="styleSheet">
+              <string>QTextBrowser { background: #F5F6FA; border-radius: 10px; border: 1px solid #EEF0F4; padding: 10px 12px; font-size: 13px; color: #222222; }</string>
+             </property>
+             <property name="openExternalLinks"><bool>false</bool></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <!-- ===== 输入栏（保持原位置） ===== -->
+   <item>
+    <widget class="QWidget" name="wdg_inputBar">
+     <property name="minimumSize"><size><width>0</width><height>54</height></size></property>
+     <property name="maximumSize"><size><width>16777215</width><height>54</height></size></property>
+     <property name="styleSheet"><string>QWidget#wdg_inputBar { background: #FFFFFF; border-top: 1px solid #E5E6EB; }</string></property>
+     <layout class="QHBoxLayout" name="hl_inputBar">
+      <property name="spacing"><number>10</number></property>
+      <property name="leftMargin"><number>20</number></property>
+      <property name="topMargin"><number>9</number></property>
+      <property name="rightMargin"><number>20</number></property>
+      <property name="bottomMargin"><number>9</number></property>
+      <item>
+       <widget class="QLineEdit" name="le_input">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="placeholderText"><string>输入消息...</string></property>
+        <property name="styleSheet">
+         <string>QLineEdit { border: 1px solid #E2E5EC; border-radius: 8px; padding: 0 14px; font-size: 14px; background: #F5F6FA; color: #222222; }
+QLineEdit:focus { border-color: #1677FF; background: #FFFFFF; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_send">
+        <property name="text"><string>发送</string></property>
+        <property name="minimumSize"><size><width>76</width><height>36</height></size></property>
+        <property name="maximumSize"><size><width>76</width><height>36</height></size></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #1677FF; color: #FFFFFF; border-radius: 8px; font-size: 14px; font-weight: bold; border: none; }
+QPushButton:hover { background: #4096FF; }
+QPushButton:pressed { background: #0958D9; }
+QPushButton:disabled { background: #D9D9D9; color: #999999; }</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <!-- ===== 控制栏（保持原有按钮顺序与位置，统一 Mac 尺寸与风格） ===== -->
+   <item>
+    <widget class="QWidget" name="wdg_controlBar">
+     <property name="minimumSize"><size><width>0</width><height>60</height></size></property>
+     <property name="maximumSize"><size><width>16777215</width><height>60</height></size></property>
+     <property name="styleSheet"><string>QWidget#wdg_controlBar { background: #FFFFFF; border-top: 1px solid #E5E6EB; }</string></property>
+     <layout class="QHBoxLayout" name="hl_controlBar">
+      <property name="spacing"><number>10</number></property>
+      <property name="leftMargin"><number>20</number></property>
+      <property name="topMargin"><number>11</number></property>
+      <property name="rightMargin"><number>20</number></property>
+      <property name="bottomMargin"><number>11</number></property>
+      <item>
+       <spacer name="hs_controlLeft">
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_microphone">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>麦克风</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 20px; }
+QPushButton:hover { background: #D8DAE0; }
+QPushButton:disabled { background: #F2F3F5; color: #999999; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_camera">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>摄像头</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 20px; }
+QPushButton:hover { background: #D8DAE0; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_screenShare">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>屏幕共享</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 18px; }
+QPushButton:hover { background: #D8DAE0; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="hs_controlMid">
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_exit">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>离开会议</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #333333; border-radius: 8px; font-size: 13px; border: none; padding: 0 24px; }
+QPushButton:hover { background: #D5D7DD; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_endMeeting">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>结束会议</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="visible"><bool>false</bool></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #FF4D4F; color: #FFFFFF; border-radius: 8px; font-size: 13px; font-weight: bold; border: none; padding: 0 24px; }
+QPushButton:hover { background: #FF7875; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="lb_recordTimer">
+        <property name="text"><string></string></property>
+        <property name="styleSheet">
+         <string>color: #FF4D4F; font-size: 13px; font-weight: bold; padding: 0 4px;</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_record">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>开始录制</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 18px; }
+QPushButton:hover { background: #D8DAE0; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="pb_playRecording">
+        <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+        <property name="text"><string>播放录制</string></property>
+        <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+        <property name="styleSheet">
+         <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 18px; }
+QPushButton:hover { background: #D8DAE0; }</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="hs_controlRight">
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+       </spacer>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

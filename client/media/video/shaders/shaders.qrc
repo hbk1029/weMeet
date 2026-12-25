@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/shaders">
+        <file>video.vert</file>
+        <file>video.frag</file>
+    </qresource>
+</RCC>

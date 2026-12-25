@@ -1,7 +1,0 @@
-{
-  "name": "headless_abnormal_exit_50",
-  "users": 8,
-  "lifecycle_mode": "abnormal_exit",
-  "cycles": 50,
-  "cycle_interval_ms": 100
-}

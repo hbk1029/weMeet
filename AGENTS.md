@@ -1,126 +1,136 @@
-# WeMeet 视频会议系统 — 项目交接文档
+# WeMeet 开发与架构指南
 
-C++ Qt5 视频会议系统，功能：实时音视频通话、屏幕共享、文字聊天、好友管理和本地录制。
+本文档描述 WeMeet 当前仓库的真实架构、约束边界与本地联调方式，作为日常开发与 AI 协作的权威入口。
 
-## 按任务读取上下文
+## 当前状态
 
-- 快速熟悉：先读 `README.md`，再读 `docs/ARCHITECTURE.md`；构建或部署读 `docs/BUILD.md`。
-- 接续工作：读 `docs/STATUS.md` 和 `docs/PLAN.md`，再检查现场 Git 状态。
-- 修改功能或排障：从 `docs/ARCHITECTURE.md` 的“修改导航”定位入口，并按 `TEST_CHECKLIST.md` 选择最小回归范围。
-- 调整协议、媒体链路或部署方式：同时读 `docs/DECISIONS.md` 与相关 `docs/superpowers/specs/`；历史方案是否已落地以代码为准。
-- 调整 RTC 指标、埋点、自动报告、弱网或压测：先读 `docs/rtc-metrics-definition.md` 和 `docs/rtc-test-plan.md`，再从现有 `automation/`、`stats_collector.*` 与 `test/` 入口定位；未采集指标按契约标为缺失，不写成 `0`。
+- **运行形态**：单一仓库管理两端代码；客户端运行于 **macOS (`arm64`) + Qt 5.15.19**，服务端运行于 **OrbStack `ubuntu22` (Ubuntu 22.04 `arm64`)**，两端通过 OrbStack 自动目录共享共用同一份源码树。
+- **当前进度**：
+  - 双端 CMake 0 警告构建跑通，macOS 构建后自动将 `server.conf` 放入 `Contents/Resources/` 并使用本机证书签名；自动化测试已固化至 `tests/`（macOS C++ 单测 8/8 套件 30 用例、Ubuntu 服务端 C++ 单测 2/2、Protocol v3 双端回归 13/13 全部通过）；
+  - **协议层已完成**：`common/protocol.h` 升级至 `ProtocolVersion = 3`（37 个协议按业务域分段 `1001~1399`），移除请求包内由服务端连接态决定的 `userId`/`userName`/`senderId` 及历史 `udpPort`；
+  - **客户端已完成**：
+    - 控制层按域拆分为 `Kernel`（连接/认证/协议分发）+ `FriendManager`（好友/私聊）+ `MeetingManager`（会议控制/媒体通道/SSRC/心跳）；
+    - `MediaSession` 从 `MeetingDialog` 彻底抽离（`MeetingDialog` 为纯 UI），`Syncer` 精简为远端摄像头无缓冲决策器，`Renderer` 拆出独立 `shaders/video.{vert,frag}`（`.qrc` 内嵌），`MediaRecorder` 独立子线程排版混流；
+    - 音频管线全面重构：新增纯 C++ `AudioJitterBuffer`（每人独立有序缓冲、预攒 3 帧、65535 序号回绕、Opus PLC 60ms 补帧与闭麦时钟清零、超 15 帧丢旧包），`AudioPlayback` 升级为 SDL 播放回调多人实时混音（单人直出、多人 `tanh` 软限幅）与 `SDL_LockAudioDevice` 停机同步，`AudioDecoder` / `AudioDsp` 去除多余 `QObject` 并重构 `ReferenceQueue` 环形队列；
+    - 网络层完成 `RtcpManager` 梳理，RTP 层定名为 `RtpSession` / `RtpPacketer` / `RtpPacer` / `RtpNack`；
+  - **服务端已完成**：
+    - 控制层按域拆分为 `Kernel`（连接态 `fd ↔ userId` 鉴权分发与心跳）+ `OnlineUsers` + `UserService`（账号/好友/私聊）+ `MeetingService`（房间/会控/重连恢复）；
+    - `MySQL` 线程安全加固、`ThreadPool` 固定线程池与 `std::function` 重构、`TCPServer` RAII `TcpConnection` / `SO_KEEPALIVE` / 连接数上限与空闲连接淘汰、`UDPServer` 纯 SSRC 动态 NAT 学习 + `QualityControl` 选层拆分及全服务端 `m_p*` 清理；
+  - **分支状态**：以上重构改动均位于分支 `refactor/clean-arch` 未提交，待用户确认后提交。
 
-## 硬性规定（必须遵守，违反会破坏现有功能）
+## 硬性约定
 
-- **媒体流（音频/视频/屏幕共享）走 RTP/RTCP over UDP**（自研私有协议），禁止回退 TCP。
-- **信令**（登录/会议控制/聊天/好友）走 TCP，媒体与信令严格分离。
-- **本地 `WeMeetServer/` 是服务端源码权威来源**，修改后须同步到 VM，再由 `WeMeetServer.pro` 生成 Makefile 并重编译；远端目录和远端 Git 不能反向当作源码基线。
-- **改动任何 `.h` 后必须重新 `qmake`**（否则 MOC 偏移错乱，历史踩坑多次）。
-- **当前本地源码要求 `server.conf` 三行强制读取**（IP / TCP 端口 / UDP 端口），缺行直接失败，无降级策略。VM 仍是旧部署时，先同步源码和三行配置再启动。
-- **新功能用 feature flag 包裹**（参考 `FEATURE_LAST_N`），可一键关闭；关键逻辑保留旧路径，稳定后再清理。
-- 不自动 commit，等待用户确认；提交格式 `[类型] 简述`（如 `[fix] 修复登录超时`）。
+1. **信令与媒体严格分离**：
+   - 登录、好友、聊天、会议控制、IDR/NACK/订阅请求走 **TCP**；
+   - 音频、摄像头、屏幕共享走自研 **RTP/RTCP over UDP**；媒体发送失败时丢帧，严禁回退 TCP。
+2. **协议唯一真相**：
+   - `common/protocol.h` 是客户端与服务端唯一共享协议文件（`ProtocolVersion = 3`，`_DEF_PROTOCOL_COUNT = 37`，协议号按业务域分为 `1001~1099` 账号、`1101~1199` 好友私聊、`1201~1299` 会议、`1301~1399` 媒体控制）。
+   - 修改协议结构必须保持两端二进制布局一致，并同步核对文件底部的 `static_assert`。
+3. **单向分层依赖**：
+   - 客户端：`client/ui` → `client/control` → `client/media` / `client/network` → `common`
+   - 服务端：`server/control` → `server/net` / `server/mysql` / `server/thread_pool` → `common`
+4. **命名与代码规范**：
+   - **目录与文件**：仓库目录名为 `WeMeet`；所有内部目录与源码文件统一使用小写加下划线（`snake_case`）。仅构建与工具约定文件名保留标准大小写：`CMakeLists.txt`、`README.md`、`AGENTS.md`、`Info.plist.in`。
+   - **类型与常量**：类、结构体、枚举类型用大驼峰（`PascalCase`，如 `QualityControl`、`VideoBlock`、`VideoQuality`）；常量与枚举值用全大写加下划线（`UPPER_SNAKE_CASE`，如 `QUALITY_LOW`、`VIDEO_WIDTH`）。
+   - **成员变量**：类成员变量统一以 `m_` + 小驼峰开头（普通值、指针、智能指针、引用一视同仁，不加 `p` 等类型前缀，如 `m_meetingMutex`、`m_tcpServer`、`m_mediaRecorder`；存量旧代码的 `m_p*` 不为改名而硬刷，新代码与重构模块按本规范执行）；纯数据结构体（`struct`）的公开字段不加 `m_`，直接用小驼峰（如 `StreamInfo::ssrc`、`VideoBlock::frame`）。
+   - **局部变量与函数**：局部变量、函数参数、普通函数名统一使用小驼峰（`camelCase`，如 `meetingEnded`、`joinedMeetings`、`leaveMeeting`）；Qt 信号 `sig_*`、槽 `slot_*` 与 UI 自动连接槽 `on_pb_*_clicked` 保持既有约定。
+   - **语义精炼与去冗余**：命名直白、简短、对称、全仓术语统一（同一概念只用一个词，如统一用 `meeting` 不混用 `room`），少用晦涩缩写与超长拼接名；不保留 `cout << __func__ << endl;` 等无意义调试打印；禁止防御性兜底与死代码。
+5. **构建与配置隔离**：
+   - macOS 客户端构建在 `build/client`，Ubuntu 服务端构建在 `build/server`，两者互不污染且均不提交 Git。
+   - `server.conf` 固定三行（IP / TCP 端口 / UDP 端口），缺失或非法必须显式失败，不做隐式降级。
+   - 服务端数据库凭据仅通过环境变量或权限为 `0600` 的 `server.env` 注入，禁止写入源码或提交 Git。
+6. **Git 规范**：不自动执行 `git commit`，待用户确认后按 `[类型] 简述` 提交。
 
-## 技术栈
+## 代码地图
 
-| 层 | 技术 |
-|---|---|
-| 客户端 | Qt 5.15.2 MinGW 8.1 **32bit**（Widgets + Designer）|
-| 音频 | Opus 编码 + SpeexDSP（AEC / AGC / NS）|
-| 视频 | FFmpeg 4.2.2 H.264 + OpenCV 采集 + OpenGL 渲染，YUV 直出（无双重转换）|
-| 网络 | Qt `QTcpSocket`/`QUdpSocket`（`TcpClient` / `UdpClient`；媒体协议由 `RtpClient` 处理）|
-| 服务端 | Ubuntu 22.04 + GCC，**纯 C++（无 Qt）**，MySQL + BCrypt |
+### `common/`
+- `common/protocol.h`：版本常量（`WeMeetVersion`，`ProtocolVersion = 3`）、状态码、协议号与 37 个协议结构体定义。
+- `common/trace_log.{h,cpp}`：跨平台线程安全诊断日志（`TRACE(...)`），写入 `/tmp/wemeet_trace_<PID>.log`。
 
-## 目录结构
+### `client/`（macOS Qt 5 客户端）
+| 层 | 目录 | 核心文件与职责 |
+| :--- | :--- | :--- |
+| 入口 | `client/` | `main.cpp`（OpenGL 3.3 Core、高 DPI、启动 `Kernel`）、`Info.plist.in`（摄像头/麦克风权限）、`server.conf.example` |
+| 界面层 | `client/ui/` | `login_dialog.*`、`friend_list.*`、`friend_item.*`、`add_friend_dialog.*`、`friend_request_list_dialog.*`、`chat_dialog.*`、`chat_bubble_delegate.*`、`meeting_dialog.*`、`recording_files_dialog.*` |
+| 控制层 | `client/control/` | `kernel.{h,cpp}`（TCP 连接、登录注册、断线重连与协议总分发）、`friend_manager.{h,cpp}`（好友列表、好友申请与私聊窗口）、`meeting_manager.{h,cpp}`（会议控制、媒体通道、5 SSRC 装配与心跳） |
+| 媒体层 | `client/media/` | `media_session.{h,cpp}`：纯媒体会话总控（音视频采集/编解码/播放/同步/混音录制，与 UI 解耦） |
+| 媒体层 | `client/media/audio/` | `audio_capture.*`（SDL2 采集）、`audio_dsp.*`（SpeexDSP 3A + `ReferenceQueue` 环形参考队列）、`audio_encoder.*` / `audio_decoder.*`（Opus 48kHz 编解码与 PLC）、`audio_jitter_buffer.*`（单路有序 Jitter Buffer、预攒 3 帧、序号回绕与 PLC）、`audio_playback.*`（SDL2 播放设备管理与多人实时混音） |
+| 媒体层 | `client/media/video/` | `camera_capture.*`（QtMultimedia AVFoundation 640×480@25fps）、`screen_capture.*`（QScreen 抓屏 + 工作线程缩放）、`simulcast_encoder.*` / `video_encoder.*`（FFmpeg H.264 双层编码）、`video_decoder.*`（工作线程解码）、`renderer.*` + `shaders/`（OpenGL 3.3 Core YUV420P 渲染）、`video_frame.h` |
+| 媒体层 | `client/media/sync/` | `syncer.{h,cpp}`：以音频播放时钟为基准的摄像头音画同步决策器 |
+| 媒体层 | `client/media/recording/` | `media_recorder.{h,cpp}`：独立 `RecorderThread` 执行 `RecordFrame`（YUV→RGB）、顶对齐排版与 AAC + H.264 混流 MP4 录制 |
+| 网络层 | `client/network/` | `tcp_client.*`（`QTcpSocket` 分帧收发）、`udp_client.*`（`QUdpSocket` 数据报）、`rtp/{rtp_session,rtp_packeter,rtp_pacer,rtp_nack}.*`、`rtcp/rtcp_manager.*` |
 
-```
-WeMeetClient/            # Qt5 客户端（Windows）
-├── kernel.{h,cpp}        # 核心调度：信令收发、会议生命周期、TCP 重连
-├── meeting_dialog.*      # 会议主界面（音视频渲染、录制、成员管理）
-├── login_dialog.*        # 登录/注册
-├── friend_list.*         # 好友列表（QListView + Model + Delegate）
-├── chat_dialog.*         # 私聊；chat_bubble_delegate.* 聊天气泡
-├── audio/                # 采集/播放/编码/解码/DSP
-├── video/                # 采集/编码/解码/OpenGL渲染/屏幕共享/Simulcast
-├── sync/                 # AVSync：同步决策、暂存和呈现队列
-├── recording/            # MediaRecorder：AAC + H.264 本地录制
-├── network/              # tcp_client / udp_client
-│   ├── rtp/              # RtpClient / RtpPacketer / RtpPacer / RtpRetrans
-│   └── rtcp/             # RtcpManager
-├── WeMeetServer/         # C++ 服务端源码（git 跟踪，需同步到 VM）
-│   ├── Kernel/           # 会议调度、SFU 转发、协议分发
-│   ├── Net/              # tcp_server / udp_server / def.h（协议号，两端须同步）
-│   ├── MySQL/            # 数据库封装
-│   └── ThreadPool/ Task/ # 线程池 / 任务
-├── TEST_CHECKLIST.md     # 90 项手工回归清单（当前仍需完整实测校准）
-└── <exe>/server.conf     # 客户端运行配置；位于可执行文件同目录，不是固定仓库文件
-```
+### `server/`（Ubuntu 22.04 纯 C++ 服务端）
+| 模块 | 目录 | 核心文件与职责 |
+| :--- | :--- | :--- |
+| 入口 | `server/` | `main.cpp`（`--version`、启动 `Kernel`）、`server.conf.example`、`server.env.example` |
+| 业务控制 | `server/control/` | `kernel.{h,cpp}`（连接态 `fd ↔ userId` 鉴权分发与心跳）、`online_users.{h,cpp}`（在线连接映射表）、`user_service.{h,cpp}`（账号注册/登录、好友与私聊）、`meeting_service.{h,cpp}`（会议房间、会控、成员重连恢复与媒体流登记） |
+| 网络与 SFU | `server/net/` | `tcp_server.{h,cpp}`（Epoll TCP 监听、`TcpConnection` 连接上限/空闲淘汰与 KeepAlive）、`udp_server.{h,cpp}`（SSRC 路由、纯 SSRC 动态 NAT 地址学习与订阅转发）、`quality_control.{h,cpp}`（RTCP RR 质量评估与标清/高清选层） |
+| 数据存储 | `server/mysql/` | `mysql.{h,cpp}`（`libmysqlclient` 封装）、`schema.sql`（`wechat_db` 5 张表结构）、`bcrypt/`（内嵌纯 C `libbcrypt`） |
+| 并发 | `server/thread_pool/` | `thread_pool.{h,cpp}`（固定线程数任务队列） |
 
-## 构建
+### `tests/`（自动化单元测试与协议测试）
+- `tests/CMakeLists.txt` + `tests/test_common.h`：轻量纯 C++ 断言宏并接入 CTest（零第三方测试库依赖，业务代码零埋点）。
+- **跨平台服务端单测**（macOS / Ubuntu 双端运行）：`test_quality_control.cpp`（SFU 选层与超时）、`test_online_users.cpp`（连接态鉴权映射与冲突顶号）。
+- **macOS 客户端核心算法单测**：`test_audio_jitter_buffer.cpp`、`test_audio_dsp.cpp`、`test_rtp_packeter.cpp`、`test_rtcp_manager.cpp`、`test_rtp_nack.cpp`、`test_syncer.cpp`。
+- **Protocol v3 双端端到端测试**：`tests/test_protocol.py`（纯 Python 标准库，覆盖 13 项 TCP 信令 + UDP SSRC NAT 学习与 SFU 转发）。
 
-### 客户端（Windows 本机）
+## 关键媒体数据流
 
-工具链路径（固定）：
-- Qt：`D:\SDKs\Qt\5.15.2\mingw81_32\`
-- MinGW：`D:\SDKs\Qt\Tools\mingw810_32\`
+- **音频发送**：`AudioCapture (SDL2) → AudioDsp (SpeexDSP 3A) → AudioEncoder (Opus) → RtpSession → UdpClient`
+- **音频接收**：`UdpClient → RtpSession → AudioPlayback → AudioJitterBuffer (按 userId 排序/解码/PLC) → 实时多人混音 → SDL2（同步送 AudioDsp 参考与 MediaSession 录制）`
+- **视频发送**：`CameraCapture / ScreenCapture → SimulcastEncoder (H.264 低/高层) → RtpSession (FU-A 分片) → RtpPacer → UdpClient`
+- **视频接收**：`UdpClient → RtpSession (按 SSRC/timestamp 重组) → VideoDecoder → Syncer（仅摄像头）→ Renderer`
+- **质量反馈**：`RtpSession → RtcpManager / RtpNack`；服务端 `UDPServer` 按订阅过滤并结合接收端 RTCP RR 独立选择摄像头/屏幕高或低层；NACK 与 IDR 请求经 TCP 转发。
+- **对象生命周期**：`Kernel` 托管在 `main()` 栈作用域内，拥有 `TcpClient`、`FriendManager` 与 `MeetingManager`；`MeetingManager` 拥有 `UdpClient`、`RtpSession`、`RtcpManager`、`RtpNack`、`MediaSession` 与纯 UI `MeetingDialog`（`RtpSession` 先于 `UdpClient` 销毁，退会时先停 `MediaSession` 再销毁 `MeetingDialog`）。
 
-```powershell
-.\scripts\build-client.ps1 -Configuration Release -Profile dev -Clean
-.\scripts\build-client.ps1 -Configuration Debug -Profile dev -Clean
-```
+## 本地构建与联调命令
 
-⚠️ 编译前确认 32 位工具链优先（`.qmake.stash` 可能被 Qt Creator 污染成 64 位）。
-
-### 服务端（Ubuntu）
-
+### 服务端（OrbStack `ubuntu22`）
 ```bash
-bash scripts/install-server-deps.sh
-bash scripts/build-server.sh Release dev
-bash scripts/build-server.sh Debug dev
+orb -m ubuntu22 bash -c 'cd /Users/bokun/Workspace/Projects/WeMeet && cmake -S . -B build/server -DCMAKE_BUILD_TYPE=Release && cmake --build build/server -j'
+orb -m ubuntu22 bash -c 'cd /Users/bokun/Workspace/Projects/WeMeet/build/server/server && ./WeMeetServer'
 ```
 
-依赖：`libmysqlclient` + `bcrypt` + `crypt` + `pthread`。固定 BCrypt 源码位于 `third_party/libbcrypt/`；构建脚本显式选择 Qt 5、始终新建构建目录、运行 qmake 和 clean build。版本清单见 `docs/BUILD.md`。
-
-## 部署（服务端）
-
-- `dev`：VMware Ubuntu 22.04，`hbk@192.168.0.103`；桥接 IP 由 DHCP 分配，联调前必须重新核对。
-- `staging`：腾讯云上海二区 `ubuntu@122.152.221.93`，实例 `ins-rzizxyp9`；公网 IP 为 `122.152.221.93`，私网 IP 为 `172.17.0.9`。客户端配置公网 IP，服务端配置私网 IP。
-- 服务端进程由 `/etc/systemd/system/wemeet-server.service` 托管并在失败后自动重启；当前是否可用以 `docs/STATUS.md`、`systemctl` 和监听端口为准。
-- 启动：在目标主机运行 `sudo systemctl restart wemeet-server`；日志读取 `journalctl -u wemeet-server`，不要假定存在 `/tmp/wemeet_server.log`。
-- MySQL：数据库为 `wechat_db`，结构来源是 `WeMeetServer/schema.sql`，表包括 `t_user`/`t_friend`/`t_friend_requests`/`t_meeting`/`t_meeting_member`；凭据只从部署环境获取，禁止写入仓库。
-- 服务端也可从工作目录权限为 `0600` 的 `server.env` 读取数据库部署变量；进程环境优先，示例文件不含真实值。
-- 换 IP 后：分别更新客户端连接地址与服务端本机绑定地址；本地源码已去掉地址宏，远端旧部署须先同步重建。
-
-## 关键架构（改代码前先理解）
-
-- **SFU 双流 Simulcast**：当前 v2 摄像头为 320×240/500kbps 与 640×480/7Mbps；屏幕高层保持物理宽高比且不超过 1600×1000，低/高层为 1Mbps/6Mbps。编码器初值、两人会议策略和 RTCP 基准已经统一；服务端先按订阅过滤，再按接收端与被报告 SSRC 的新鲜 RR 选层。完整细节以 `docs/ARCHITECTURE.md` 和源码为准。
-- **Last-N 视频解码**：按音频活跃度 Top-4 解码，其余定格快照 + 灰名，说话秒恢复。
-- **AVSync 唇音同步**：位于 `sync/`，使用真实视频 SSRC、匹配发布者的音频播放时钟做 200ms/250ms 窗口决策；统一持有暂存及两帧呈现队列。`FEATURE_RTC_PER_STREAM_SYNC` 控制分流时钟，超过 100ms 无播放进展即绕过同步；完整多人实时混音仍未实现。
-- **录制**：AAC + H.264 混流 MP4，独立 `QThread`，多路混音（`map<ssrc>`），无帧时写静音。
-- **协议**：自定义二进制协议，`_DEF_PROTOCOL_BASE=1000`，协议号定义在两端 `network/def.h` 与 `WeMeetServer/Net/def.h`（**必须保持同步**）。
-
-## 配置
-
-客户端从 `QCoreApplication::applicationDirPath()/server.conf` 读取，服务端从工作目录的 `server.conf` 读取。两者格式一致，均为三行；构建脚本从 `config/<profile>/` 复制所选模板：
-
-```
-<SERVER_IP>
-<TCP_PORT>
-<UDP_PORT>
+### 客户端（macOS）
+```bash
+cmake -S . -B build/client -DCMAKE_BUILD_TYPE=Release
+cmake --build build/client -j
+open /Users/bokun/Workspace/Projects/WeMeet/build/client/client/WeMeetClient.app
+# 双人同机联调（新开独立实例）
+open -n /Users/bokun/Workspace/Projects/WeMeet/build/client/client/WeMeetClient.app
 ```
 
-## 测试
+### 自动化测试
+```bash
+# macOS 客户端 + 跨平台服务端算法单测（8 套件 / 30 用例）
+ctest --test-dir build/client --output-on-failure
 
-- 完整手工回归清单见 `TEST_CHECKLIST.md`（90 项）；数量已核对，但本轮未执行双客户端完整回归。
-- **必须双客户端实例**；`dev` 现有测试账号为 `11111111111` / `22222222222`，云端 `staging` 数据库当前为空，测试账号须通过注册流程创建。
-- ⚠️ 同机双客户端只能一个开摄像头（cam0 独占）。
-- 常规双客户端人声测试使用耳机，避免把同机声学回授误当产品回声；`test/run_acoustic_loop.ps1` 的物理 AEC 闭环例外，必须按脚本提示使用外放形成可测耦合。
-- TCP 信令冒烟脚本：`test/smoke_test.py`；默认只连接当前服务，`--build`/`--restart` 会改变 VM 构建或运行状态，执行前先读脚本和 `docs/STATUS.md`。账号密码只从测试环境变量读取。
-- 本地管线回归：`test/run_cpp_test.ps1 -Name pipeline_test`，无需服务端；覆盖 TCP/UDP 回环、RTP 重组、Pacer、AVSync 和合成播放时钟，已纳入 Fast；不能替代真实设备/公网媒体验收。
-- 统一自动回归入口：`test/run_regression.ps1`；`Fast` 覆盖协议/RTP/信令，`Media` 可选真实设备或确定性合成媒体，`Full` 依次执行全部自动检查。Fast 与 Media 的凭据都只从 `WEMEET_TEST_ACCOUNT_*` / `WEMEET_TEST_PASSWORD_*` 环境变量读取；`-Profile` 决定默认目标配置，显式 `WEMEET_SRV` 可覆盖。
+# Ubuntu 服务端纯 C++ 单测（2 套件 / 6 用例）
+orb -m ubuntu22 bash -c 'cd /Users/bokun/Workspace/Projects/WeMeet && ctest --test-dir build/server --output-on-failure'
 
-## 上下文维护
+# Protocol v3 双端端到端测试（需先启动 WeMeetServer）
+python3 tests/test_protocol.py
+```
 
-- 目标、功能范围、配置或使用方式变化时更新 `README.md`。
-- 模块边界、关键链路、协议或修改入口变化时更新 `docs/ARCHITECTURE.md`；需要长期保留理由的选择更新 `docs/DECISIONS.md`。
-- 当前任务、阻塞和实际验证结果更新 `docs/STATUS.md`；后续事项及完成条件更新 `docs/PLAN.md`。
-- 构建、运行或测试入口变化时同步更新对应文档与本文件导航；没有事实变化时不刷新日期或创建会话日志。
+- 客户端默认通过 `127.0.0.1:8080/8081` 经 OrbStack 端口转发直连 `ubuntu22`；服务端 `UDPServer` 会自动记录每个发送端最新 `fromAddr` 完成回包路由。
+- 客户端诊断日志位于 `/tmp/wemeet_trace_<PID>.log`。
+
+## 修改导航
+
+| 改动类型 | 优先排查路径 | 核对要点 |
+| :--- | :--- | :--- |
+| 登录 / 好友 / 聊天 | `client/control/{kernel,friend_manager}.*`、`client/ui/{login,friend,chat}*`、`server/control/{kernel,online_users,user_service}.*` | 协议字段、连接态鉴权、UI 线程信号与数据库表状态 |
+| 会议状态 / 重连 | `client/control/meeting_manager.*`、`client/ui/meeting_dialog.*`、`server/control/meeting_service.*` | 退会/被踢/重连时的设备、解码器与 SSRC 成对清理 |
+| 音频采集 / 播放 / 回声 | `client/media/audio/*` | SDL2 CoreAudio 参数（48kHz/mono/960）、`AudioJitterBuffer` 预攒/回绕/PLC、SpeexDSP 参考帧时序、麦克风权限 |
+| 摄像头 / 屏幕 / 渲染 | `client/media/video/*` | AVFoundation 像素格式与权限、OpenGL 3.3 Core 上下文、YUV 色域 |
+| 同步与录制 | `client/media/sync/*`、`client/media/recording/*` | `AudioPlayback::getPlaybackMs` 同步时钟、MP4 PTS 单调递增 |
+| 传输与 SFU 转发 | `client/network/*`、`server/net/{udp_server,quality_control}.*` | 5 SSRC 注册、FU-A 重组、RTCP RR 解析与选层 |
+| 协议变更 | `common/protocol.h` | `_DEF_PROTOCOL_COUNT`、双端 handler 表、`static_assert` 尺寸 |
+| 构建与依赖 | `CMakeLists.txt`、`client/CMakeLists.txt`、`server/CMakeLists.txt` | Homebrew `qt@5` / `ffmpeg@4` 优先路径、双端独立构建目录 |
+
+## 后续架构演进方向
+
+1. **弱网与多路扩展**：按需补齐解耦后的 Last-N 视频订阅、自适应抖动缓冲（动态调整预缓冲深度）与更细粒度的带宽估计。
+2. **音画呈现与录制打磨**：按需为 `Syncer` 增加独立定时呈现调度，持续完善多路摄像头 + 屏幕共享的录制排版与弱网降级体验。
+3. **客户端 UI 瘦身**：按需拆分 `MeetingDialog`（847 行）的视频网格布局与纯展示子组件，进一步降低单文件体量。

@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>RecordingFilesDialog</class>
+ <widget class="QDialog" name="RecordingFilesDialog">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>640</width><height>460</height></rect></property>
+  <property name="minimumSize"><size><width>580</width><height>380</height></size></property>
+  <property name="windowTitle"><string>录制文件</string></property>
+  <property name="styleSheet"><string>QDialog { background: #F5F6FA; }</string></property>
+  <layout class="QVBoxLayout" name="vl_main" stretch="0,0,1,0,0">
+   <property name="spacing"><number>12</number></property>
+   <property name="leftMargin"><number>22</number></property>
+   <property name="topMargin"><number>20</number></property>
+   <property name="rightMargin"><number>22</number></property>
+   <property name="bottomMargin"><number>20</number></property>
+   <item>
+    <layout class="QHBoxLayout" name="hl_header">
+     <item>
+      <widget class="QLabel" name="lb_title">
+       <property name="text"><string>录制文件</string></property>
+       <property name="styleSheet"><string>font-size: 18px; font-weight: bold; color: #1D1D1F;</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="hs_header">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pb_refresh">
+       <property name="text"><string>刷新</string></property>
+       <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+       <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
+       <property name="maximumSize"><size><width>16777215</width><height>34</height></size></property>
+       <property name="styleSheet">
+        <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 18px; }
+QPushButton:hover { background: #D3D4D9; }</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="lb_info">
+     <property name="text"><string></string></property>
+     <property name="styleSheet"><string>font-size: 13px; color: #8C8C8C; padding-left: 2px;</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QTableWidget" name="tw_files">
+     <property name="selectionMode"><enum>QAbstractItemView::ExtendedSelection</enum></property>
+     <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
+     <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
+     <property name="showGrid"><bool>false</bool></property>
+     <property name="contextMenuPolicy"><enum>Qt::CustomContextMenu</enum></property>
+     <attribute name="verticalHeaderVisible"><bool>false</bool></attribute>
+     <property name="styleSheet">
+      <string>QTableWidget { background: #FFFFFF; border: 1px solid #E5E6EB; border-radius: 12px; font-size: 13px; }
+QTableWidget::item { padding: 8px 14px; color: #222222; border-bottom: 1px solid #F3F4F6; }
+QTableWidget::item:selected { background: #E6F4FF; color: #222222; }
+QHeaderView::section { background: #F7F8FA; border: none; border-bottom: 1px solid #E5E6EB; padding: 10px 14px; font-size: 12px; color: #8C8C8C; }</string>
+     </property>
+     <column>
+      <property name="text"><string>文件名</string></property>
+     </column>
+     <column>
+      <property name="text"><string>大小</string></property>
+     </column>
+     <column>
+      <property name="text"><string>时间</string></property>
+     </column>
+    </widget>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="cb_selectAll">
+     <property name="text"><string>全选</string></property>
+     <property name="enabled"><bool>true</bool></property>
+     <property name="styleSheet"><string>QCheckBox { font-size: 13px; color: #666666; spacing: 6px; }</string></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="hl_buttons">
+     <property name="spacing"><number>10</number></property>
+     <item>
+      <spacer name="hs_buttons">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint"><size><width>40</width><height>20</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pb_play">
+       <property name="text"><string>播放</string></property>
+       <property name="enabled"><bool>false</bool></property>
+       <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+       <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+       <property name="maximumSize"><size><width>16777215</width><height>36</height></size></property>
+       <property name="styleSheet">
+        <string>QPushButton { background: #1677FF; color: #FFFFFF; border-radius: 8px; font-size: 13px; font-weight: bold; border: none; padding: 0 24px; }
+QPushButton:hover { background: #4096FF; }
+QPushButton:disabled { background: #D9D9D9; color: #999999; }</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pb_delete">
+       <property name="text"><string>删除</string></property>
+       <property name="enabled"><bool>false</bool></property>
+       <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+       <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+       <property name="maximumSize"><size><width>16777215</width><height>36</height></size></property>
+       <property name="styleSheet">
+        <string>QPushButton { background: #FF4D4F; color: #FFFFFF; border-radius: 8px; font-size: 13px; font-weight: bold; border: none; padding: 0 24px; }
+QPushButton:hover { background: #FF7875; }
+QPushButton:disabled { background: #D9D9D9; color: #999999; }</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pb_close">
+       <property name="text"><string>关闭</string></property>
+       <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+       <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+       <property name="maximumSize"><size><width>16777215</width><height>36</height></size></property>
+       <property name="styleSheet">
+        <string>QPushButton { background: #E5E6EB; color: #1D1D1F; border-radius: 8px; font-size: 13px; border: none; padding: 0 24px; }
+QPushButton:hover { background: #D3D4D9; }</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections>
+  <connection><sender>pb_close</sender><signal>clicked()</signal><receiver>RecordingFilesDialog</receiver><slot>accept()</slot></connection>
+ </connections>
+</ui>
