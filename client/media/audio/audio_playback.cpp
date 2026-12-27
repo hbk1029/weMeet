@@ -2,12 +2,23 @@
 #include "audio_dsp.h"
 #include "audio_jitter_buffer.h"
 #include "common/trace_log.h"
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
 extern "C" {
 #include <SDL.h>
 }
+
+namespace {
+
+qint64 nowMs()
+{
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+} // namespace
 
 AudioPlayback::AudioPlayback(QObject* parent)
     : QObject(parent)
@@ -166,7 +177,7 @@ void AudioPlayback::pushPacket(const QByteArray& data, qint64 captureMs, int use
         }
         TRACE("AUDIO_PLAY 创建说话人音频缓冲 userId=%d", userId);
     }
-    buffer->push(data, captureMs, seq);
+    buffer->push(data, captureMs, seq, nowMs());
 }
 
 qint64 AudioPlayback::getPlaybackMs(int userId) const

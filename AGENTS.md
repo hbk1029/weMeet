@@ -6,17 +6,17 @@
 
 - **运行形态**：单一仓库管理两端代码；客户端运行于 **macOS (`arm64`) + Qt 5.15.19**，服务端运行于 **OrbStack `ubuntu22` (Ubuntu 22.04 `arm64`)**，两端通过 OrbStack 自动目录共享共用同一份源码树。
 - **当前进度**：
-  - 双端 CMake 0 警告构建跑通，macOS 构建后自动将 `server.conf` 放入 `Contents/Resources/` 并使用本机证书签名；自动化测试已固化至 `tests/`（macOS C++ 单测 8/8 套件 30 用例、Ubuntu 服务端 C++ 单测 2/2、Protocol v3 双端回归 13/13 全部通过）；
+  - 双端 CMake 0 警告构建跑通，macOS 构建后自动将 `server.conf` 放入 `Contents/Resources/` 并使用本机证书签名；自动化测试已固化至 `tests/`（macOS C++ 单测 8/8 套件 32 用例、Ubuntu 服务端 C++ 单测 2/2、Protocol v3 双端回归 13/13 全部通过）；
   - **协议层已完成**：`common/protocol.h` 升级至 `ProtocolVersion = 3`（37 个协议按业务域分段 `1001~1399`），移除请求包内由服务端连接态决定的 `userId`/`userName`/`senderId` 及历史 `udpPort`；
   - **客户端已完成**：
     - 控制层按域拆分为 `Kernel`（连接/认证/协议分发）+ `FriendManager`（好友/私聊）+ `MeetingManager`（会议控制/媒体通道/SSRC/心跳）；
-    - `MediaSession` 从 `MeetingDialog` 彻底抽离（`MeetingDialog` 为纯 UI），`Syncer` 精简为远端摄像头无缓冲决策器，`Renderer` 拆出独立 `shaders/video.{vert,frag}`（`.qrc` 内嵌），`MediaRecorder` 独立子线程排版混流；
-    - 音频管线全面重构：新增纯 C++ `AudioJitterBuffer`（每人独立有序缓冲、预攒 3 帧、65535 序号回绕、Opus PLC 60ms 补帧与闭麦时钟清零、超 15 帧丢旧包），`AudioPlayback` 升级为 SDL 播放回调多人实时混音（单人直出、多人 `tanh` 软限幅）与 `SDL_LockAudioDevice` 停机同步，`AudioDecoder` / `AudioDsp` 去除多余 `QObject` 并重构 `ReferenceQueue` 环形队列；
+    - `MediaSession` 从 `MeetingDialog` 彻底抽离，并进一步将 `MeetingDialog` 拆出 `MeetingVideoView`（固定屏幕共享区含空态提示 + 参会人入会占位/视频双态卡片列）与 `MeetingMemberList`（统一成员条目与主持人菜单）；`Syncer` 精简为远端摄像头无缓冲决策器，`Renderer` 拆出独立 `shaders/video.{vert,frag}`（`.qrc` 内嵌），`MediaRecorder` 独立子线程排版混流；
+    - 音频管线全面重构：新增纯 C++ 自适应 `AudioJitterBuffer`（每人独立有序缓冲、RFC 3550 滚动平均 + 迟到/PLC 快升 + 稳播 100 帧慢降并温和消化积压、40~160ms 动态伸缩、65535 序号回绕、Opus PLC 60ms 补帧与闭麦时钟清零、超 15 帧丢旧包），`AudioPlayback` 升级为 SDL 播放回调多人实时混音（单人直出、多人 `tanh` 软限幅）与 `SDL_LockAudioDevice` 停机同步，`AudioDecoder` / `AudioDsp` 去除多余 `QObject` 并重构 `ReferenceQueue` 环形队列；
     - 网络层完成 `RtcpManager` 梳理，RTP 层定名为 `RtpSession` / `RtpPacketer` / `RtpPacer` / `RtpNack`；
   - **服务端已完成**：
     - 控制层按域拆分为 `Kernel`（连接态 `fd ↔ userId` 鉴权分发与心跳）+ `OnlineUsers` + `UserService`（账号/好友/私聊）+ `MeetingService`（房间/会控/重连恢复）；
     - `MySQL` 线程安全加固、`ThreadPool` 固定线程池与 `std::function` 重构、`TCPServer` RAII `TcpConnection` / `SO_KEEPALIVE` / 连接数上限与空闲连接淘汰、`UDPServer` 纯 SSRC 动态 NAT 学习 + `QualityControl` 选层拆分及全服务端 `m_p*` 清理；
-  - **分支状态**：以上重构改动均位于分支 `refactor/clean-arch` 未提交，待用户确认后提交。
+  - **分支状态**：均已合并并同步至 `origin/master`。
 
 ## 硬性约定
 
@@ -51,10 +51,10 @@
 | 层 | 目录 | 核心文件与职责 |
 | :--- | :--- | :--- |
 | 入口 | `client/` | `main.cpp`（OpenGL 3.3 Core、高 DPI、启动 `Kernel`）、`Info.plist.in`（摄像头/麦克风权限）、`server.conf.example` |
-| 界面层 | `client/ui/` | `login_dialog.*`、`friend_list.*`、`friend_item.*`、`add_friend_dialog.*`、`friend_request_list_dialog.*`、`chat_dialog.*`、`chat_bubble_delegate.*`、`meeting_dialog.*`、`recording_files_dialog.*` |
+| 界面层 | `client/ui/` | `login_dialog.*`、`friend_list.*`、`friend_item.*`、`add_friend_dialog.*`、`friend_request_list_dialog.*`、`chat_dialog.*`、`chat_bubble_delegate.*`、`meeting_dialog.*`、`meeting_video_view.*`、`meeting_member_list.*`、`recording_files_dialog.*` |
 | 控制层 | `client/control/` | `kernel.{h,cpp}`（TCP 连接、登录注册、断线重连与协议总分发）、`friend_manager.{h,cpp}`（好友列表、好友申请与私聊窗口）、`meeting_manager.{h,cpp}`（会议控制、媒体通道、5 SSRC 装配与心跳） |
 | 媒体层 | `client/media/` | `media_session.{h,cpp}`：纯媒体会话总控（音视频采集/编解码/播放/同步/混音录制，与 UI 解耦） |
-| 媒体层 | `client/media/audio/` | `audio_capture.*`（SDL2 采集）、`audio_dsp.*`（SpeexDSP 3A + `ReferenceQueue` 环形参考队列）、`audio_encoder.*` / `audio_decoder.*`（Opus 48kHz 编解码与 PLC）、`audio_jitter_buffer.*`（单路有序 Jitter Buffer、预攒 3 帧、序号回绕与 PLC）、`audio_playback.*`（SDL2 播放设备管理与多人实时混音） |
+| 媒体层 | `client/media/audio/` | `audio_capture.*`（SDL2 采集）、`audio_dsp.*`（SpeexDSP 3A + `ReferenceQueue` 环形参考队列）、`audio_encoder.*` / `audio_decoder.*`（Opus 48kHz 编解码与 PLC）、`audio_jitter_buffer.*`（单路自适应有序 Jitter Buffer、40~160ms 动态水位、序号回绕与 PLC）、`audio_playback.*`（SDL2 播放设备管理与多人实时混音） |
 | 媒体层 | `client/media/video/` | `camera_capture.*`（QtMultimedia AVFoundation 640×480@25fps）、`screen_capture.*`（QScreen 抓屏 + 工作线程缩放）、`simulcast_encoder.*` / `video_encoder.*`（FFmpeg H.264 双层编码）、`video_decoder.*`（工作线程解码）、`renderer.*` + `shaders/`（OpenGL 3.3 Core YUV420P 渲染）、`video_frame.h` |
 | 媒体层 | `client/media/sync/` | `syncer.{h,cpp}`：以音频播放时钟为基准的摄像头音画同步决策器 |
 | 媒体层 | `client/media/recording/` | `media_recorder.{h,cpp}`：独立 `RecorderThread` 执行 `RecordFrame`（YUV→RGB）、顶对齐排版与 AAC + H.264 混流 MP4 录制 |
@@ -103,7 +103,7 @@ open -n /Users/bokun/Workspace/Projects/WeMeet/build/client/client/WeMeetClient.
 
 ### 自动化测试
 ```bash
-# macOS 客户端 + 跨平台服务端算法单测（8 套件 / 30 用例）
+# macOS 客户端 + 跨平台服务端算法单测（8 套件 / 32 用例）
 ctest --test-dir build/client --output-on-failure
 
 # Ubuntu 服务端纯 C++ 单测（2 套件 / 6 用例）
@@ -121,8 +121,8 @@ python3 tests/test_protocol.py
 | 改动类型 | 优先排查路径 | 核对要点 |
 | :--- | :--- | :--- |
 | 登录 / 好友 / 聊天 | `client/control/{kernel,friend_manager}.*`、`client/ui/{login,friend,chat}*`、`server/control/{kernel,online_users,user_service}.*` | 协议字段、连接态鉴权、UI 线程信号与数据库表状态 |
-| 会议状态 / 重连 | `client/control/meeting_manager.*`、`client/ui/meeting_dialog.*`、`server/control/meeting_service.*` | 退会/被踢/重连时的设备、解码器与 SSRC 成对清理 |
-| 音频采集 / 播放 / 回声 | `client/media/audio/*` | SDL2 CoreAudio 参数（48kHz/mono/960）、`AudioJitterBuffer` 预攒/回绕/PLC、SpeexDSP 参考帧时序、麦克风权限 |
+| 会议状态 / 重连 | `client/control/meeting_manager.*`、`client/ui/meeting_{dialog,video_view,member_list}.*`、`server/control/meeting_service.*` | 退会/被踢/重连时的设备、解码器与 SSRC 成对清理 |
+| 音频采集 / 播放 / 回声 | `client/media/audio/*` | SDL2 CoreAudio 参数（48kHz/mono/960）、`AudioJitterBuffer` 自适应水位/回绕/PLC、SpeexDSP 参考帧时序、麦克风权限 |
 | 摄像头 / 屏幕 / 渲染 | `client/media/video/*` | AVFoundation 像素格式与权限、OpenGL 3.3 Core 上下文、YUV 色域 |
 | 同步与录制 | `client/media/sync/*`、`client/media/recording/*` | `AudioPlayback::getPlaybackMs` 同步时钟、MP4 PTS 单调递增 |
 | 传输与 SFU 转发 | `client/network/*`、`server/net/{udp_server,quality_control}.*` | 5 SSRC 注册、FU-A 重组、RTCP RR 解析与选层 |
@@ -131,6 +131,5 @@ python3 tests/test_protocol.py
 
 ## 后续架构演进方向
 
-1. **弱网与多路扩展**：按需补齐解耦后的 Last-N 视频订阅、自适应抖动缓冲（动态调整预缓冲深度）与更细粒度的带宽估计。
+1. **弱网与多路扩展**：按需补齐解耦后的 Last-N 视频按需订阅与更细粒度的带宽估计。
 2. **音画呈现与录制打磨**：按需为 `Syncer` 增加独立定时呈现调度，持续完善多路摄像头 + 屏幕共享的录制排版与弱网降级体验。
-3. **客户端 UI 瘦身**：按需拆分 `MeetingDialog`（847 行）的视频网格布局与纯展示子组件，进一步降低单文件体量。

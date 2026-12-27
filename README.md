@@ -6,7 +6,7 @@ WeMeet 是一个自托管的实时音视频会议系统，由 **macOS (`arm64`) 
 
 - **账号与社交**：用户注册、登录、账号切换、好友管理、好友请求、在线状态同步与私聊
 - **会议控制**：创建/加入/退出/结束会议、会议历史、会议文字聊天、主持人踢人与禁言、心跳保活与断线重连
-- **实时音频**：48 kHz 单声道 20 ms 帧，SDL2 (CoreAudio) 采集与多人实时混音播放（单人直出、多人 `tanh` 软限幅）、每说话人独立有序 `AudioJitterBuffer`（预攒 3 帧、65535 序号回绕、Opus PLC 60ms 补帧）、Opus 编解码、SpeexDSP 3A (AEC / ANS / AGC)
+- **实时音频**：48 kHz 单声道 20 ms 帧，SDL2 (CoreAudio) 采集与多人实时混音播放（单人直出、多人 `tanh` 软限幅）、每说话人独立自适应 `AudioJitterBuffer`（40~160ms 动态缓冲、65535 序号回绕、Opus PLC 60ms 补帧）、Opus 编解码、SpeexDSP 3A (AEC / ANS / AGC)
 - **实时视频与屏幕共享**：QtMultimedia (AVFoundation) 摄像头采集、桌面抓屏、FFmpeg H.264 双层 Simulcast 编码、OpenGL 3.3 Core YUV 渲染（独立 GLSL 着色器 + macOS Display P3 色域映射）
 - **弱网与同步**：RTCP 反馈与 Simulcast 自适应选层、NACK 丢包重传与 IDR 关键帧恢复、以音频播放时钟为主时钟的摄像头音画同步、低延迟屏幕共享直通渲染
 - **本地录制**：独立录制线程 AAC + H.264 多路混音与分屏/画廊合流输出 MP4
@@ -118,7 +118,7 @@ open -n ./build/client/client/WeMeetClient.app
 ### 3. 运行自动化测试
 
 ```bash
-# macOS 客户端 + 跨平台服务端核心算法单测（8 套件 / 30 用例）
+# macOS 客户端 + 跨平台服务端核心算法单测（8 套件 / 32 用例）
 ctest --test-dir build/client --output-on-failure
 
 # Ubuntu 服务端纯 C++ 单测（2 套件 / 6 用例）
