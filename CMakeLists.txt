@@ -51,11 +51,17 @@ if(WEMEET_BUILD_CLIENT)
     add_subdirectory(client)
 endif()
 
+option(WEMEET_BUILD_TESTS "Build WeMeet unit tests" ON)
+
+if(WEMEET_BUILD_SERVER OR WEMEET_BUILD_TESTS)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+endif()
+
 if(WEMEET_BUILD_SERVER)
     add_subdirectory(server)
 endif()
 
-option(WEMEET_BUILD_TESTS "Build WeMeet unit tests" ON)
 if(WEMEET_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

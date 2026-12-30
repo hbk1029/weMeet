@@ -39,7 +39,9 @@ static const int ProtocolVersion = 3;
 #define _DEF_VERSION_LOW            (2)
 #define _DEF_VERSION_HIGH           (2)
 
-#define _DEF_MAX_LENGTH             (30)
+#define _DEF_NAME_LENGTH            (30)  // 昵称槽位（与库表 VARCHAR(30) 对齐）
+#define _DEF_TEL_LENGTH             (30)  // 手机号槽位（与库表 VARCHAR(30) 对齐）
+#define _DEF_PASS_LENGTH            (65)  // 密码槽位（最长 64 字节 + '\0'）
 #define _DEF_FEELING_LENGTH         (100)
 #define _DEF_CONTENT_LENGTH         (1024 * 8)
 
@@ -47,6 +49,8 @@ static const int ProtocolVersion = 3;
 #define _DEF_REGISTER_SUCCESS       (0)
 #define _DEF_NAME_EXIST             (1)
 #define _DEF_TEL_EXIST              (2)
+#define _DEF_REGISTER_INVALID       (3)   // 昵称/手机号/密码格式不合法
+#define _DEF_REGISTER_FAILED        (4)   // 服务端内部错误（查库/哈希/写库失败）
 
 // 登录回复
 #define _DEF_LOGIN_SUCCESS          (0)
@@ -142,9 +146,9 @@ enum StreamType {
 
 typedef struct _STRU_REGISTER_RQ {
     packType type = _DEF_REGISTER_RQ;
-    char name[_DEF_MAX_LENGTH] = {};
-    char tel[_DEF_MAX_LENGTH]  = {};
-    char pass[_DEF_MAX_LENGTH] = {};
+    char name[_DEF_NAME_LENGTH] = {};
+    char tel[_DEF_TEL_LENGTH]   = {};
+    char pass[_DEF_PASS_LENGTH] = {};
 } _STRU_REGISTER_RQ;
 
 typedef struct _STRU_REGISTER_RS {
@@ -154,20 +158,20 @@ typedef struct _STRU_REGISTER_RS {
 
 typedef struct _STRU_LOGIN_RQ {
     packType type = _DEF_LOGIN_RQ;
-    char tel[_DEF_MAX_LENGTH]  = {};
-    char pass[_DEF_MAX_LENGTH] = {};
+    char tel[_DEF_TEL_LENGTH]   = {};
+    char pass[_DEF_PASS_LENGTH] = {};
 } _STRU_LOGIN_RQ;
 
 typedef struct _STRU_LOGIN_RS {
     packType type = _DEF_LOGIN_RS;
     int userId    = 0;
-    char userName[_DEF_MAX_LENGTH] = {};
+    char userName[_DEF_NAME_LENGTH] = {};
     int result    = _DEF_PASSWORD_ERROR;
 } _STRU_LOGIN_RS;
 
 typedef struct _STRU_ADD_FRIEND_RQ {
     packType type = _DEF_ADD_FRIEND_RQ;
-    char friendName[_DEF_MAX_LENGTH] = {};
+    char friendName[_DEF_NAME_LENGTH] = {};
 } _STRU_ADD_FRIEND_RQ;
 
 typedef struct _STRU_ADD_FRIEND_RS {
@@ -185,14 +189,14 @@ typedef struct _STRU_USER_CHAT_RQ {
 typedef struct _STRU_USER_CHAT_NOTIFY {
     packType type = _DEF_USER_CHAT_NOTIFY;
     int senderId  = 0;
-    char senderName[_DEF_MAX_LENGTH]  = {};
+    char senderName[_DEF_NAME_LENGTH] = {};
     char content[_DEF_CONTENT_LENGTH] = {};
 } _STRU_USER_CHAT_NOTIFY;
 
 typedef struct _STRU_FRIEND_INFO {
     packType type = _DEF_FRIEND_INFO;
     int id        = 0;
-    char name[_DEF_MAX_LENGTH]        = {};
+    char name[_DEF_NAME_LENGTH]       = {};
     int iconId    = 0;
     char feeling[_DEF_FEELING_LENGTH] = {};
     int status    = 0;
@@ -201,7 +205,7 @@ typedef struct _STRU_FRIEND_INFO {
 typedef struct _STRU_FRIEND_REQUEST_NOTIFY {
     packType type = _DEF_FRIEND_REQUEST_NOTIFY;
     int fromId    = 0;
-    char fromName[_DEF_MAX_LENGTH] = {};
+    char fromName[_DEF_NAME_LENGTH] = {};
     int requestId = 0;
 } _STRU_FRIEND_REQUEST_NOTIFY;
 
@@ -246,7 +250,7 @@ typedef struct _STRU_MEETING_JOIN_NOTIFY {
     packType type = _DEF_MEETING_JOIN_NOTIFY;
     int meetingId = 0;
     int userId    = 0;
-    char userName[_DEF_MAX_LENGTH] = {};
+    char userName[_DEF_NAME_LENGTH] = {};
     int isCreator = 0;
     unsigned int ssrcAudio       = 0;
     unsigned int ssrcCameraLow   = 0;
@@ -259,7 +263,7 @@ typedef struct _STRU_MEETING_EXIT_NOTIFY {
     packType type = _DEF_MEETING_EXIT_NOTIFY;
     int meetingId = 0;
     int userId    = 0;
-    char userName[_DEF_MAX_LENGTH] = {};
+    char userName[_DEF_NAME_LENGTH] = {};
     int isMeetingEnd = 0;
 } _STRU_MEETING_EXIT_NOTIFY;
 
@@ -272,7 +276,7 @@ typedef struct _STRU_MEETING_CHAT_RQ {
 typedef struct _STRU_MEETING_CHAT_NOTIFY {
     packType type = _DEF_MEETING_CHAT_NOTIFY;
     int userId    = 0;
-    char userName[_DEF_MAX_LENGTH]    = {};
+    char userName[_DEF_NAME_LENGTH]   = {};
     int meetingId = 0;
     char content[_DEF_CONTENT_LENGTH] = {};
 } _STRU_MEETING_CHAT_NOTIFY;
@@ -281,7 +285,7 @@ typedef struct _STRU_MEETING_MEMBER_INFO {
     packType type = _DEF_MEETING_MEMBER_INFO;
     int meetingId = 0;
     int userId    = 0;
-    char userName[_DEF_MAX_LENGTH] = {};
+    char userName[_DEF_NAME_LENGTH] = {};
     int isCreator = 0;
     unsigned int ssrcAudio       = 0;
     unsigned int ssrcCameraLow   = 0;
@@ -348,7 +352,7 @@ typedef struct _STRU_FRIEND_STATUS_NOTIFY {
 typedef struct _STRU_FRIEND_REQUEST_ITEM {
     int requestId = 0;
     int fromId    = 0;
-    char fromName[_DEF_MAX_LENGTH] = {};
+    char fromName[_DEF_NAME_LENGTH] = {};
 } _STRU_FRIEND_REQUEST_ITEM;
 
 typedef struct _STRU_FRIEND_REPLY_RQ {
@@ -388,6 +392,8 @@ typedef struct _STRU_HEARTBEAT_PONG {
 } _STRU_HEARTBEAT_PONG;
 
 // 跨平台布局一致性校验
+static_assert(sizeof(_STRU_REGISTER_RQ) == 132, "REGISTER_RQ layout mismatch");
+static_assert(sizeof(_STRU_LOGIN_RQ) == 100, "LOGIN_RQ layout mismatch");
 static_assert(sizeof(_STRU_MEETING_CREATE_RQ) == 24, "MEETING_CREATE_RQ layout mismatch");
 static_assert(sizeof(_STRU_MEETING_JOIN_RQ) == 28, "MEETING_JOIN_RQ layout mismatch");
 static_assert(sizeof(_STRU_MEETING_JOIN_NOTIFY) == 68, "MEETING_JOIN_NOTIFY layout mismatch");

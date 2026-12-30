@@ -1,4 +1,5 @@
 #include "control/kernel.h"
+#include "control/password_hasher.h"
 #include "common/protocol.h"
 #include <signal.h>
 #include <iostream>
@@ -22,6 +23,10 @@ int main(int argc, char* argv[])
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(time(NULL));
+    if (!PasswordHasher::init()) {
+        cerr << "[Main] FATAL: libsodium init failed" << endl;
+        return -1;
+    }
     Kernel kernel;
     if (!kernel.start()) {
         cout << "打开服务器失败" << endl;

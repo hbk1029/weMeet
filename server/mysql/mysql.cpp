@@ -28,7 +28,7 @@ bool MySQL::connect(const char* host, const char* user, const char* password, co
         m_conn = nullptr;
         return false;
     }
-    mysql_set_character_set(m_conn, "utf8");
+    mysql_set_character_set(m_conn, "utf8mb4");
     return true;
 }
 
@@ -39,7 +39,7 @@ bool MySQL::query(const char* sql, int columns, list<string>& out)
     lock_guard<mutex> lock(m_lock);
     if (!m_conn) return false;
     if (mysql_query(m_conn, sql)) {
-        cout << "MySQL::query error: " << mysql_error(m_conn) << " sql: " << sql << endl;
+        cout << "MySQL::query error: " << mysql_error(m_conn) << endl;
         return false;
     }
     results = mysql_store_result(m_conn);
@@ -61,7 +61,7 @@ bool MySQL::execute(const char* sql)
     lock_guard<mutex> lock(m_lock);
     if (!m_conn) return false;
     if (mysql_query(m_conn, sql)) {
-        cout << "MySQL::execute error: " << mysql_error(m_conn) << " sql: " << sql << endl;
+        cout << "MySQL::execute error: " << mysql_error(m_conn) << endl;
         return false;
     }
     return true;

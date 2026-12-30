@@ -25,6 +25,14 @@ add_wemeet_test(test_online_users
     INCLUDES ${CMAKE_SOURCE_DIR}/server
 )
 
+add_wemeet_test(test_password_hasher
+    SOURCES
+        test_password_hasher.cpp
+        ${CMAKE_SOURCE_DIR}/server/control/password_hasher.cpp
+    INCLUDES ${CMAKE_SOURCE_DIR}/server
+    LIBS PkgConfig::SODIUM
+)
+
 # ---- macOS 客户端核心算法单测 ----
 
 if(WEMEET_BUILD_CLIENT)

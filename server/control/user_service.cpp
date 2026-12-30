@@ -1,8 +1,8 @@
 #include "control/user_service.h"
 #include "control/online_users.h"
+#include "control/password_hasher.h"
 #include "mysql/mysql.h"
 #include "net/tcp_server.h"
-#include "bcrypt/BCrypt.hpp"
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -19,6 +19,39 @@ template <size_t N>
 string safeString(const char (&buf)[N])
 {
     return string(buf, strnlen(buf, N));
+}
+
+bool isValidName(const string& name)
+{
+    for (char c : name) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return true;
+    }
+    return false;
+}
+
+bool isValidTel(const string& tel)
+{
+    if (tel.size() != 11) return false;
+    for (char c : tel) {
+        if (c < '0' || c > '9') return false;
+    }
+    return true;
+}
+
+// 注册密码策略：8~64 位可见字符（无空格），含大写、小写与数字
+bool isValidPassword(const string& pass)
+{
+    if (pass.size() < 8 || pass.size() > 64) return false;
+    bool hasUpper = false;
+    bool hasLower = false;
+    bool hasDigit = false;
+    for (char c : pass) {
+        if (c < '!' || c > '~') return false;
+        if (c >= 'A' && c <= 'Z')      hasUpper = true;
+        else if (c >= 'a' && c <= 'z') hasLower = true;
+        else if (c >= '0' && c <= '9') hasDigit = true;
+    }
+    return hasUpper && hasLower && hasDigit;
 }
 
 } // namespace
@@ -62,15 +95,24 @@ void UserService::handleRegister(const char* data, int len, int sockfd)
     const string name = safeString(rq->name);
     const string tel  = safeString(rq->tel);
     const string pass = safeString(rq->pass);
-    if (name.empty() || tel.empty() || pass.empty()) return;
 
     _STRU_REGISTER_RS rs;
+    if (!isValidName(name) || !isValidTel(tel) || !isValidPassword(pass)) {
+        rs.result = _DEF_REGISTER_INVALID;
+        m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
+        return;
+    }
+
     char sql[1024] = "";
     list<string> lst;
 
     // 校验手机号是否已注册
     snprintf(sql, sizeof(sql), "select tel from t_user where tel = '%s';", m_sql.escape(tel).c_str());
-    if (!m_sql.query(sql, 1, lst)) return;
+    if (!m_sql.query(sql, 1, lst)) {
+        rs.result = _DEF_REGISTER_FAILED;
+        m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
+        return;
+    }
     if (!lst.empty()) {
         rs.result = _DEF_TEL_EXIST;
         m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
@@ -79,19 +121,33 @@ void UserService::handleRegister(const char* data, int len, int sockfd)
 
     // 校验昵称是否已注册
     snprintf(sql, sizeof(sql), "select name from t_user where name = '%s';", m_sql.escape(name).c_str());
-    if (!m_sql.query(sql, 1, lst)) return;
+    if (!m_sql.query(sql, 1, lst)) {
+        rs.result = _DEF_REGISTER_FAILED;
+        m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
+        return;
+    }
     if (!lst.empty()) {
         rs.result = _DEF_NAME_EXIST;
         m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
         return;
     }
 
-    const string passwordHash = BCrypt::generateHash(pass, 12);
+    string passwordHash;
+    if (!PasswordHasher::hash(pass, passwordHash)) {
+        cerr << "[UserService] Argon2id hash failed during register" << endl;
+        rs.result = _DEF_REGISTER_FAILED;
+        m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
+        return;
+    }
     snprintf(sql, sizeof(sql),
              "insert into t_user (name, tel, password_hash, iconid, feeling) "
              "values ('%s', '%s', '%s', '8', '好好学习');",
              m_sql.escape(name).c_str(), m_sql.escape(tel).c_str(), passwordHash.c_str());
-    if (!m_sql.execute(sql)) return;
+    if (!m_sql.execute(sql)) {
+        rs.result = _DEF_REGISTER_FAILED;
+        m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
+        return;
+    }
 
     rs.result = _DEF_REGISTER_SUCCESS;
     m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
@@ -122,7 +178,7 @@ void UserService::handleLogin(const char* data, int len, int sockfd)
     const int    userId       = stoi(lst.front()); lst.pop_front();
     const string name         = lst.front(); lst.pop_front();
 
-    if (!BCrypt::validatePassword(pass, passwordHash)) {
+    if (!PasswordHasher::verify(pass, passwordHash)) {
         rs.result = _DEF_PASSWORD_ERROR;
         m_tcpServer.sendData(reinterpret_cast<const char*>(&rs), sizeof(rs), sockfd);
         return;

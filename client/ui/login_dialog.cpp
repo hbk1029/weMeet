@@ -2,12 +2,20 @@
 #include "ui_login_dialog.h"
 #include <QMessageBox>
 #include <QStyle>
-#include <QDebug>
 
 namespace {
 // 默认填入的本地联调测试账号（test1）
 constexpr const char* kDefaultTestTel  = "13800000001";
 constexpr const char* kDefaultTestPass = "Test1234";
+
+bool isValidTel(const QString& tel)
+{
+    if (tel.length() != 11) return false;
+    for (QChar c : tel) {
+        if (c < '0' || c > '9') return false;
+    }
+    return true;
+}
 }  // namespace
 
 LoginDialog::LoginDialog(QWidget *parent)
@@ -82,49 +90,43 @@ void LoginDialog::on_pb_register_clicked()
 
 void LoginDialog::on_pb_submit_clicked()
 {
-    qDebug() << "on_pb_submit_clicked called, loginMode:" << m_isLoginMode;
-    QString tel = ui->le_tel->text().trimmed();
-    QString pass = ui->le_password->text().trimmed();
-    QString telTmp = tel;
-    QString passTmp = pass;
+    const QString tel  = ui->le_tel->text().trimmed();
+    const QString pass = ui->le_password->text();
 
-    qDebug() << "tel:" << tel << "pass len:" << pass.length();
-    if (tel.isEmpty() || telTmp.remove(" ").isEmpty()) {
-        QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("输入电话号为空或全空格"));
+    if (!isValidTel(tel)) {
+        QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("电话号必须为11位数字"));
         return;
     }
-    if (pass.isEmpty() || passTmp.remove(" ").isEmpty()) {
-        QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("输入密码为空或全空格"));
-        return;
-    }
-    if (tel.length() != 11) {
-        QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("电话号必须为11位"));
-        return;
-    }
-    if (pass.length() < 8 || pass.length() > 16) {
-        QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("密码必须为8-16位"));
+    if (pass.isEmpty() || pass.length() > 64) {
+        QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("请输入有效密码"));
         return;
     }
 
     if (m_isLoginMode) {
         Q_EMIT sig_loginData(tel, pass);
     } else {
-        QString name = ui->le_name->text().trimmed();
-        QString nameTmp = name;
-        if (name.isEmpty() || nameTmp.remove(" ").isEmpty()) {
+        const QString name = ui->le_name->text().trimmed();
+        if (name.isEmpty()) {
             QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("输入昵称为空或全空格"));
             return;
         }
-        QString passAgain = ui->le_passwordAgain->text();
-        if (pass != passAgain) {
+        if (pass.length() < 8) {
+            QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("密码必须为8-64位"));
+            return;
+        }
+        if (pass != ui->le_passwordAgain->text()) {
             QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("两次输入密码必须一致"));
             return;
         }
         bool hasUpper = false, hasLower = false, hasDigit = false;
-        for (const QChar& c : pass) {
-            if (c.isUpper()) hasUpper = true;
-            else if (c.isLower()) hasLower = true;
-            else if (c.isDigit()) hasDigit = true;
+        for (QChar c : pass) {
+            if (c < '!' || c > '~') {
+                QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("密码仅支持可见字符且不能包含空格"));
+                return;
+            }
+            if (c >= 'A' && c <= 'Z')      hasUpper = true;
+            else if (c >= 'a' && c <= 'z') hasLower = true;
+            else if (c >= '0' && c <= '9') hasDigit = true;
         }
         if (!hasUpper || !hasLower || !hasDigit) {
             QMessageBox::warning(this, QString::fromUtf8("提示"), QString::fromUtf8("密码需包含大写字母、小写字母和数字"));
@@ -140,14 +142,8 @@ void LoginDialog::setLoginInfo(const QString& tel, const QString& pass)
     ui->le_password->setText(pass);
 }
 
-QString LoginDialog::getPass() const
-{
-    return ui->le_password->text().trimmed();
-}
-
 void LoginDialog::closeEvent(QCloseEvent *event)
 {
-    qDebug() << __func__;
     event->accept();
     Q_EMIT sig_closeProcess();
 }

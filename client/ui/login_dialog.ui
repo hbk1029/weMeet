@@ -117,7 +117,7 @@ QLineEdit:focus { border: 2px solid #1677FF; padding: 0 13px; }</string>
 QLineEdit:focus { border: 2px solid #1677FF; padding: 0 13px; }</string>
      </property>
      <property name="echoMode"><enum>QLineEdit::Password</enum></property>
-     <property name="placeholderText"><string>密码 (8-16位)</string></property>
+     <property name="placeholderText"><string>密码 (8-64位)</string></property>
     </widget>
    </item>
    <item>

@@ -53,6 +53,8 @@ DEF_MEETING_NACK_RQ = 1304
 REGISTER_SUCCESS = 0
 REGISTER_NAME_EXIST = 1
 REGISTER_TEL_EXIST = 2
+REGISTER_INVALID = 3
+REGISTER_FAILED = 4
 
 LOGIN_SUCCESS = 0
 LOGIN_TEL_NOT_EXISTS = 1
@@ -152,11 +154,11 @@ class TestClient:
     def register(self, name: str, tel: str, password: str) -> int:
         self.send_pkt(
             struct.pack(
-                "<i30s30s30s2x",
+                "<i30s30s65s3x",
                 DEF_REGISTER_RQ,
                 pad_bytes(name, 30),
                 pad_bytes(tel, 30),
-                pad_bytes(password, 30),
+                pad_bytes(password, 65),
             )
         )
         body = self.expect_pkt(DEF_REGISTER_RS)
@@ -165,7 +167,7 @@ class TestClient:
 
     def login(self, tel: str, password: str) -> int:
         self.send_pkt(
-            struct.pack("<i30s30s", DEF_LOGIN_RQ, pad_bytes(tel, 30), pad_bytes(password, 30))
+            struct.pack("<i30s65s1x", DEF_LOGIN_RQ, pad_bytes(tel, 30), pad_bytes(password, 65))
         )
         body = self.expect_pkt(DEF_LOGIN_RS)
         _, uid, name_raw, result = struct.unpack("<ii30s2xi", body)
@@ -212,12 +214,14 @@ def run_all(host: str, tcp_port: int, udp_port: int):
         unauth.close()
         ok("1. 服务端门禁拦截未登录请求 (PING / ADD_FRIEND / CREATE_MEETING)")
 
-        # 2. 登录错误分支
+        # 2. 弱密码/非法手机号注册拦截 + 登录错误分支
         bad = new_client("BadLogin")
+        assert bad.register("weak_user", "13899990001", "123456") == REGISTER_INVALID
+        assert bad.register("bad_tel", "12345", "Test1234") == REGISTER_INVALID
         assert bad.login("13899999999", "Test1234") == LOGIN_TEL_NOT_EXISTS
         assert bad.login(TEST_USER_A[1], "WrongPass") == LOGIN_PASSWORD_ERROR
         bad.close()
-        ok("2. 登录错误分支 (账号不存在=1, 密码错误=2)")
+        ok("2. 弱密码注册拦截 + 登录错误分支 (账号不存在=1, 密码错误=2)")
 
         # 3. 双账号正常登录
         a = new_client("A")

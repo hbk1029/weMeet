@@ -320,6 +320,14 @@ void Kernel::handleRegisterResult(const char* data, int len)
         QMessageBox::warning(m_loginDlg, QString::fromUtf8("提示"),
                              QString::fromUtf8("电话号已注册"));
         break;
+    case _DEF_REGISTER_INVALID:
+        QMessageBox::warning(m_loginDlg, QString::fromUtf8("提示"),
+                             QString::fromUtf8("昵称、手机号或密码格式不合法"));
+        break;
+    case _DEF_REGISTER_FAILED:
+        QMessageBox::warning(m_loginDlg, QString::fromUtf8("提示"),
+                             QString::fromUtf8("注册失败，请稍后重试"));
+        break;
     default:
         break;
     }
