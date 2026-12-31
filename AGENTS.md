@@ -6,7 +6,7 @@
 
 - **运行形态**：单一仓库管理两端代码；客户端运行于 **macOS (`arm64`) + Qt 5.15.19**，服务端运行于 **OrbStack `ubuntu22` (Ubuntu 22.04 `arm64`)**，两端通过 OrbStack 自动目录共享共用同一份源码树。
 - **当前进度**：
-  - 双端 CMake 0 警告构建跑通，macOS 构建后自动将 `server.conf` 放入 `Contents/Resources/` 并使用本机证书签名；自动化测试已固化至 `tests/`（macOS C++ 单测 8/8 套件 32 用例、Ubuntu 服务端 C++ 单测 2/2、Protocol v3 双端回归 13/13 全部通过）；
+  - 双端 CMake 0 警告构建跑通，macOS 构建后自动将 `server.conf` 放入 `Contents/Resources/` 并使用本机证书签名；自动化测试已固化至 `tests/`（macOS C++ 单测 9/9 套件 35 用例、Ubuntu 服务端 C++ 单测 3/3 套件 9 用例、Protocol v3 双端回归 13/13 全部通过）；
   - **协议层已完成**：`common/protocol.h` 升级至 `ProtocolVersion = 3`（37 个协议按业务域分段 `1001~1399`），移除请求包内由服务端连接态决定的 `userId`/`userName`/`senderId` 及历史 `udpPort`；
   - **客户端已完成**：
     - 控制层按域拆分为 `Kernel`（连接/认证/协议分发）+ `FriendManager`（好友/私聊）+ `MeetingManager`（会议控制/媒体通道/SSRC/心跳）；
@@ -14,8 +14,8 @@
     - 音频管线全面重构：新增纯 C++ 自适应 `AudioJitterBuffer`（每人独立有序缓冲、RFC 3550 滚动平均 + 迟到/PLC 快升 + 稳播 100 帧慢降并温和消化积压、40~160ms 动态伸缩、65535 序号回绕、Opus PLC 60ms 补帧与闭麦时钟清零、超 15 帧丢旧包），`AudioPlayback` 升级为 SDL 播放回调多人实时混音（单人直出、多人 `tanh` 软限幅）与 `SDL_LockAudioDevice` 停机同步，`AudioDecoder` / `AudioDsp` 去除多余 `QObject` 并重构 `ReferenceQueue` 环形队列；
     - 网络层完成 `RtcpManager` 梳理，RTP 层定名为 `RtpSession` / `RtpPacketer` / `RtpPacer` / `RtpNack`；
   - **服务端已完成**：
-    - 控制层按域拆分为 `Kernel`（连接态 `fd ↔ userId` 鉴权分发与心跳）+ `OnlineUsers` + `UserService`（账号/好友/私聊）+ `MeetingService`（房间/会控/重连恢复）；
-    - `MySQL` 线程安全加固、`ThreadPool` 固定线程池与 `std::function` 重构、`TCPServer` RAII `TcpConnection` / `SO_KEEPALIVE` / 连接数上限与空闲连接淘汰、`UDPServer` 纯 SSRC 动态 NAT 学习 + `QualityControl` 选层拆分及全服务端 `m_p*` 清理；
+    - 控制层按域拆分为 `Kernel`（连接态 `fd ↔ userId` 鉴权分发与心跳）+ `OnlineUsers` + `PasswordHasher`（基于 `libsodium` Argon2id，移除历史内嵌 C 版 BCrypt）+ `UserService`（账号/好友/私聊，补齐注册格式与错误码校验）+ `MeetingService`（房间/会控/重连恢复）；
+    - `MySQL` 线程安全与 `utf8mb4` 字符集加固、`ThreadPool` 固定线程池与 `std::function` 重构、`TCPServer` RAII `TcpConnection` / `SO_KEEPALIVE` / 连接数上限与空闲连接淘汰、`UDPServer` 纯 SSRC 动态 NAT 学习 + `QualityControl` 选层拆分及全服务端 `m_p*` 清理；
   - **分支状态**：均已合并并同步至 `origin/master`。
 
 ## 硬性约定
@@ -64,14 +64,14 @@
 | 模块 | 目录 | 核心文件与职责 |
 | :--- | :--- | :--- |
 | 入口 | `server/` | `main.cpp`（`--version`、启动 `Kernel`）、`server.conf.example`、`server.env.example` |
-| 业务控制 | `server/control/` | `kernel.{h,cpp}`（连接态 `fd ↔ userId` 鉴权分发与心跳）、`online_users.{h,cpp}`（在线连接映射表）、`user_service.{h,cpp}`（账号注册/登录、好友与私聊）、`meeting_service.{h,cpp}`（会议房间、会控、成员重连恢复与媒体流登记） |
+| 业务控制 | `server/control/` | `kernel.{h,cpp}`（连接态 `fd ↔ userId` 鉴权分发与心跳）、`online_users.{h,cpp}`（在线连接映射表）、`password_hasher.{h,cpp}`（基于 `libsodium` Argon2id 的密码哈希与校验）、`user_service.{h,cpp}`（账号注册/登录、好友与私聊）、`meeting_service.{h,cpp}`（会议房间、会控、成员重连恢复与媒体流登记） |
 | 网络与 SFU | `server/net/` | `tcp_server.{h,cpp}`（Epoll TCP 监听、`TcpConnection` 连接上限/空闲淘汰与 KeepAlive）、`udp_server.{h,cpp}`（SSRC 路由、纯 SSRC 动态 NAT 地址学习与订阅转发）、`quality_control.{h,cpp}`（RTCP RR 质量评估与标清/高清选层） |
-| 数据存储 | `server/mysql/` | `mysql.{h,cpp}`（`libmysqlclient` 封装）、`schema.sql`（`wechat_db` 5 张表结构）、`bcrypt/`（内嵌纯 C `libbcrypt`） |
+| 数据存储 | `server/mysql/` | `mysql.{h,cpp}`（`libmysqlclient` 封装，`utf8mb4`）、`schema.sql`（`wechat_db` 5 张表结构） |
 | 并发 | `server/thread_pool/` | `thread_pool.{h,cpp}`（固定线程数任务队列） |
 
 ### `tests/`（自动化单元测试与协议测试）
 - `tests/CMakeLists.txt` + `tests/test_common.h`：轻量纯 C++ 断言宏并接入 CTest（零第三方测试库依赖，业务代码零埋点）。
-- **跨平台服务端单测**（macOS / Ubuntu 双端运行）：`test_quality_control.cpp`（SFU 选层与超时）、`test_online_users.cpp`（连接态鉴权映射与冲突顶号）。
+- **跨平台服务端单测**（macOS / Ubuntu 双端运行）：`test_quality_control.cpp`（SFU 选层与超时）、`test_online_users.cpp`（连接态鉴权映射与冲突顶号）、`test_password_hasher.cpp`（Argon2id 哈希/长密码/非法输入校验）。
 - **macOS 客户端核心算法单测**：`test_audio_jitter_buffer.cpp`、`test_audio_dsp.cpp`、`test_rtp_packeter.cpp`、`test_rtcp_manager.cpp`、`test_rtp_nack.cpp`、`test_syncer.cpp`。
 - **Protocol v3 双端端到端测试**：`tests/test_protocol.py`（纯 Python 标准库，覆盖 13 项 TCP 信令 + UDP SSRC NAT 学习与 SFU 转发）。
 
@@ -103,10 +103,10 @@ open -n /Users/bokun/Workspace/Projects/WeMeet/build/client/client/WeMeetClient.
 
 ### 自动化测试
 ```bash
-# macOS 客户端 + 跨平台服务端算法单测（8 套件 / 32 用例）
+# macOS 客户端 + 跨平台服务端算法单测（9 套件 / 35 用例）
 ctest --test-dir build/client --output-on-failure
 
-# Ubuntu 服务端纯 C++ 单测（2 套件 / 6 用例）
+# Ubuntu 服务端纯 C++ 单测（3 套件 / 9 用例）
 orb -m ubuntu22 bash -c 'cd /Users/bokun/Workspace/Projects/WeMeet && ctest --test-dir build/server --output-on-failure'
 
 # Protocol v3 双端端到端测试（需先启动 WeMeetServer）
@@ -120,7 +120,7 @@ python3 tests/test_protocol.py
 
 | 改动类型 | 优先排查路径 | 核对要点 |
 | :--- | :--- | :--- |
-| 登录 / 好友 / 聊天 | `client/control/{kernel,friend_manager}.*`、`client/ui/{login,friend,chat}*`、`server/control/{kernel,online_users,user_service}.*` | 协议字段、连接态鉴权、UI 线程信号与数据库表状态 |
+| 登录 / 好友 / 聊天 | `client/control/{kernel,friend_manager}.*`、`client/ui/{login,friend,chat}*`、`server/control/{kernel,online_users,password_hasher,user_service}.*` | 协议字段、连接态鉴权、Argon2id 密码校验、UI 线程信号与数据库表状态 |
 | 会议状态 / 重连 | `client/control/meeting_manager.*`、`client/ui/meeting_{dialog,video_view,member_list}.*`、`server/control/meeting_service.*` | 退会/被踢/重连时的设备、解码器与 SSRC 成对清理 |
 | 音频采集 / 播放 / 回声 | `client/media/audio/*` | SDL2 CoreAudio 参数（48kHz/mono/960）、`AudioJitterBuffer` 自适应水位/回绕/PLC、SpeexDSP 参考帧时序、麦克风权限 |
 | 摄像头 / 屏幕 / 渲染 | `client/media/video/*` | AVFoundation 像素格式与权限、OpenGL 3.3 Core 上下文、YUV 色域 |
